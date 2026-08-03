@@ -1,0 +1,24 @@
+name: hsd-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hsd-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hsd}
+      POSTGRES_USER: ${POSTGRES_USER:-hsd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hsd_local_password}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - hsd_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hsd} -d ${POSTGRES_DB:-hsd}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  hsd_postgres_data:
