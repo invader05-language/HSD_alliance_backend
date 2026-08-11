@@ -23,14 +23,16 @@
 
 ## 本地启动
 
-```powershell
-pnpm install
-Copy-Item .env.example .env
-pnpm run db:up
-pnpm run db:generate
-pnpm run db:migrate
-pnpm run dev
+```bash
+corepack pnpm@10.33.0 install --frozen-lockfile
+cp .env.example .env
+corepack pnpm@10.33.0 run db:up
+corepack pnpm@10.33.0 run db:generate
+corepack pnpm@10.33.0 run db:migrate
+corepack pnpm@10.33.0 run dev
 ```
+
+PowerShell 可使用 `Copy-Item .env.example .env`，其余命令保持一致。
 
 默认地址：
 
@@ -41,18 +43,24 @@ pnpm run dev
 - OpenAPI JSON：`http://localhost:3001/api/docs-json`
 - PostgreSQL：`127.0.0.1:5433`
 
-本地数据库使用 `5433` 是为了避免与常见的本机 PostgreSQL `5432` 冲突。需要调整时，请同时修改 `compose.yaml` 的端口映射和 `.env` 中的 `DATABASE_URL`。
+本地数据库使用 `5433` 是为了避免与常见的本机 PostgreSQL `5432` 冲突。服务默认只监听 `127.0.0.1`。需要让 Flutter 真机或其他局域网设备访问时，才将 `.env` 中的 `API_HOST` 临时改为 `0.0.0.0`，并同时确认防火墙与端口暴露范围。调整数据库端口时，请同步修改 `compose.yaml` 和 `.env` 中的 `DATABASE_URL`。
 
 `.env.example` 中的数据库口令只适用于本地开发，部署环境必须替换。
 
 ## 测试与构建
 
-```powershell
-pnpm run test
-pnpm run build
-pnpm run start
-pnpm run db:status
+```bash
+corepack pnpm@10.33.0 run lint
+corepack pnpm@10.33.0 run format:check
+corepack pnpm@10.33.0 run typecheck
+corepack pnpm@10.33.0 run test:unit
+corepack pnpm@10.33.0 run test:integration
+corepack pnpm@10.33.0 run build
+corepack pnpm@10.33.0 run start
+corepack pnpm@10.33.0 run db:status
 ```
+
+`test:unit` 不需要数据库；`test:integration` 和完整的 `test` 需要 PostgreSQL 可用。
 
 当前自动化测试覆盖：
 

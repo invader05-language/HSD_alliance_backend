@@ -24,7 +24,7 @@ export async function createApp(): Promise<NestFastifyApplication> {
   app.setGlobalPrefix('api/v1')
   app.enableShutdownHooks()
   app.enableCors({
-    origin: config.get<string>('CORS_ORIGIN', 'http://localhost:3000'),
+    origin: config.getOrThrow<string>('CORS_ORIGIN'),
     credentials: true,
   })
   app.useGlobalPipes(

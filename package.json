@@ -11,10 +11,17 @@
     "dev": "tsx watch src/main.ts",
     "build": "nest build",
     "start": "node dist/main.js",
-    "test": "vitest run --config vitest.config.mts",
+    "lint": "eslint .",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"*.{json,mjs,mts,ts,yml,yaml}\" \".github/**/*.yml\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"*.{json,mjs,mts,ts,yml,yaml}\" \".github/**/*.yml\"",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run --config vitest.config.mts test/environment-spec.ts test/health.service-spec.ts test/shutdown-hooks-spec.ts",
+    "test:integration": "vitest run --config vitest.config.mts test/app.e2e-spec.ts test/degraded-startup-spec.ts",
+    "test": "pnpm run test:unit && pnpm run test:integration",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:generate": "dotenv -e .env -- prisma generate",
+    "db:migrate:dev": "dotenv -e .env -- prisma migrate dev",
     "db:migrate": "dotenv -e .env -- prisma migrate deploy",
     "db:status": "dotenv -e .env -- prisma migrate status"
   },
@@ -33,13 +40,18 @@
     "rxjs": "7.8.2"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.5",
     "@nestjs/cli": "11.0.10",
     "@nestjs/testing": "11.1.6",
     "@types/node": "22.15.30",
     "dotenv-cli": "10.0.0",
+    "eslint": "9.39.5",
+    "eslint-config-prettier": "10.1.8",
+    "prettier": "3.9.6",
     "prisma": "6.19.0",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
+    "typescript-eslint": "8.66.0",
     "vitest": "4.1.10"
   }
 }
