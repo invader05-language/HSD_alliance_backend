@@ -328,7 +328,9 @@ describe('authentication HTTP API', () => {
   it('sets the Secure attribute on a successful production login cookie', async () => {
     await createLoginAccount(prisma, 'production-cookie-member')
     const previousNodeEnv = process.env.NODE_ENV
+    const previousCookieSecure = process.env.SESSION_COOKIE_SECURE
     process.env.NODE_ENV = 'production'
+    delete process.env.SESSION_COOKIE_SECURE
     try {
       const response = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { account: 'production-cookie-member', password: 'safe-password' } })
       expect(response.statusCode).toBe(201)
@@ -336,6 +338,33 @@ describe('authentication HTTP API', () => {
     } finally {
       if (previousNodeEnv === undefined) delete process.env.NODE_ENV
       else process.env.NODE_ENV = previousNodeEnv
+      if (previousCookieSecure === undefined) delete process.env.SESSION_COOKIE_SECURE
+      else process.env.SESSION_COOKIE_SECURE = previousCookieSecure
+    }
+  })
+
+  it('allows the reviewed HTTP-trial cookie override without leaving production mode', async () => {
+    await createLoginAccount(prisma, 'http-trial-cookie-member')
+    const previousNodeEnv = process.env.NODE_ENV
+    const previousCookieSecure = process.env.SESSION_COOKIE_SECURE
+    process.env.NODE_ENV = 'production'
+    process.env.SESSION_COOKIE_SECURE = 'false'
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { account: 'http-trial-cookie-member', password: 'safe-password' },
+      })
+      expect(response.statusCode).toBe(201)
+      const cookies = setCookieHeaders(response.headers['set-cookie'])
+      expect(cookies).not.toContain('Secure')
+      expect(cookies).toContain('HttpOnly')
+      expect(cookies).toContain('SameSite=Lax')
+    } finally {
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = previousNodeEnv
+      if (previousCookieSecure === undefined) delete process.env.SESSION_COOKIE_SECURE
+      else process.env.SESSION_COOKIE_SECURE = previousCookieSecure
     }
   })
 })

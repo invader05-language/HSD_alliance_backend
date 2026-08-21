@@ -16,6 +16,7 @@ import {
 import { configureRequestContext } from './common/http/request-context'
 import { CsrfGuard } from './common/security/csrf.guard'
 import { SessionService } from './auth/session.service'
+import { resolveSessionCookieSecure } from './auth/session-cookie-security'
 import { PHASE_ONE_RESPONSE_MODELS } from './common/openapi/phase-one-response.dto'
 import { PHASE_TWO_RESPONSE_MODELS } from './common/openapi/recruitment-response.dto'
 import { ASSESSMENT_RESPONSE_MODELS } from './common/openapi/assessment-response.dto'
@@ -44,6 +45,9 @@ export async function createApp(): Promise<NestFastifyApplication> {
           : ['log', 'warn', 'error', 'fatal'],
     },
   )
+  // Validate the deployment-only cookie override before the API can listen.
+  // The controller calls the same resolver for every set/clear operation.
+  resolveSessionCookieSecure()
   const config = app.get(ConfigService)
   const sessions = app.get(SessionService)
   const allowedOrigin = config.get<string>('CORS_ORIGIN', 'http://localhost:3000')

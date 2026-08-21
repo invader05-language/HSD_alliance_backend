@@ -9,6 +9,7 @@ import { ChangePasswordDto } from './dto/change-password.dto'
 import { LoginDto } from './dto/login.dto'
 import { type AuthenticatedAccount, SessionGuard } from './guards/session.guard'
 import { SessionService } from './session.service'
+import { resolveSessionCookieSecure } from './session-cookie-security'
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -113,7 +114,7 @@ const sessionToken = (request: FastifyRequest): string => {
 
 const cookieOptions = () => ({
   httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
+  secure: resolveSessionCookieSecure(),
   sameSite: 'lax' as const,
   path: '/',
 })
