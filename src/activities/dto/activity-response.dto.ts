@@ -1,0 +1,43 @@
+import { ApiProperty } from '@nestjs/swagger'
+
+export class AdminActivityResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty({ format: 'uuid' }) centerId!: string
+  @ApiProperty() slug!: string
+  @ApiProperty({ enum: ['draft', 'published', 'offline'] }) status!: string
+  @ApiProperty() version!: number
+  @ApiProperty() registrationOpen!: boolean
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) publishedAt!: string | null
+  @ApiProperty() title!: string
+  @ApiProperty() type!: string
+  @ApiProperty() date!: string
+  @ApiProperty() time!: string
+  @ApiProperty() location!: string
+  @ApiProperty() summary!: string
+  @ApiProperty() content!: string
+  @ApiProperty({ type: [String] }) agenda!: string[]
+  @ApiProperty({ format: 'date-time' }) registrationEndAt!: string
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) coverAttachmentId!: string | null
+  @ApiProperty({ type: [String] }) detailAttachmentIds!: string[]
+  @ApiProperty() revisionNumber!: number
+}
+export class AdminActivityListResponseDto { @ApiProperty({ type: () => [AdminActivityResponseDto] }) items!: AdminActivityResponseDto[] }
+
+export class PublicActivityResponseDto {
+  @ApiProperty() slug!: string
+  @ApiProperty() title!: string
+  @ApiProperty() type!: string
+  @ApiProperty() date!: string
+  @ApiProperty() time!: string
+  @ApiProperty() location!: string
+  @ApiProperty() summary!: string
+  @ApiProperty() content!: string
+  @ApiProperty({ type: [String] }) agenda!: string[]
+  @ApiProperty({ format: 'date-time' }) registrationEndAt!: string
+  @ApiProperty({ type: Object }) cover!: Record<string, unknown>
+  @ApiProperty({ type: [Object] }) details!: Array<Record<string, unknown>>
+  @ApiProperty() available!: boolean
+  @ApiProperty() registrationOpen!: boolean
+}
+export class PublicActivityListResponseDto { @ApiProperty({ type: () => [PublicActivityResponseDto] }) items!: PublicActivityResponseDto[] }
+export const ACTIVITY_RESPONSE_MODELS = [AdminActivityResponseDto, AdminActivityListResponseDto, PublicActivityResponseDto, PublicActivityListResponseDto] as const

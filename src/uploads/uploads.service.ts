@@ -1,0 +1,185 @@
+import { Inject, Injectable } from '@nestjs/common'
+import { AccountStatus, AdminLevel, MediaKind, Prisma, UploadStatus } from '@prisma/client'
+import { AuditService } from '../audit/audit.service'
+import { DomainError } from '../common/errors/domain-error'
+import { MEDIA_SCANNER_PORT, type MediaScannerPort } from '../media/media-scanner.port'
+import { PrismaService } from '../prisma/prisma.service'
+import { OBJECT_STORAGE_PORT, type ObjectStoragePort, type StoredObjectResult } from '../storage/object-storage.port'
+import type { CompleteUploadDto, CreateUploadIntentDto } from './dto/upload.dto'
+
+interface Actor { id: string; requestId: string }
+const limits = { image: 10 * 1024 * 1024, video: 200 * 1024 * 1024 } as const
+const mimeByKind = { image: ['image/jpeg', 'image/png', 'image/webp'], video: ['video/mp4', 'video/webm'] } as const
+
+@Injectable()
+export class UploadsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    @Inject(OBJECT_STORAGE_PORT) private readonly storage: ObjectStoragePort,
+    @Inject(MEDIA_SCANNER_PORT) private readonly scanner: MediaScannerPort,
+  ) {}
+
+  async createIntent(actor: Actor, input: CreateUploadIntentDto) {
+    if (input.expectedVersion !== 0) throw this.versionConflict()
+    if (!mimeByKind[input.kind].includes(input.mimeType as never)) {
+      throw new DomainError('UPLOAD_MIME_NOT_ALLOWED', 'Upload MIME type is not allowed', 422)
+    }
+    if (input.byteSize > limits[input.kind]) throw new DomainError('UPLOAD_SIZE_LIMIT_EXCEEDED', 'Upload exceeds size limit', 413)
+    await this.requireScope(this.prisma, actor.id, input.centerId)
+    const ttl = process.env.NODE_ENV === 'test'
+      ? Math.max(0, Number(process.env.UPLOAD_INTENT_TTL_SECONDS ?? 900))
+      : Math.max(60, Number(process.env.UPLOAD_INTENT_TTL_SECONDS ?? 900))
+    const expiresAt = new Date(Date.now() + ttl * 1000)
+    const intent = await this.storage.createMultipartIntent({
+      centerId: input.centerId, fileName: input.fileName, mimeType: input.mimeType,
+      byteSize: input.byteSize, checksumSha256: input.checksumSha256, expiresAt,
+    })
+    const saved = await this.prisma.$transaction(async (tx) => {
+      await this.requireScope(tx, actor.id, input.centerId)
+      const upload = await tx.upload.create({
+        data: {
+          centerId: input.centerId, createdByAccountId: actor.id, fileName: input.fileName,
+          declaredMimeType: input.mimeType, declaredByteSize: input.byteSize,
+          checksumSha256: input.checksumSha256, kind: input.kind === 'image' ? MediaKind.IMAGE : MediaKind.VIDEO,
+          objectKey: intent.objectKey, storageUploadId: intent.storageUploadId, expiresAt,
+        },
+      })
+      await this.audit.record(tx, {
+        actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'upload.intent.created',
+        targetType: 'Upload', targetId: upload.id,
+        after: { centerId: upload.centerId, kind: input.kind, status: 'uploading', version: upload.version },
+        requestId: actor.requestId,
+      })
+      return upload
+    })
+    return this.response(saved, { url: intent.uploadUrl, headers: intent.uploadHeaders })
+  }
+
+  async complete(actor: Actor, uploadId: string, input: CompleteUploadDto) {
+    const upload = await this.visibleUpload(actor.id, uploadId)
+    if (upload.version !== input.expectedVersion) throw this.versionConflict()
+    if (upload.status !== UploadStatus.UPLOADING) throw new DomainError('UPLOAD_INVALID_STATE', 'Upload cannot be completed', 422)
+    if (upload.expiresAt <= new Date()) {
+      await this.markFailed(actor, upload, UploadStatus.UPLOADING, UploadStatus.EXPIRED, 'UPLOAD_INTENT_EXPIRED')
+      throw new DomainError('UPLOAD_INTENT_EXPIRED', 'Upload intent expired', 410)
+    }
+
+    const claimed = await this.prisma.upload.updateMany({
+      where: { id: upload.id, version: upload.version, status: UploadStatus.UPLOADING },
+      data: { status: UploadStatus.PROCESSING },
+    })
+    if (claimed.count !== 1) throw this.versionConflict()
+
+    let stored: StoredObjectResult
+    try {
+      stored = await this.storage.completeMultipart({
+        storageUploadId: upload.storageUploadId, objectKey: upload.objectKey,
+        parts: input.parts,
+        expectedByteSize: upload.declaredByteSize,
+        expectedChecksumSha256: upload.checksumSha256,
+        expectedMimeType: upload.declaredMimeType,
+        maximumByteSize: upload.kind === MediaKind.IMAGE ? limits.image : limits.video,
+        testContentBase64: input.testContentBase64,
+      })
+      this.assertIntegrity(upload, stored)
+      await this.scanner.assertClean(stored)
+    } catch (error) {
+      const domain = error instanceof DomainError ? error : new DomainError('UPLOAD_PROCESSING_FAILED', 'Upload processing failed', 503)
+      const failed = await this.markFailed(actor, upload, UploadStatus.PROCESSING, UploadStatus.FAILED, domain.code)
+      if (!failed) throw this.versionConflict()
+      throw domain
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.upload.findUniqueOrThrow({ where: { id: upload.id } })
+      if (current.version !== upload.version || current.status !== UploadStatus.PROCESSING) throw this.versionConflict()
+      await tx.mediaAsset.create({
+        data: {
+          uploadId: upload.id, centerId: upload.centerId, kind: upload.kind,
+          mimeType: stored.detectedMimeType, byteSize: stored.byteSize, checksumSha256: stored.checksumSha256,
+          objectKey: upload.objectKey, safeObjectKey: stored.safeObjectKey,
+          thumbnailObjectKey: stored.thumbnailObjectKey, status: 'READY',
+        },
+      })
+      const saved = await tx.upload.update({
+        where: { id: upload.id },
+        data: { status: UploadStatus.READY, version: { increment: 1 }, completedAt: new Date(), failureCode: null },
+      })
+      await this.audit.record(tx, {
+        actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'upload.completed',
+        targetType: 'Upload', targetId: upload.id,
+        before: { status: 'uploading', version: upload.version },
+        after: { status: 'ready', version: saved.version }, requestId: actor.requestId,
+      })
+      return this.response(saved)
+    })
+  }
+
+  async get(actorId: string, uploadId: string) {
+    return this.response(await this.visibleUpload(actorId, uploadId))
+  }
+
+  async privatePreview(actorId: string, uploadId: string) {
+    const upload = await this.visibleUpload(actorId, uploadId)
+    if (upload.status !== UploadStatus.READY) throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { uploadId: upload.id } })
+    if (!asset || asset.status !== 'READY') throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
+    return this.storage.readObject(asset.safeObjectKey)
+  }
+
+  private assertIntegrity(upload: Awaited<ReturnType<UploadsService['visibleUpload']>>, stored: StoredObjectResult) {
+    if (stored.detectedMimeType !== upload.declaredMimeType) {
+      throw new DomainError('UPLOAD_MIME_MISMATCH', 'Upload content does not match declared MIME type', 422)
+    }
+    if (stored.byteSize !== upload.declaredByteSize || stored.checksumSha256 !== upload.checksumSha256) {
+      throw new DomainError('UPLOAD_CHECKSUM_MISMATCH', 'Upload checksum or size does not match', 422)
+    }
+  }
+
+  private async visibleUpload(actorId: string, uploadId: string) {
+    const actor = await this.prisma.account.findUnique({ where: { id: actorId }, select: { status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true } })
+    if (!actor || actor.status !== AccountStatus.ENABLED || actor.mustChangePassword || actor.adminLevel === AdminLevel.MEMBER) throw this.forbidden()
+    const upload = await this.prisma.upload.findUnique({ where: { id: uploadId } })
+    if (!upload || (actor.adminLevel !== AdminLevel.OWNER && (actor.adminCenterId !== upload.centerId || upload.createdByAccountId !== actorId))) {
+      throw new DomainError('UPLOAD_NOT_FOUND', 'Upload not found', 404)
+    }
+    return upload
+  }
+
+  private async requireScope(tx: Prisma.TransactionClient | PrismaService, actorId: string, centerId: string) {
+    const [account, center] = await Promise.all([
+      tx.account.findUnique({ where: { id: actorId }, select: { status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true } }),
+      tx.center.findUnique({ where: { id: centerId }, select: { id: true } }),
+    ])
+    if (!center || !account || account.status !== AccountStatus.ENABLED || account.mustChangePassword || account.adminLevel === AdminLevel.MEMBER) throw this.forbidden()
+    if (account.adminLevel !== AdminLevel.OWNER && account.adminCenterId !== centerId) throw this.forbidden()
+  }
+
+  private async markFailed(actor: Actor, upload: any, expectedStatus: UploadStatus, status: UploadStatus, failureCode: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const changed = await tx.upload.updateMany({
+        where: { id: upload.id, version: upload.version, status: expectedStatus },
+        data: { status, failureCode, version: { increment: 1 } },
+      })
+      if (changed.count !== 1) return false
+      await this.audit.record(tx, {
+        actorAccountId: actor.id, actorType: 'ACCOUNT', action: status === UploadStatus.EXPIRED ? 'upload.expired' : 'upload.failed',
+        targetType: 'Upload', targetId: upload.id, before: { status: expectedStatus.toLowerCase(), version: upload.version },
+        after: { status: status.toLowerCase(), version: upload.version + 1, failureCode }, requestId: actor.requestId,
+      })
+      return true
+    })
+  }
+
+  private response(upload: any, destination?: { url: string; headers: Record<string, string> }) {
+    return {
+      id: upload.id, centerId: upload.centerId, kind: upload.kind.toLowerCase(), status: upload.status.toLowerCase(),
+      version: upload.version, expiresAt: upload.expiresAt.toISOString(), failureCode: upload.failureCode ?? null,
+      ...(destination ? { upload: destination } : {}),
+    }
+  }
+
+  private versionConflict() { return new DomainError('UPLOAD_VERSION_CONFLICT', 'Upload changed; refresh and retry', 409) }
+  private forbidden() { return new DomainError('PORTAL_CONTENT_PERMISSION_REQUIRED', 'Upload permission is required', 403) }
+}

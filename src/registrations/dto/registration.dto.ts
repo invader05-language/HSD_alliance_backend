@@ -1,0 +1,15 @@
+import { ApiProperty } from '@nestjs/swagger'
+import { IsIn, IsInt, IsString, MaxLength, Min } from 'class-validator'
+
+export class CreateRegistrationDto {
+  @ApiProperty({ minimum: 0, maximum: 0 }) @IsInt() @Min(0) expectedVersion!: number
+}
+
+export class RegistrationCommandDto {
+  @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) expectedVersion!: number
+}
+
+export class DecideRegistrationDto extends RegistrationCommandDto {
+  @ApiProperty({ enum: ['accepted', 'rejected'] }) @IsIn(['accepted', 'rejected']) status!: 'accepted' | 'rejected'
+  @ApiProperty() @IsString() @MaxLength(500) reason!: string
+}

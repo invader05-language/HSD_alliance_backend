@@ -1,0 +1,173 @@
+import 'reflect-metadata'
+import { createHash } from 'node:crypto'
+import { PrismaClient } from '@prisma/client'
+import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createApp } from '../src/app.factory'
+import { resetDatabase } from './helpers/database'
+import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
+
+const testDatabaseUrl = process.env.TEST_DATABASE_URL
+if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for resource HTTP tests')
+if (new URL(testDatabaseUrl).pathname !== '/hsd_test') throw new Error('TEST_DATABASE_URL must target the hsd_test database')
+process.env.DATABASE_URL = testDatabaseUrl
+process.env.CORS_ORIGIN = testOrigin
+process.env.NODE_ENV = 'test'
+process.env.OBJECT_STORAGE_DRIVER = 'memory'
+process.env.MEDIA_SCANNER_DRIVER = 'memory'
+
+const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+const checksum = createHash('sha256').update(png).digest('hex')
+
+describe('resources HTTP API', () => {
+  const prisma = new PrismaClient()
+  let app: NestFastifyApplication
+
+  beforeAll(async () => {
+    await prisma.$connect()
+    app = await createApp()
+    app.useLogger(['error'])
+    await app.init()
+    await app.getHttpAdapter().getInstance().ready()
+  })
+  beforeEach(async () => resetDatabase(prisma))
+  afterAll(async () => { await app?.close(); await prisma.$disconnect() })
+
+  async function login(username: string) {
+    const response = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { account: username, password: 'safe-password' } })
+    expect(response.statusCode).toBe(201)
+    return { cookie: authCookies(response.headers['set-cookie']), origin: testOrigin, 'x-csrf-token': response.json().csrfToken as string, 'x-request-id': `resource-${username}` }
+  }
+
+  async function readyResourceAttachment(headers: Awaited<ReturnType<typeof login>>, centerId: string, resourceId: string) {
+    const intent = await app.inject({ method: 'POST', url: '/api/v1/admin/uploads/intents', headers, payload: { expectedVersion: 0, centerId, fileName: 'resource-variant.png', mimeType: 'image/png', byteSize: png.length, checksumSha256: checksum, kind: 'image' } })
+    expect(intent.statusCode, intent.body).toBe(201)
+    const complete = await app.inject({ method: 'POST', url: `/api/v1/admin/uploads/${intent.json().id}/complete`, headers, payload: { expectedVersion: intent.json().version, parts: [{ partNumber: 1, etag: 'resource' }], testContentBase64: png.toString('base64') } })
+    expect(complete.statusCode, complete.body).toBe(200)
+    const attachment = await app.inject({ method: 'POST', url: '/api/v1/admin/media/attachments', headers, payload: { uploadId: complete.json().id, expectedUploadVersion: complete.json().version, ownerType: 'resource', ownerId: resourceId, centerId, role: 'detail', kind: 'image', title: 'Safe resource variant', caption: '', alt: 'Safe resource variant', aspect: 'wide', sortOrder: 0 } })
+    expect(attachment.statusCode, attachment.body).toBe(201)
+    return attachment.json()
+  }
+
+  it('enforces center scope, preserves version access history, exposes safe public variants, and hides unavailable or unpublished resources', async () => {
+    const alpha = await prisma.center.create({ data: { slug: 'resource-alpha', name: 'Resource alpha' } })
+    const beta = await prisma.center.create({ data: { slug: 'resource-beta', name: 'Resource beta' } })
+    const alphaAdmin = await createLoginAccount(prisma, 'resource-alpha-admin', { adminLevel: 'ADMIN', adminCenterId: alpha.id, studentId: '202608130001' })
+    const owner = await createLoginAccount(prisma, 'resource-owner', { adminLevel: 'OWNER', studentId: '202608130002' })
+    const member = await createLoginAccount(prisma, 'resource-member', { adminLevel: 'MEMBER', studentId: '202608130003' })
+    const alphaHeaders = await login(alphaAdmin.username)
+    const ownerHeaders = await login(owner.username)
+    const memberHeaders = await login(member.username)
+
+    const denied = await app.inject({ method: 'POST', url: '/api/v1/admin/resources', headers: alphaHeaders, payload: {
+      expectedVersion: 0, centerId: beta.id, slug: 'cross-center-resource', title: 'Denied resource', summary: 'Denied',
+      kind: 'ARTICLE', format: 'WEB', access: 'PUBLIC', availability: 'AVAILABLE', versionLabel: 'v1.0', content: 'Denied content',
+    } })
+    expect(denied.statusCode, denied.body).toBe(403)
+
+    const created = await app.inject({ method: 'POST', url: '/api/v1/admin/resources', headers: ownerHeaders, payload: {
+      expectedVersion: 0, centerId: alpha.id, slug: 'member-handbook', title: 'Member handbook', summary: 'Private working handbook',
+      kind: 'ARTICLE', format: 'WEB', access: 'MEMBER', availability: 'AVAILABLE', versionLabel: 'v1.0', content: 'Version one content',
+    } })
+    expect(created.statusCode, created.body).toBe(201)
+
+    const publishedMemberVersion = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/publish`, headers: alphaHeaders, payload: { expectedVersion: created.json().version } })
+    expect(publishedMemberVersion.statusCode, publishedMemberVersion.body).toBe(201)
+    const privateVersion = await app.inject({ method: 'GET', url: '/api/v1/public/resources/member-handbook/versions/v1.0' })
+    expect(privateVersion.statusCode).toBe(401)
+    const memberVersion = await app.inject({ method: 'GET', url: '/api/v1/public/resources/member-handbook/versions/v1.0', headers: memberHeaders })
+    expect(memberVersion.statusCode).toBe(200)
+    expect(memberVersion.json()).toMatchObject({ versionLabel: 'v1.0', access: 'member', content: 'Version one content' })
+    const publicList = await app.inject({ method: 'GET', url: '/api/v1/public/resources' })
+    expect(publicList.statusCode, publicList.body).toBe(200)
+    expect(publicList.json().items).toEqual([expect.objectContaining({
+      slug: 'member-handbook', title: 'Member handbook', summary: 'Private working handbook',
+      kind: 'article', format: 'web', versionLabel: 'v1.0', access: 'member',
+    })])
+    expect(JSON.stringify(publicList.json())).not.toMatch(/content|variant|attachmentId|objectKey|storageKey|centerId/)
+    const secondVersion = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/versions`, headers: alphaHeaders, payload: {
+      expectedVersion: publishedMemberVersion.json().version, versionLabel: 'v1.1', content: 'Version two content', access: 'PUBLIC', availability: 'AVAILABLE',
+    } })
+    expect(secondVersion.statusCode, secondVersion.body).toBe(201)
+    expect(secondVersion.json()).toMatchObject({ versionLabel: 'v1.1', access: 'public', availability: 'available' })
+
+    const history = await app.inject({ method: 'GET', url: `/api/v1/admin/resources/${created.json().id}/versions`, headers: alphaHeaders })
+    expect(history.statusCode).toBe(200)
+    expect(history.json().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ versionLabel: 'v1.0', access: 'member' }),
+      expect.objectContaining({ versionLabel: 'v1.1', access: 'public' }),
+    ]))
+
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/publish`, headers: alphaHeaders, payload: { expectedVersion: secondVersion.json().resourceVersion } })
+    expect(published.statusCode, published.body).toBe(201)
+
+    const publicResource = await app.inject({ method: 'GET', url: '/api/v1/public/resources/member-handbook' })
+    expect(publicResource.statusCode).toBe(200)
+    expect(publicResource.json()).toMatchObject({ slug: 'member-handbook', versionLabel: 'v1.1', access: 'public', content: 'Version two content' })
+    expect(JSON.stringify(publicResource.json())).not.toMatch(/"(?:id|centerId|accountId|objectKey|storageKey)"/)
+
+    const unpublishedPublicVersion = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/versions`, headers: alphaHeaders, payload: {
+      expectedVersion: published.json().version, versionLabel: 'v1.2', content: 'Unpublished public content', access: 'PUBLIC', availability: 'AVAILABLE',
+    } })
+    expect(unpublishedPublicVersion.statusCode, unpublishedPublicVersion.body).toBe(201)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/resources/member-handbook/versions/v1.2' })).statusCode).toBe(404)
+
+    const unavailable = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/versions`, headers: alphaHeaders, payload: {
+      expectedVersion: unpublishedPublicVersion.json().resourceVersion, versionLabel: 'v1.3', content: 'Unavailable content', access: 'PUBLIC', availability: 'UNAVAILABLE',
+    } })
+    expect(unavailable.statusCode).toBe(201)
+    const unavailablePublished = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/publish`, headers: alphaHeaders, payload: { expectedVersion: unavailable.json().resourceVersion } })
+    expect(unavailablePublished.statusCode).toBe(422)
+    expect((await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/offline`, headers: alphaHeaders, payload: { expectedVersion: unavailable.json().resourceVersion, reason: 'Withdrawn' } })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/resources/member-handbook' })).statusCode).toBe(404)
+  })
+
+  it('rejects arbitrary file content and publishes non-article resources only through an owned ready safe variant', async () => {
+    const center = await prisma.center.create({ data: { slug: 'resource-files', name: 'Resource files' } })
+    const owner = await createLoginAccount(prisma, 'resource-files-owner', { adminLevel: 'OWNER', studentId: '202608130004' })
+    const headers = await login(owner.username)
+    const arbitrary = await app.inject({ method: 'POST', url: '/api/v1/admin/resources', headers, payload: { expectedVersion: 0, centerId: center.id, slug: 'unsafe-pdf', title: 'Unsafe PDF', summary: 'Must reject arbitrary content', kind: 'PDF', format: 'PDF', access: 'PUBLIC', availability: 'AVAILABLE', versionLabel: 'v1.0', content: 'https://untrusted.example/file.pdf' } })
+    expect(arbitrary.statusCode, arbitrary.body).toBe(422)
+
+    const created = await app.inject({ method: 'POST', url: '/api/v1/admin/resources', headers, payload: { expectedVersion: 0, centerId: center.id, slug: 'safe-pdf', title: 'Safe PDF', summary: 'Owned safe variant', kind: 'PDF', format: 'PDF', access: 'PUBLIC', availability: 'AVAILABLE', versionLabel: 'v1.0', content: '' } })
+    expect(created.statusCode, created.body).toBe(201)
+    expect((await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/publish`, headers, payload: { expectedVersion: created.json().version } })).statusCode).toBe(422)
+
+    const attachment = await readyResourceAttachment(headers, center.id, created.json().id)
+    const version = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/versions`, headers, payload: { expectedVersion: created.json().version, versionLabel: 'v1.1', content: '', access: 'PUBLIC', availability: 'AVAILABLE', attachmentId: attachment.id } })
+    expect(version.statusCode, version.body).toBe(201)
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/publish`, headers, payload: { expectedVersion: version.json().resourceVersion } })
+    expect(published.statusCode, published.body).toBe(201)
+    const publicResource = await app.inject({ method: 'GET', url: '/api/v1/public/resources/safe-pdf' })
+    expect(publicResource.statusCode).toBe(200)
+    expect(publicResource.json()).toMatchObject({ kind: 'pdf', format: 'pdf', versionLabel: 'v1.1', content: '', variant: { url: expect.stringMatching(/^\/api\/v1\/public\/media\//) } })
+    expect(JSON.stringify(publicResource.json())).not.toMatch(/attachmentId|objectKey|storageKey/)
+    expect((await app.inject({ method: 'GET', url: publicResource.json().variant.url })).statusCode).toBe(200)
+  })
+
+  it('does not authorize member-only resource safe variants for anonymous media reads', async () => {
+    const center = await prisma.center.create({ data: { slug: 'member-resource-files', name: 'Member resource files' } })
+    const owner = await createLoginAccount(prisma, 'member-resource-owner', { adminLevel: 'OWNER', studentId: '202608130005' })
+    const member = await createLoginAccount(prisma, 'member-resource-reader', { adminLevel: 'MEMBER', studentId: '202608130006' })
+    const ownerHeaders = await login(owner.username)
+    const memberHeaders = await login(member.username)
+    const created = await app.inject({ method: 'POST', url: '/api/v1/admin/resources', headers: ownerHeaders, payload: { expectedVersion: 0, centerId: center.id, slug: 'member-pdf', title: 'Member PDF', summary: 'Member-only safe variant', kind: 'PDF', format: 'PDF', access: 'MEMBER', availability: 'AVAILABLE', versionLabel: 'v1.0', content: '' } })
+    expect(created.statusCode, created.body).toBe(201)
+    const attachment = await readyResourceAttachment(ownerHeaders, center.id, created.json().id)
+    const version = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/versions`, headers: ownerHeaders, payload: { expectedVersion: created.json().version, versionLabel: 'v1.1', content: '', access: 'MEMBER', availability: 'AVAILABLE', attachmentId: attachment.id } })
+    expect(version.statusCode, version.body).toBe(201)
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/resources/${created.json().id}/publish`, headers: ownerHeaders, payload: { expectedVersion: version.json().resourceVersion } })
+    expect(published.statusCode, published.body).toBe(201)
+
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/resources/member-pdf' })).statusCode).toBe(404)
+    const memberResource = await app.inject({ method: 'GET', url: '/api/v1/public/resources/member-pdf/versions/v1.1', headers: memberHeaders })
+    expect(memberResource.statusCode, memberResource.body).toBe(200)
+    expect(memberResource.json().variant.url).toBe('/api/v1/public/resources/member-pdf/versions/v1.1/variant')
+    expect((await app.inject({ method: 'GET', url: memberResource.json().variant.url })).statusCode).toBe(401)
+    const memberVariant = await app.inject({ method: 'GET', url: memberResource.json().variant.url, headers: memberHeaders })
+    expect(memberVariant.statusCode).toBe(200)
+    expect(memberVariant.rawPayload).toEqual(png)
+    const asset = await prisma.mediaAttachment.findUniqueOrThrow({ where: { id: attachment.id }, include: { asset: true } })
+    expect((await app.inject({ method: 'GET', url: `/api/v1/public/media/${asset.asset.publicToken}` })).statusCode).toBe(404)
+  })
+})

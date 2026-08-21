@@ -1,0 +1,135 @@
+import asyncio
+import os
+import unittest
+from unittest.mock import patch
+
+from fastapi import HTTPException
+
+os.environ.setdefault("OBJECT_STORAGE_BRIDGE_TOKEN", "test-token")
+os.environ.setdefault("OBJECT_STORAGE_BUCKET", "test-bucket")
+os.environ.setdefault("OBJECT_STORAGE_ENDPOINT", "http://minio.test")
+os.environ.setdefault("OBJECT_STORAGE_PUBLIC_ENDPOINT", "http://minio-public.test")
+os.environ.setdefault("OBJECT_STORAGE_ACCESS_KEY", "test-key")
+os.environ.setdefault("OBJECT_STORAGE_SECRET_KEY", "test-secret")
+
+import main
+
+
+class FakeBody:
+    def __init__(self, data: bytes):
+        self.data = data
+        self.offset = 0
+        self.read_sizes = []
+        self.closed = False
+
+    def read(self, size: int):
+        self.read_sizes.append(size)
+        chunk = self.data[self.offset:self.offset + size]
+        self.offset += len(chunk)
+        return chunk
+
+    def close(self):
+        self.closed = True
+
+
+class FakeS3:
+    def __init__(self, content_length: int, data: bytes = b""):
+        self.content_length = content_length
+        self.body = FakeBody(data)
+        self.get_calls = 0
+
+    def head_object(self, **_kwargs):
+        return {"ContentLength": self.content_length, "ContentType": "image/png"}
+
+    def get_object(self, **_kwargs):
+        self.get_calls += 1
+        return {"Body": self.body, "ContentType": "image/png"}
+
+
+class ClosingUploadS3(FakeS3):
+    def __init__(self, content_length: int, data: bytes):
+        super().__init__(content_length, data)
+        self.uploaded = []
+        self.copied = []
+
+    def upload_fileobj(self, fileobj, bucket, key, ExtraArgs=None):
+        self.uploaded.append((bucket, key, ExtraArgs))
+        fileobj.close()
+
+    def copy_object(self, **kwargs):
+        self.copied.append(kwargs)
+
+
+def completion(expected: int, maximum: int):
+    return main.MultipartCompletion(
+        storageUploadId="storage-upload", objectKey="private/object", parts=[],
+        expectedByteSize=expected, expectedChecksumSha256="a" * 64,
+        expectedMimeType="image/png", maximumByteSize=maximum,
+    )
+
+
+class StorageBridgeBoundsTest(unittest.TestCase):
+    def setUp(self):
+        self.original_s3 = main.internal_s3
+
+    def tearDown(self):
+        main.internal_s3 = self.original_s3
+
+    def test_rejects_actual_object_over_hard_limit_before_opening_body(self):
+        storage = FakeS3(content_length=11)
+        main.internal_s3 = storage
+
+        with self.assertRaises(HTTPException) as raised:
+            main.multipart_completion(completion(expected=10, maximum=10))
+
+        self.assertEqual(raised.exception.status_code, 413)
+        self.assertEqual(raised.exception.detail["code"], "UPLOAD_SIZE_LIMIT_EXCEEDED")
+        self.assertEqual(storage.get_calls, 0)
+
+    def test_rejects_actual_length_mismatch_before_opening_body(self):
+        storage = FakeS3(content_length=17)
+        main.internal_s3 = storage
+
+        with self.assertRaises(HTTPException) as raised:
+            main.multipart_completion(completion(expected=16, maximum=1024))
+
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(raised.exception.detail["code"], "UPLOAD_CHECKSUM_MISMATCH")
+        self.assertEqual(storage.get_calls, 0)
+
+    def test_public_object_response_streams_bounded_chunks_without_key_headers(self):
+        payload = b"x" * (main.STREAM_CHUNK_BYTES + 7)
+        storage = FakeS3(content_length=len(payload), data=payload)
+        main.internal_s3 = storage
+
+        response = main.stream_object(main.ReadRequest(objectKey="safe/internal-key"))
+
+        async def collect():
+            chunks = []
+            async for chunk in response.body_iterator:
+                chunks.append(chunk)
+            return b"".join(chunks)
+
+        self.assertEqual(asyncio.run(collect()), payload)
+        self.assertEqual(response.headers["content-length"], str(len(payload)))
+        self.assertNotIn("safe/internal-key", str(dict(response.headers)))
+        self.assertTrue(storage.body.closed)
+        self.assertTrue(storage.body.read_sizes)
+        self.assertTrue(all(size == main.STREAM_CHUNK_BYTES for size in storage.body.read_sizes))
+
+    def test_image_thumbnail_uses_server_side_copy_after_streamed_safe_upload(self):
+        payload = b"\x89PNG\r\n\x1a\n" + b"x" * 8
+        storage = ClosingUploadS3(content_length=len(payload), data=payload)
+        main.internal_s3 = storage
+
+        with patch.object(main, "ingest_and_scan", return_value=(len(payload), "a" * 64, payload[:32])):
+            result = main.multipart_completion(completion(expected=len(payload), maximum=1024))
+
+        self.assertEqual(len(storage.uploaded), 1)
+        self.assertEqual(len(storage.copied), 1)
+        self.assertEqual(storage.copied[0]["CopySource"]["Key"], result["safeObjectKey"])
+        self.assertEqual(storage.copied[0]["Key"], result["thumbnailObjectKey"])
+
+
+if __name__ == "__main__":
+    unittest.main()

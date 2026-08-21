@@ -1,0 +1,85 @@
+import type { ContentDocument, ContentRevision } from '@prisma/client'
+import { posix } from 'node:path'
+
+export type ContentWithWorkingRevision = ContentDocument & { workingRevision: ContentRevision | null }
+export type ContentWithPublishedRevision = ContentDocument & { publishedRevision: ContentRevision | null }
+
+const safeOwnedMediaUrl = (value: string) => /^\/api\/v1\/public\/media\/[A-Za-z0-9_-]+(?:\/thumbnail)?$/.test(value)
+
+const decodePath = (value: string) => {
+  let decoded = value
+  for (let pass = 0; pass < 5; pass += 1) {
+    const next = decodeURIComponent(decoded)
+    if (next === decoded) return decoded
+    decoded = next
+  }
+  return /%[0-9a-f]{2}/i.test(decoded) ? null : decoded
+}
+
+const safeLegacyImageUrl = (value: unknown) => {
+  if (typeof value !== 'string' || value.includes('\\')) return false
+  let decoded: string | null
+  try {
+    decoded = decodePath(value)
+  } catch {
+    return false
+  }
+  if (!decoded || posix.normalize(decoded) !== decoded || /[?#\u0000-\u001f\u007f]/.test(decoded)) return false
+  const segments = decoded.split('/').slice(1)
+  if (segments.length < 2 || !['images', 'assets'].includes(segments[0])) return false
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..'
+    || !/^[\p{L}\p{N}._~!$&'()*+,;=:@ -]+$/u.test(segment))) return false
+  return /\.(?:avif|gif|jpe?g|png|webp)$/i.test(segments.at(-1) ?? '')
+}
+
+const safePublishedImageUrl = (value: unknown) => typeof value === 'string'
+  && (safeOwnedMediaUrl(value) || safeLegacyImageUrl(value))
+
+export const legacyPublishedBlocks = (blocks: unknown): unknown[] => {
+  if (!Array.isArray(blocks)) return []
+  return blocks.filter((candidate) => {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false
+    const block = candidate as Record<string, unknown>
+    return block.type !== 'image' || safePublishedImageUrl(block.url)
+  })
+}
+
+export const toAdminContent = (document: ContentWithWorkingRevision) => ({
+  id: document.id,
+  publicId: document.publicId,
+  centerId: document.centerId,
+  slug: document.slug,
+  kind: document.kind.toLowerCase(),
+  status: document.status.toLowerCase(),
+  version: document.version,
+  workingRevision: document.workingRevision && {
+    revisionNumber: document.workingRevision.revisionNumber,
+    title: document.workingRevision.title,
+    summary: document.workingRevision.summary,
+    tag: document.workingRevision.tag,
+    internalTarget: document.workingRevision.internalTarget,
+    expiresAt: document.workingRevision.expiresAt?.toISOString() ?? null,
+    blocks: document.workingRevision.blocks,
+    internalNote: document.workingRevision.internalNote,
+  },
+  publishedRevisionNumber: null,
+  rejectionReason: document.rejectionReason,
+  publishedAt: document.publishedAt?.toISOString() ?? null,
+  offlineAt: document.offlineAt?.toISOString() ?? null,
+  offlineReason: document.offlineReason,
+})
+
+export const toPublicContent = (document: ContentWithPublishedRevision) => {
+  const revision = document.publishedRevision
+  if (!revision) return null
+  return {
+    slug: document.slug,
+    kind: document.kind.toLowerCase(),
+    title: revision.title,
+    summary: revision.summary,
+    tag: revision.tag,
+    expiresAt: revision.expiresAt?.toISOString() ?? null,
+    blocks: legacyPublishedBlocks(revision.publishedBlocks ?? revision.blocks),
+    publishedAt: document.publishedAt?.toISOString() ?? null,
+  }
+}

@@ -1,0 +1,457 @@
+import { Injectable } from '@nestjs/common'
+import { AccountStatus, AdminLevel, ContentKind, ContentStatus, Prisma, type ContentRevision } from '@prisma/client'
+import { AuditService } from '../audit/audit.service'
+import { DomainError } from '../common/errors/domain-error'
+import { PrismaService } from '../prisma/prisma.service'
+import { MediaService } from '../media/media.service'
+import { toAdminContent, toPublicContent } from './content.mapper'
+import type { ContentCommandDto, PublishContentDto } from './dto/content-command.dto'
+import type { ContentKindInput, CreateContentDto } from './dto/create-content.dto'
+import type { ReasonedContentCommandDto } from './dto/content-command.dto'
+import type { UpdateContentDto } from './dto/update-content.dto'
+
+interface MutationActor { id: string; requestId: string }
+interface SystemContentDraftActor extends MutationActor {
+  automation: 'recruitment-flash-draft' | 'activity-registration-flash-draft'
+}
+interface SystemFlashDraftInput {
+  slug: string
+  title: string
+  tag: string
+  internalTarget: string
+}
+interface ContentAccess { owner: boolean; centerId: string | null }
+type ContentRevisionFields = Pick<
+  CreateContentDto,
+  'kind' | 'title' | 'summary' | 'tag' | 'internalTarget' | 'expiresAt' | 'blocks' | 'internalNote'
+>
+
+const prismaKind: Record<ContentKindInput, ContentKind> = {
+  flash: ContentKind.FLASH,
+  article: ContentKind.ARTICLE,
+  notice: ContentKind.NOTICE,
+}
+
+export const RECRUITMENT_AUTOMATION_ACTOR_ID = '00000000-0000-4000-8000-000000000054'
+
+@Injectable()
+export class ContentService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly media: MediaService,
+  ) {}
+
+  createManualContentDraft(actor: MutationActor, input: CreateContentDto) {
+    this.validateFields(input)
+    return this.prisma.$transaction(async (tx) => {
+      const access = await this.requireActor(tx, actor.id, false)
+      this.assertCreateScope(access, input.centerId)
+      return this.createDraft(tx, actor, 'ACCOUNT', input.centerId, input)
+    })
+  }
+
+  createSystemFlashDraft(
+    tx: Prisma.TransactionClient,
+    actor: SystemContentDraftActor,
+    input: SystemFlashDraftInput,
+  ) {
+    if (actor.id !== RECRUITMENT_AUTOMATION_ACTOR_ID
+      || !['recruitment-flash-draft', 'activity-registration-flash-draft'].includes(actor.automation)) {
+      throw this.permissionRequired()
+    }
+    const draft: ContentRevisionFields & { slug: string } = {
+      slug: input.slug,
+      kind: 'flash',
+      title: input.title,
+      tag: input.tag,
+      internalTarget: input.internalTarget,
+      blocks: [],
+    }
+    this.validateFields(draft)
+    return this.createDraft(tx, actor, 'SYSTEM', null, draft)
+  }
+
+  updateContentDraft(actor: MutationActor, documentId: string, input: UpdateContentDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const access = await this.requireActor(tx, actor.id, false)
+      const document = await this.findWorking(tx, documentId, access)
+      this.assertVersion(document.version, input.expectedVersion)
+      if (document.status !== ContentStatus.DRAFT && document.status !== ContentStatus.PUBLISHED) {
+        throw this.invalidTransition()
+      }
+      const merged = this.mergeRevision(document.kind, document.workingRevision, input)
+      this.validateFields(merged)
+      await this.media.validateOwnedAttachments(tx, document.centerId, document.id, merged.blocks, false)
+      const claimed = await tx.contentDocument.updateMany({
+        where: {
+          id: document.id,
+          version: document.version,
+          status: { in: [ContentStatus.DRAFT, ContentStatus.PUBLISHED] },
+        },
+        data: {
+          status: ContentStatus.DRAFT,
+          version: { increment: 1 },
+          rejectionReason: null,
+          reviewSubmittedAt: null,
+          reviewSubmittedById: null,
+          approvedAt: null,
+          approvedByAccountId: null,
+        },
+      })
+      if (claimed.count !== 1) throw this.versionConflict()
+      const revision = await tx.contentRevision.create({
+        data: this.revisionData(document.id, document.workingRevision.revisionNumber + 1, actor.id, merged),
+      })
+      const saved = await tx.contentDocument.update({
+        where: { id: document.id },
+        data: { workingRevisionId: revision.id },
+        include: { workingRevision: true },
+      })
+      await this.recordMutation(tx, actor, 'content.draft.updated', document, document.workingRevision, saved, revision)
+      return toAdminContent(saved)
+    })
+  }
+
+  submitContentForReview(actor: MutationActor, documentId: string, input: ContentCommandDto) {
+    return this.transition(actor, documentId, input, false, ContentStatus.DRAFT, ContentStatus.REVIEW, 'content.review.submitted', {
+      rejectionReason: null,
+      reviewSubmittedAt: new Date(),
+      reviewSubmittedById: actor.id,
+    })
+  }
+
+  returnContentToDraft(actor: MutationActor, documentId: string, input: ReasonedContentCommandDto) {
+    return this.transition(actor, documentId, input, true, ContentStatus.REVIEW, ContentStatus.DRAFT, 'content.review.returned', {
+      rejectionReason: input.reason.trim(),
+      approvedAt: null,
+      approvedByAccountId: null,
+    }, input.reason.trim())
+  }
+
+  approveContentForPublication(actor: MutationActor, documentId: string, input: ContentCommandDto) {
+    return this.transition(actor, documentId, input, true, ContentStatus.REVIEW, ContentStatus.PENDING_PUBLICATION, 'content.publication.approved', {
+      approvedAt: new Date(),
+      approvedByAccountId: actor.id,
+    })
+  }
+
+  unpublishContent(actor: MutationActor, documentId: string, input: ReasonedContentCommandDto, now = new Date()) {
+    return this.transition(actor, documentId, input, true, ContentStatus.PUBLISHED, ContentStatus.OFFLINE, 'content.offline', {
+      offlineAt: now,
+      offlineByAccountId: actor.id,
+      offlineReason: input.reason.trim(),
+    }, input.reason.trim())
+  }
+
+  async preview(actorId: string, documentId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const access = await this.requireActor(tx, actorId, false)
+      const document = await this.findWorking(tx, documentId, access)
+      return toAdminContent(document)
+    })
+  }
+
+  publishContent(actor: MutationActor, documentId: string, input: PublishContentDto, now = new Date()) {
+    return this.prisma.$transaction(async (tx) => {
+      const access = await this.requireActor(tx, actor.id, true)
+      const document = await tx.contentDocument.findUnique({
+        where: { id: documentId },
+        include: { workingRevision: true },
+      })
+      if (!document?.workingRevision) throw this.notFound()
+      this.assertDocumentScope(access, document.centerId)
+      this.assertVersion(document.version, input.expectedVersion)
+      if (!input.confirmed || document.status !== ContentStatus.PENDING_PUBLICATION) {
+        throw new DomainError('PORTAL_CONTENT_INVALID_TRANSITION', 'Content is not approved for publication', 422)
+      }
+      const attachments = await this.media.validateOwnedAttachments(
+        tx, document.centerId, document.id, document.workingRevision.blocks as unknown[], true,
+      )
+      const publishedBlocks = this.media.publicBlocks(document.workingRevision.blocks as unknown[], attachments)
+      await tx.contentRevision.update({
+        where: { id: document.workingRevision.id },
+        data: { publishedBlocks: publishedBlocks as Prisma.InputJsonValue },
+      })
+      await this.media.recordContentPublication(tx, document.workingRevision.id, attachments)
+      const updated = await tx.contentDocument.updateMany({
+        where: {
+          id: document.id,
+          version: document.version,
+          status: ContentStatus.PENDING_PUBLICATION,
+        },
+        data: {
+          status: ContentStatus.PUBLISHED,
+          version: { increment: 1 },
+          publishedRevisionId: document.workingRevision.id,
+          publishedAt: now,
+          publishedByAccountId: actor.id,
+          rejectionReason: null,
+          offlineAt: null,
+          offlineByAccountId: null,
+          offlineReason: null,
+        },
+      })
+      if (updated.count !== 1) throw this.versionConflict()
+      const saved = await tx.contentDocument.findUniqueOrThrow({
+        where: { id: document.id }, include: { workingRevision: true },
+      })
+      await this.audit.record(tx, {
+        actorAccountId: actor.id,
+        actorType: 'ACCOUNT',
+        action: 'content.published',
+        targetType: 'ContentDocument',
+        targetId: document.id,
+        before: this.auditSnapshot(document, document.workingRevision),
+        after: this.auditSnapshot(saved, saved.workingRevision!),
+        requestId: actor.requestId,
+      })
+      return toAdminContent(saved)
+    })
+  }
+
+  async publicDetail(slug: string, now = new Date()) {
+    const document = await this.prisma.contentDocument.findFirst({
+      where: {
+        slug,
+        status: { not: ContentStatus.OFFLINE },
+        kind: { in: [ContentKind.ARTICLE, ContentKind.NOTICE] },
+        publishedRevisionId: { not: null },
+        publishedRevision: { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      },
+      include: { publishedRevision: true },
+    })
+    if (!document) throw this.notPublic()
+    const result = toPublicContent(document)
+    if (!result) throw this.notPublic()
+    return result
+  }
+
+  async publicList(now = new Date()) {
+    const documents = await this.prisma.contentDocument.findMany({
+      where: {
+        status: { not: ContentStatus.OFFLINE },
+        publishedRevisionId: { not: null },
+        publishedRevision: { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      },
+      include: { publishedRevision: true },
+      orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }],
+    })
+    return { items: documents.map(toPublicContent).filter((item) => item !== null) }
+  }
+
+  private async transition(
+    actor: MutationActor,
+    documentId: string,
+    input: ContentCommandDto,
+    ownerOnly: boolean,
+    from: ContentStatus,
+    to: ContentStatus,
+    action: string,
+    extra: Prisma.ContentDocumentUpdateManyMutationInput,
+    reason?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const access = await this.requireActor(tx, actor.id, ownerOnly)
+      const document = await this.findWorking(tx, documentId, access)
+      this.assertVersion(document.version, input.expectedVersion)
+      if (document.status !== from) throw this.invalidTransition()
+      if (to === ContentStatus.REVIEW || to === ContentStatus.PENDING_PUBLICATION) {
+        await this.media.validateOwnedAttachments(
+          tx, document.centerId, document.id, document.workingRevision.blocks as unknown[], true,
+        )
+      }
+      const updated = await tx.contentDocument.updateMany({
+        where: { id: document.id, version: document.version },
+        data: { status: to, version: { increment: 1 }, ...extra },
+      })
+      if (updated.count !== 1) throw this.versionConflict()
+      const saved = await tx.contentDocument.findUniqueOrThrow({
+        where: { id: document.id }, include: { workingRevision: true },
+      })
+      await this.recordMutation(tx, actor, action, document, document.workingRevision, saved, saved.workingRevision!, reason)
+      return toAdminContent(saved)
+    })
+  }
+
+  private async createDraft(
+    tx: Prisma.TransactionClient,
+    actor: MutationActor,
+    actorType: 'ACCOUNT' | 'SYSTEM',
+    centerId: string | null,
+    input: ContentRevisionFields & { slug: string },
+  ) {
+    const document = await tx.contentDocument.create({
+      data: {
+        centerId,
+        slug: input.slug,
+        kind: prismaKind[input.kind],
+        createdByAccountId: actor.id,
+      },
+    })
+    const revision = await tx.contentRevision.create({
+      data: this.revisionData(document.id, 1, actor.id, input),
+    })
+    const saved = await tx.contentDocument.update({
+      where: { id: document.id },
+      data: { workingRevisionId: revision.id },
+      include: { workingRevision: true },
+    })
+    await this.audit.record(tx, {
+      ...(actorType === 'ACCOUNT' ? { actorAccountId: actor.id } : {}),
+      actorType,
+      action: 'content.draft.created',
+      targetType: 'ContentDocument',
+      targetId: document.id,
+      after: this.auditSnapshot(saved, revision),
+      requestId: actor.requestId,
+    })
+    return toAdminContent(saved)
+  }
+
+  private async findWorking(tx: Prisma.TransactionClient, documentId: string, access?: ContentAccess) {
+    const document = await tx.contentDocument.findUnique({
+      where: { id: documentId }, include: { workingRevision: true },
+    })
+    if (!document?.workingRevision) throw this.notFound()
+    if (access) this.assertDocumentScope(access, document.centerId)
+    return document as typeof document & { workingRevision: ContentRevision }
+  }
+
+  private mergeRevision(
+    kind: ContentKind,
+    revision: ContentRevision,
+    input: UpdateContentDto,
+  ): ContentRevisionFields {
+    return {
+      kind: kind.toLowerCase() as ContentKindInput,
+      title: input.title ?? revision.title,
+      summary: input.summary ?? revision.summary ?? undefined,
+      tag: input.tag ?? revision.tag ?? undefined,
+      internalTarget: input.internalTarget ?? revision.internalTarget ?? undefined,
+      expiresAt: input.expiresAt ?? revision.expiresAt?.toISOString(),
+      blocks: input.blocks ?? revision.blocks as unknown[],
+      internalNote: input.internalNote ?? revision.internalNote ?? undefined,
+    }
+  }
+
+  private async requireActor(
+    tx: Prisma.TransactionClient,
+    accountId: string,
+    ownerOnly: boolean,
+  ): Promise<ContentAccess> {
+    const account = await tx.account.findUnique({
+      where: { id: accountId },
+      select: { status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true },
+    })
+    const isOwner = account?.status === AccountStatus.ENABLED
+      && !account.mustChangePassword
+      && account.adminLevel === AdminLevel.OWNER
+    const isAdmin = account?.status === AccountStatus.ENABLED
+      && !account.mustChangePassword
+      && account.adminLevel === AdminLevel.ADMIN
+      && account.adminCenterId !== null
+    if ((ownerOnly && !isOwner) || (!ownerOnly && !isOwner && !isAdmin)) {
+      throw this.permissionRequired()
+    }
+    return { owner: isOwner, centerId: account?.adminCenterId ?? null }
+  }
+
+  private assertCreateScope(access: ContentAccess, centerId: string) {
+    if (!access.owner && access.centerId !== centerId) throw this.permissionRequired()
+  }
+
+  private assertDocumentScope(access: ContentAccess, centerId: string | null) {
+    if (!access.owner && access.centerId !== centerId) throw this.permissionRequired()
+  }
+
+  private permissionRequired() {
+    return new DomainError('PORTAL_CONTENT_PERMISSION_REQUIRED', 'Content permission is required', 403)
+  }
+
+  private assertVersion(actual: number, expected: number | undefined) {
+    if (expected === undefined || actual !== expected) {
+      throw new DomainError('PORTAL_CONTENT_VERSION_CONFLICT', 'Content changed; refresh and retry', 409)
+    }
+  }
+
+  private versionConflict() {
+    return new DomainError('PORTAL_CONTENT_VERSION_CONFLICT', 'Content changed; refresh and retry', 409)
+  }
+
+  private validateFields(input: ContentRevisionFields) {
+    if (input.kind === 'flash') {
+      if (!input.tag?.trim() || !input.internalTarget?.trim() || input.summary !== undefined || input.blocks.length > 0) {
+        throw new DomainError('VALIDATION_FAILED', 'Flash content requires tag and internalTarget only', 400)
+      }
+      return
+    }
+    if (!input.summary?.trim() || input.blocks.length === 0 || input.tag !== undefined || input.internalTarget !== undefined) {
+      throw new DomainError('VALIDATION_FAILED', 'Article and notice content require summary and safe blocks', 400)
+    }
+  }
+
+  private revisionData(
+    documentId: string,
+    revisionNumber: number,
+    actorId: string,
+    input: ContentRevisionFields,
+  ): Prisma.ContentRevisionUncheckedCreateInput {
+    return {
+      documentId,
+      revisionNumber,
+      title: input.title.trim(),
+      summary: input.summary?.trim(),
+      tag: input.tag?.trim(),
+      internalTarget: input.internalTarget?.trim(),
+      expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+      blocks: input.blocks as Prisma.InputJsonValue,
+      internalNote: input.internalNote?.trim(),
+      createdByAccountId: actorId,
+    }
+  }
+
+  private auditSnapshot(document: { status: ContentStatus; version: number }, revision: ContentRevision) {
+    return {
+      status: document.status,
+      version: document.version,
+      revisionNumber: revision.revisionNumber,
+      title: revision.title,
+    }
+  }
+
+  private async recordMutation(
+    tx: Prisma.TransactionClient,
+    actor: MutationActor,
+    action: string,
+    beforeDocument: { id: string; status: ContentStatus; version: number },
+    beforeRevision: ContentRevision,
+    afterDocument: { id: string; status: ContentStatus; version: number },
+    afterRevision: ContentRevision,
+    reason?: string,
+  ) {
+    await this.audit.record(tx, {
+      actorAccountId: actor.id,
+      actorType: 'ACCOUNT',
+      action,
+      targetType: 'ContentDocument',
+      targetId: afterDocument.id,
+      before: this.auditSnapshot(beforeDocument, beforeRevision),
+      after: this.auditSnapshot(afterDocument, afterRevision),
+      reason,
+      requestId: actor.requestId,
+    })
+  }
+
+  private invalidTransition() {
+    return new DomainError('PORTAL_CONTENT_INVALID_TRANSITION', 'Content cannot make this transition', 422)
+  }
+
+  private notFound() {
+    return new DomainError('NOT_FOUND', 'Content was not found', 404)
+  }
+
+  private notPublic() {
+    return new DomainError('PORTAL_SOURCE_NOT_PUBLIC', 'Content is not public', 404)
+  }
+}
