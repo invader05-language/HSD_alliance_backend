@@ -30,13 +30,19 @@ Login creates an HTTP-only `hsd_session` cookie. The login and password-change r
 
 ## Verification
 
-All integration tests require `TEST_DATABASE_URL` to target a separate `hsd_test` database/schema; the test suite rejects the development database target. In PowerShell:
+`pnpm test` starts a uniquely named, loopback-only disposable PostgreSQL container for each run, migrates it, and removes only that container in `finally`. Docker is therefore required. The runner refuses Node versions below 22.19 and refuses to remove names outside its `hsd-test-<uuid>` ownership pattern. It keeps the database name `hsd_test` inside the owned container so test-level safety guards remain effective. Run it with the supported Node installation in PowerShell:
 
 ```powershell
-$env:TEST_DATABASE_URL='postgresql://hsd:hsd_local_password@localhost:5433/hsd_test?schema=public'
-pnpm test
-pnpm test:contract
+$node219='C:\Users\EDY\scoop\apps\nvs\current\nodejs\node\22.19.0\x64\node.exe'
+$node219Bin=Split-Path $node219
+$env:PATH="$node219Bin;$env:PATH"
+$pnpmCjs='C:\Users\EDY\AppData\Local\pnpm\store\v11\links\@\pnpm\10.33.0\9db61cf12ef3efeb928500fc0cea6798f97030943064cdb35a0b02733e138f2e\node_modules\pnpm\bin\pnpm.cjs'
+& $node219 $pnpmCjs test
+& $node219 $pnpmCjs test:contract
+& $node219 $pnpmCjs worker:verify
 ```
+
+`worker:verify` migrates its own container, starts the real worker process, proves a polling cycle produces one receipt and one draft for a single event without replay, and requires an exit code of zero after `SIGTERM`.
 
 Other useful checks are `pnpm db:status`, `pnpm build`, and `pnpm db:seed`.
 
