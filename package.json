@@ -5,20 +5,33 @@
   "type": "commonjs",
   "packageManager": "pnpm@10.33.0",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.19.0 <23"
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "build": "nest build",
     "start": "node dist/main.js",
-    "test": "vitest run --config vitest.config.mts",
+    "worker:dev": "nest build && node dist/worker-main.js",
+    "worker:start": "node dist/worker-main.js",
+    "worker:verify": "nest build && node scripts/run-isolated-tests.cjs test/worker-lifecycle.e2e-spec.ts",
+    "test": "node scripts/run-isolated-tests.cjs",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:generate": "dotenv -e .env -- prisma generate",
     "db:migrate": "dotenv -e .env -- prisma migrate deploy",
-    "db:status": "dotenv -e .env -- prisma migrate status"
+    "db:status": "dotenv -e .env -- prisma migrate status",
+    "db:seed": "dotenv -e .env -- tsx src/prisma/seed.ts",
+    "owner-activation": "dotenv -e .env -- tsx scripts/alliance-owner-activation.ts",
+    "core-member-roster": "dotenv -e .env -- tsx scripts/core-member-roster-sync.ts",
+    "db:verify:fresh": "node scripts/verify-fresh-migrations.cjs",
+    "test:contract": "node scripts/run-isolated-tests.cjs test/phase1-contract-spec.ts",
+    "test:contract:phase2": "node scripts/run-isolated-tests.cjs test/recruitment-contract-spec.ts",
+    "export:openapi": "nest build && node scripts/export-browser-openapi.cjs",
+    "storage:test": "python -m unittest discover -s infra/storage-bridge -p test_main.py"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.2",
+    "@fastify/helmet": "^13.1.0",
     "@fastify/static": "8.3.0",
     "@nestjs/common": "11.1.6",
     "@nestjs/config": "4.0.2",
@@ -26,9 +39,10 @@
     "@nestjs/platform-fastify": "11.1.6",
     "@nestjs/swagger": "11.2.0",
     "@prisma/client": "6.19.0",
+    "argon2": "~0.44.0",
     "class-transformer": "0.5.1",
     "class-validator": "0.14.2",
-    "fastify": "5.6.1",
+    "fastify": "5.4.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
   },

@@ -1,12 +1,37 @@
 import { ValidationPipe } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
+import cookie from '@fastify/cookie'
+import helmet from '@fastify/helmet'
 import {
   FastifyAdapter,
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify'
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger'
+import { DocumentBuilder, getSchemaPath, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger'
 import { AppModule } from './app.module'
+import {
+  DtoValidationException,
+  HttpErrorFilter,
+} from './common/errors/http-error.filter'
+import { configureRequestContext } from './common/http/request-context'
+import { CsrfGuard } from './common/security/csrf.guard'
+import { SessionService } from './auth/session.service'
+import { PHASE_ONE_RESPONSE_MODELS } from './common/openapi/phase-one-response.dto'
+import { PHASE_TWO_RESPONSE_MODELS } from './common/openapi/recruitment-response.dto'
+import { ASSESSMENT_RESPONSE_MODELS } from './common/openapi/assessment-response.dto'
+import { CONTENT_RESPONSE_MODELS } from './content/dto/content-response.dto'
+import { PORTAL_RESPONSE_MODELS } from './portal/dto/portal-response.dto'
+import { DASHBOARD_RESPONSE_MODELS } from './dashboard/dto/dashboard-response.dto'
+import { UPLOAD_RESPONSE_MODELS } from './uploads/dto/upload.dto'
+import { MEDIA_RESPONSE_MODELS } from './media/dto/media-attachment.dto'
+import { PROJECT_RESPONSE_MODELS } from './projects/dto/project-response.dto'
+import { ACTIVITY_RESPONSE_MODELS } from './activities/dto/activity-response.dto'
+import { REGISTRATION_RESPONSE_MODELS } from './registrations/dto/registration-response.dto'
+import { RESOURCE_RESPONSE_MODELS } from './resources/dto/resource-response.dto'
+import { HONOR_RESPONSE_MODELS } from './honors/dto/honor-response.dto'
+import { GROWTH_RECORD_RESPONSE_MODELS } from './growth/dto/growth-record-response.dto'
+import { HELP_RESPONSE_MODELS } from './help/dto/help-response.dto'
+import { PublicHomepageStatsResponseDto } from './homepage/dto/homepage-stats-response.dto'
 
 export async function createApp(): Promise<NestFastifyApplication> {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -20,18 +45,30 @@ export async function createApp(): Promise<NestFastifyApplication> {
     },
   )
   const config = app.get(ConfigService)
+  const sessions = app.get(SessionService)
+  const allowedOrigin = config.get<string>('CORS_ORIGIN', 'http://localhost:3000')
+
+  app.register(cookie)
+  app.register(helmet)
+  app.getHttpAdapter().getInstance().addHook('onRequest', configureRequestContext)
 
   app.setGlobalPrefix('api/v1')
   app.enableShutdownHooks()
   app.enableCors({
-    origin: config.get<string>('CORS_ORIGIN', 'http://localhost:3000'),
+    origin: allowedOrigin,
     credentials: true,
   })
+  app.useGlobalFilters(new HttpErrorFilter())
+  app.useGlobalGuards(new CsrfGuard(allowedOrigin, (sessionToken, csrfToken) => sessions.validateCsrfToken(sessionToken, csrfToken)))
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
       whitelist: true,
       forbidNonWhitelisted: true,
+      exceptionFactory: (errors) =>
+        new DtoValidationException(
+          errors.flatMap((error) => Object.values(error.constraints ?? {})),
+        ),
     }),
   )
 
@@ -39,11 +76,157 @@ export async function createApp(): Promise<NestFastifyApplication> {
     .setTitle('白云HSD开发者部落 API')
     .setDescription('白云HSD开发者部落 Web 服务端 API')
     .setVersion('1.0')
+    .addCookieAuth('hsd_session', { type: 'apiKey', in: 'cookie', name: 'hsd_session' }, 'sessionCookie')
     .build()
-  const document = SwaggerModule.createDocument(app, openApiConfig)
+  const document = SwaggerModule.createDocument(app, openApiConfig, {
+    extraModels: [
+      ...PHASE_ONE_RESPONSE_MODELS,
+      ...PHASE_TWO_RESPONSE_MODELS,
+      ...ASSESSMENT_RESPONSE_MODELS,
+      ...CONTENT_RESPONSE_MODELS,
+      ...PORTAL_RESPONSE_MODELS,
+      ...DASHBOARD_RESPONSE_MODELS,
+      ...UPLOAD_RESPONSE_MODELS,
+      ...MEDIA_RESPONSE_MODELS,
+      ...PROJECT_RESPONSE_MODELS,
+      ...ACTIVITY_RESPONSE_MODELS,
+      ...REGISTRATION_RESPONSE_MODELS,
+      ...RESOURCE_RESPONSE_MODELS,
+      ...HONOR_RESPONSE_MODELS,
+      ...GROWTH_RECORD_RESPONSE_MODELS,
+      ...HELP_RESPONSE_MODELS,
+      PublicHomepageStatsResponseDto,
+    ],
+  })
+  configurePhaseOneOpenApiContract(document)
   SwaggerModule.setup('api/docs', app, document, {
     jsonDocumentUrl: 'api/docs-json',
   })
 
   return app
+}
+
+const mutatingPhaseOnePaths = new Set([
+  'POST /api/v1/auth/change-password',
+  'POST /api/v1/auth/logout',
+  'POST /api/v1/auth/logout-all',
+  'PATCH /api/v1/members/me',
+  'POST /api/v1/members/me/honors',
+  'PATCH /api/v1/members/me/honors/{id}/consent',
+  'POST /api/v1/members/me/growth-records',
+  'PATCH /api/v1/members/me/growth-records/{id}',
+  'DELETE /api/v1/members/me/growth-records/{id}',
+  'POST /api/v1/admin/honors/{id}/approve',
+  'POST /api/v1/admin/members',
+  'PATCH /api/v1/admin/members/{personId}/profile',
+  'POST /api/v1/admin/members/{personId}/promote',
+  'POST /api/v1/admin/accounts/{accountId}/grant',
+  'POST /api/v1/admin/accounts/{accountId}/revoke',
+  'POST /api/v1/admin/accounts/{accountId}/enable',
+  'POST /api/v1/admin/accounts/{accountId}/disable',
+  'POST /api/v1/admin/accounts/{accountId}/promote-owner',
+  'POST /api/v1/admin/accounts/{accountId}/demote-owner',
+  'POST /api/v1/admin/organization/memberships',
+  'PATCH /api/v1/admin/organization/memberships/{personId}',
+  'POST /api/v1/admin/organization/memberships/{personId}/retire',
+  'POST /api/v1/admin/imports/preparatory-members/dry-run',
+  'POST /api/v1/admin/imports/preparatory-members/commit',
+])
+
+const securedPhaseOnePaths = new Set([
+  'GET /api/v1/auth/session',
+  ...mutatingPhaseOnePaths,
+  'GET /api/v1/members/me',
+  'GET /api/v1/members/me/honors',
+  'GET /api/v1/members/me/growth-records',
+  'GET /api/v1/members/me/growth-records/{id}',
+  'GET /api/v1/admin/honors',
+  'GET /api/v1/admin/members',
+  'GET /api/v1/admin/accounts',
+  'GET /api/v1/admin/organization/centers',
+  'GET /api/v1/recruitment/results/me/{resultId}/responsible-contacts/{contactPersonId}',
+])
+
+const successfulPhaseOneResponses = new Map<string, { status: string; schema: string }>([
+  ['GET /api/v1/health/live', { status: '200', schema: 'HealthLiveResponseDto' }],
+  ['GET /api/v1/health/ready', { status: '200', schema: 'HealthReadyResponseDto' }],
+  ['POST /api/v1/auth/login', { status: '201', schema: 'AuthSessionResponseDto' }],
+  ['GET /api/v1/auth/session', { status: '200', schema: 'CurrentSessionResponseDto' }],
+  ['POST /api/v1/auth/change-password', { status: '201', schema: 'AuthSessionResponseDto' }],
+  ['GET /api/v1/members/me', { status: '200', schema: 'MemberProfileResponseDto' }],
+  ['PATCH /api/v1/members/me', { status: '200', schema: 'MemberProfileResponseDto' }],
+  ['GET /api/v1/public/members', { status: '200', schema: 'PublicMemberListResponseDto' }],
+  ['GET /api/v1/public/members/{publicId}', { status: '200', schema: 'PublicMemberResponseDto' }],
+  ['GET /api/v1/public/core-members', { status: '200', schema: 'PublicMemberListResponseDto' }],
+  ['GET /api/v1/public/centers', { status: '200', schema: 'PublicCenterListResponseDto' }],
+  ['GET /api/v1/public/centers/{publicSlug}', { status: '200', schema: 'PublicCenterDetailResponseDto' }],
+  ['GET /api/v1/public/homepage/stats', { status: '200', schema: 'PublicHomepageStatsResponseDto' }],
+  ['GET /api/v1/recruitment/results/me/{resultId}/responsible-contacts/{contactPersonId}', { status: '200', schema: 'RecruitmentResponsibleContactValueDto' }],
+  ['GET /api/v1/admin/organization/centers', { status: '200', schema: 'AdminCenterListResponseDto' }],
+  ['POST /api/v1/admin/organization/memberships', { status: '201', schema: 'OrganizationMembershipResponseDto' }],
+  ['PATCH /api/v1/admin/organization/memberships/{personId}', { status: '200', schema: 'OrganizationMembershipResponseDto' }],
+  ['POST /api/v1/admin/organization/memberships/{personId}/retire', { status: '200', schema: 'RetiredOrganizationMembershipResponseDto' }],
+  ['POST /api/v1/admin/imports/preparatory-members/dry-run', { status: '200', schema: 'PreparatoryMemberImportReportResponseDto' }],
+  ['POST /api/v1/admin/imports/preparatory-members/commit', { status: '201', schema: 'PreparatoryMemberImportReportResponseDto' }],
+  ['POST /api/v1/admin/members', { status: '201', schema: 'ManagedMemberCreatedResponseDto' }],
+  ['GET /api/v1/admin/members', { status: '200', schema: 'ManagedMemberListResponseDto' }],
+  ['PATCH /api/v1/admin/members/{personId}/profile', { status: '200', schema: 'MemberProfileResponseDto' }],
+  ['POST /api/v1/admin/members/{personId}/promote', { status: '200', schema: 'ManagedMemberResponseDto' }],
+  ['GET /api/v1/admin/accounts', { status: '200', schema: 'AdminAccountListResponseDto' }],
+])
+
+export function configurePhaseOneOpenApiContract(document: OpenAPIObject): void {
+  document.components ??= {}
+  document.components.schemas ??= {}
+  document.components.responses ??= {}
+  document.components.schemas.ErrorResponse = {
+    type: 'object',
+    required: ['code', 'message', 'requestId'],
+    properties: {
+      code: { type: 'string', example: 'VALIDATION_FAILED' },
+      message: { type: 'string', example: 'Request could not be processed' },
+      requestId: { type: 'string', example: 'req_01' },
+      fieldErrors: { type: 'object', additionalProperties: { type: 'string' } },
+    },
+  }
+  document.components.responses.ErrorResponse = {
+    description: 'Stable application error envelope',
+    content: {
+      'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
+    },
+  }
+
+  for (const [path, item] of Object.entries(document.paths)) {
+    for (const method of ['get', 'post', 'patch', 'put', 'delete'] as const) {
+      const operation = item[method]
+      if (!operation) continue
+      const key = `${method.toUpperCase()} ${path}`
+      operation.responses ??= {}
+      const success = successfulPhaseOneResponses.get(key)
+      if (success) {
+        operation.responses[success.status] = {
+          description: 'Successful response',
+          content: {
+            'application/json': { schema: { $ref: getSchemaPath(success.schema) } },
+          },
+        }
+      }
+      for (const status of ['400', '401', '403', '404', '409', '422', '423', '500', '503']) {
+        operation.responses[status] ??= { $ref: '#/components/responses/ErrorResponse' }
+      }
+      if (securedPhaseOnePaths.has(key)) operation.security = [{ sessionCookie: [] }]
+      if (mutatingPhaseOnePaths.has(key)) {
+        operation.parameters ??= []
+        if (!operation.parameters.some((parameter) => 'name' in parameter && parameter.name === 'X-CSRF-Token')) {
+          operation.parameters.push({
+            name: 'X-CSRF-Token',
+            in: 'header',
+            required: true,
+            description: 'CSRF token returned by login or password-change responses',
+            schema: { type: 'string' },
+          })
+        }
+      }
+    }
+  }
 }

@@ -1,9 +1,30 @@
-node_modules/
+.superpowers/
+.worktrees/
+
+# Project-local runtime
+.tools
+.tools/
+
+# Private association records are local-only
+社团成立信息表（6.20更新汇总）/
+
+# Mobile concepts are not part of the desktop-first delivery
+白云HSD开发者部落-首页设计稿-移动端.png
+
+# Build and test outputs
 dist/
-.env
-*.log
+.pnpm-store/
+.venv/
+__pycache__/
+node_modules/
+.tmp/
+test-results/
+.env*
+!.env.example
 *.tsbuildinfo
-.idea/
-.vscode/
+
+# OS/editor files
 .DS_Store
 Thumbs.db
+.idea/
+.vscode/

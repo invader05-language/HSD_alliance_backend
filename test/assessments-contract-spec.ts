@@ -1,0 +1,50 @@
+import 'reflect-metadata'
+import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import type { OpenAPIObject } from '@nestjs/swagger'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createApp } from '../src/app.factory'
+import { testOrigin } from './helpers/auth'
+
+process.env.CORS_ORIGIN = testOrigin
+
+describe('assessment OpenAPI contract', () => {
+  let app: NestFastifyApplication
+
+  beforeAll(async () => {
+    app = await createApp()
+    await app.init()
+    await app.getHttpAdapter().getInstance().ready()
+  })
+
+  afterAll(async () => app?.close())
+
+  it('documents versioned assessment and result routes with schemas, session security and CSRF', async () => {
+    const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
+    const routes = [
+      ['get', '/api/v1/admin/recruitment/batches/{batchId}/assessments', '200', 'AssessmentBatchResponseDto'],
+      ['get', '/api/v1/admin/recruitment/batches/{batchId}/assessments/adjustment-targets', '200', 'AssessmentAdjustmentTargetCatalogResponseDto'],
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/round-results', '201', 'AssessmentRoundMutationResponseDto'],
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/adjustment-proposals', '201', 'AssessmentProposalMutationResponseDto'],
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/adjustment-decisions', '201', 'AssessmentDecisionMutationResponseDto'],
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/advance', '201', 'AssessmentBatchStateResponseDto'],
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/publish', '201', 'AssessmentPublicationResponseDto'],
+      ['get', '/api/v1/recruitment/results/me', '200', 'MyRecruitmentResultListDto'],
+    ] as const
+
+    for (const [method, path, status, schemaName] of routes) {
+      const operation = document.paths[path]?.[method]
+      expect(operation, `${method.toUpperCase()} ${path}`).toBeDefined()
+      expect(operation?.security).toEqual([{ sessionCookie: [] }])
+      expect(operation?.responses?.[status]).toMatchObject({
+        content: { 'application/json': { schema: { $ref: `#/components/schemas/${schemaName}` } } },
+      })
+      expect(document.components?.schemas?.[schemaName], schemaName).toBeDefined()
+      expect(operation?.responses?.['400']).toEqual({ $ref: '#/components/responses/ErrorResponse' })
+      if (method === 'post') {
+        expect(operation?.parameters).toEqual(expect.arrayContaining([
+          expect.objectContaining({ name: 'X-CSRF-Token', in: 'header', required: true }),
+        ]))
+      }
+    }
+  })
+})

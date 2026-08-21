@@ -1,0 +1,73 @@
+import { ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger'
+import { PublicContentResponseDto } from '../../content/dto/content-response.dto'
+
+export class PortalCatalogSnapshotResponseDto {
+  @ApiProperty() slug!: string
+  @ApiProperty() title!: string
+  @ApiPropertyOptional({ type: String, nullable: true }) summary?: string | null
+  @ApiPropertyOptional() category?: string
+  @ApiPropertyOptional() year?: string
+  @ApiPropertyOptional() description?: string
+  @ApiPropertyOptional() achievement?: string
+  @ApiPropertyOptional() projectStage?: string
+  @ApiPropertyOptional() challenge?: string
+  @ApiPropertyOptional() solution?: string
+  @ApiPropertyOptional({ type: [Object] }) members?: Array<{ name: string }>
+  @ApiPropertyOptional({ type: Number, nullable: true }) displayOrder?: number | null
+  @ApiPropertyOptional({ type: Number, minimum: 0 }) memberCount?: number
+  @ApiPropertyOptional({ type: Object, nullable: true }) cover?: Record<string, unknown> | null
+  @ApiPropertyOptional({ type: [Object] }) details?: Array<Record<string, unknown>>
+  @ApiPropertyOptional() available?: boolean
+  @ApiPropertyOptional() type?: string
+  @ApiPropertyOptional() date?: string
+  @ApiPropertyOptional() time?: string
+  @ApiPropertyOptional() location?: string
+  @ApiPropertyOptional() content?: string
+  @ApiPropertyOptional({ type: [String] }) agenda?: string[]
+  @ApiPropertyOptional({ format: 'date-time' }) registrationEndAt?: string
+  @ApiPropertyOptional() registrationOpen?: boolean
+  @ApiPropertyOptional() versionLabel?: string
+  @ApiPropertyOptional({ enum: ['public', 'member'] }) access?: 'public' | 'member'
+  @ApiPropertyOptional({ enum: ['article', 'pdf', 'docx', 'archive', 'external'] }) kind?: string
+  @ApiPropertyOptional({ enum: ['web', 'pdf', 'docx', 'zip', 'external'] }) format?: string
+  @ApiPropertyOptional({ type: Object }) variant?: Record<string, unknown>
+}
+
+export class PortalResolvedEntryResponseDto {
+  @ApiProperty({ enum: ['flash', 'news', 'projects', 'activities', 'gallery', 'resources'] })
+  slot!: 'flash' | 'news' | 'projects' | 'activities' | 'gallery' | 'resources'
+  @ApiProperty({ minimum: 1, maximum: 4 }) position!: number
+  @ApiProperty({
+    nullable: true,
+    oneOf: [
+      { $ref: getSchemaPath(PublicContentResponseDto) },
+      { $ref: getSchemaPath(PortalCatalogSnapshotResponseDto) },
+    ],
+  })
+  content!: PublicContentResponseDto | PortalCatalogSnapshotResponseDto | null
+}
+
+export class AdminPortalConfigurationResponseDto {
+  @ApiProperty({ minimum: 0 }) version!: number
+  @ApiProperty({ type: () => [PortalResolvedEntryResponseDto] }) entries!: PortalResolvedEntryResponseDto[]
+  @ApiProperty({ type: Object, description: 'Global home/join visual attachment references' })
+  visuals!: Record<string, { attachmentId?: string; alt?: string }>
+}
+
+export class PublishedPortalConfigurationResponseDto extends AdminPortalConfigurationResponseDto {
+  @ApiProperty({ format: 'date-time' }) publishedAt!: string
+}
+
+export class PublicPortalResponseDto {
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) publishedAt!: string | null
+  @ApiProperty({ type: () => [PortalResolvedEntryResponseDto] }) entries!: PortalResolvedEntryResponseDto[]
+  @ApiPropertyOptional({ type: Object }) visuals?: Record<string, { url: string; thumbnailUrl?: string; alt: string }>
+}
+
+export const PORTAL_RESPONSE_MODELS = [
+  PortalCatalogSnapshotResponseDto,
+  PortalResolvedEntryResponseDto,
+  AdminPortalConfigurationResponseDto,
+  PublishedPortalConfigurationResponseDto,
+  PublicPortalResponseDto,
+] as const

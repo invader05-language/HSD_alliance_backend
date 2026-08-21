@@ -1,0 +1,67 @@
+export interface MemberProjectionRecord {
+  id: string
+  name: string
+  grade: string
+  className: string
+  bio: string | null
+  avatarAssetId: string | null
+  avatarApproved: boolean
+  avatarAsset: { publicToken: string } | null
+  baizeDirection: BaizeDirection | null
+  publicMemberProjection: {
+    publicId: string
+    publicToken: string
+    membership: {
+      duty: 'REGULAR' | 'CORE'
+      center: { id: string; slug: string; name: string }
+    }
+  } | null
+  organizationPositions?: Array<{
+    type: 'ALLIANCE_OWNER' | 'CENTER_MINISTER' | 'PROJECT_LEAD'
+    centerId: string | null
+  }>
+  honors: Array<{
+    publicId: string
+    title: string
+    type: string
+    description: string
+    awardedAt: Date
+  }>
+}
+
+export const safeAvatar = (avatarAsset: { publicToken: string } | null, avatarApproved: boolean) =>
+  avatarAsset && avatarApproved
+    ? { kind: 'asset' as const, publicToken: avatarAsset.publicToken }
+    : { kind: 'default' as const, variant: 'white-hsd' as const }
+
+export const publicMember = (person: MemberProjectionRecord) => {
+  const membership = person.publicMemberProjection?.membership
+  const publicProjection = person.publicMemberProjection
+  if (!membership || !publicProjection) throw new Error('Public member projection requires current membership')
+  const result = {
+    publicId: publicProjection.publicToken,
+    name: person.name,
+    grade: person.grade,
+    className: person.className,
+    avatar: safeAvatar(person.avatarAsset, person.avatarApproved),
+    center: { publicSlug: membership.center.slug, name: membership.center.name },
+    duty: membership.duty,
+    honors: person.honors.map((honor) => ({
+      id: honor.publicId,
+      title: honor.title,
+      type: honor.type,
+      description: honor.description,
+      awardedAt: honor.awardedAt.toISOString().slice(0, 10),
+      featured: false,
+    })),
+    positions: (person.organizationPositions ?? []).map((position) => ({
+      type: position.type,
+      ...(position.centerId ? { centerPublicSlug: membership.center.slug } : {}),
+    })),
+    ...(person.bio ? { bio: person.bio, biography: person.bio } : {}),
+  }
+  return membership.center.slug === 'baize-development' && person.baizeDirection
+    ? { ...result, baizeDirection: person.baizeDirection }
+    : result
+}
+import type { BaizeDirection } from '@prisma/client'

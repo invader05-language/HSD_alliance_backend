@@ -6,3 +6,1329 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+enum PersonStatus {
+  PREPARATORY
+  FORMAL_MEMBER
+  NOT_ADMITTED
+}
+
+enum AccountStatus {
+  ENABLED
+  DISABLED
+}
+
+enum AdminLevel {
+  MEMBER
+  ADMIN
+  OWNER
+}
+
+enum MemberDuty {
+  REGULAR
+  CORE
+}
+
+enum OrganizationPositionType {
+  ALLIANCE_OWNER
+  CENTER_MINISTER
+  PROJECT_LEAD
+}
+
+enum MembershipSource {
+  DIRECT_ENTRY
+  RECRUITMENT
+  ADJUSTMENT
+}
+
+enum AuditActorType {
+  ACCOUNT
+  SYSTEM
+}
+
+enum RecruitmentBatchLifecycleStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  ARCHIVED
+}
+
+enum RecruitmentBatchManualOverride {
+  NONE
+  FORCE_OPEN
+  PAUSED
+  FORCE_CLOSED
+}
+
+enum RecruitmentApplicationStatus {
+  SUBMITTED
+  WITHDRAWN
+  PROCESSING
+  COMPLETED
+}
+
+enum RecruitmentPreferenceRank {
+  FIRST
+  SECOND
+  THIRD
+}
+
+enum RecruitmentAssessmentStatus {
+  ASSESSING
+  READY_TO_PUBLISH
+  PUBLISHED
+}
+
+enum RecruitmentRoundOutcome {
+  PASSED
+  FAILED
+}
+
+enum RecruitmentFinalDecision {
+  ADMITTED
+  NOT_ADMITTED
+}
+
+enum RecruitmentAdmissionSource {
+  FIRST_CHOICE
+  ADJUSTMENT
+}
+
+enum BaizeDirection {
+  HARMONYOS_DEVELOPMENT
+  BACKEND_ARCHITECTURE
+  AIGC_LARGE_MODEL
+  UI_UX_DESIGN
+  EMBEDDED_DEVELOPMENT
+}
+
+enum ProjectCategory {
+  CAMPUS_SERVICE
+  AI_APPLICATION
+  SMART_HARDWARE
+  INDUSTRY_DIGITALIZATION
+}
+
+model Person {
+  id                      String                   @id @default(uuid()) @db.Uuid
+  studentId               String                   @unique @map("student_id")
+  name                    String
+  grade                   String
+  className               String                   @map("class_name")
+  contact                 String?
+  bio                     String?
+  avatarObjectKey         String?                  @map("avatar_object_key")
+  avatarAssetId           String?                  @map("avatar_asset_id") @db.Uuid
+  avatarApproved          Boolean                  @default(false) @map("avatar_approved")
+  publicProfileEnabled    Boolean                  @default(false) @map("public_profile_enabled")
+  baizeDirection          BaizeDirection?          @map("baize_direction")
+  status                  PersonStatus             @default(PREPARATORY)
+  version                 Int                      @default(1)
+  createdAt               DateTime                 @default(now()) @map("created_at")
+  updatedAt               DateTime                 @updatedAt @map("updated_at")
+  account                 Account?
+  membership              CenterMembership?
+  publicMemberProjection  PublicMemberProjection?
+  coreRelation            CoreMemberRelation?
+  leadership              CenterLeadership?
+  organizationPositions   OrganizationPosition[]
+  recruitmentApplications RecruitmentApplication[]
+  honors                  Honor[]
+  projectRevisionMembers  ProjectRevisionMember[]
+  growthRecords           GrowthRecord[]
+  avatarAsset             MediaAsset?              @relation("PersonAvatarAsset", fields: [avatarAssetId], references: [id], onDelete: Restrict)
+
+  @@map("people")
+}
+
+model Center {
+  id                      String                             @id @default(uuid()) @db.Uuid
+  slug                    String                             @unique
+  name                    String                             @unique
+  active                  Boolean                            @default(true)
+  createdAt               DateTime                           @default(now()) @map("created_at")
+  updatedAt               DateTime                           @updatedAt @map("updated_at")
+  memberships             CenterMembership[]
+  leadership              CenterLeadership?
+  organizationPositions   OrganizationPosition[]
+  scopedAdmins            Account[]                          @relation("AdminCenter")
+  openRecruitmentBatches  RecruitmentBatchOpenCenter[]
+  recruitmentPreferences  RecruitmentApplicationPreference[]
+  adjustmentProposals     RecruitmentAdjustmentProposal[]
+  adjustmentDecisions     RecruitmentAdjustmentDecision[]
+  recruitmentFinalResults RecruitmentFinalResult[]
+  publicMemberProjections PublicMemberProjection[]
+  contentDocuments        ContentDocument[]
+  uploads                 Upload[]
+  mediaAssets             MediaAsset[]
+  mediaAttachments        MediaAttachment[]
+  projects                Project[]
+  activities              Activity[]
+  galleries               Gallery[]                          @relation("GalleryCenter")
+  resources               Resource[]
+  honors                  Honor[]
+
+  @@map("centers")
+}
+
+model Account {
+  id                             String                               @id @default(uuid()) @db.Uuid
+  username                       String                               @unique
+  passwordHash                   String                               @map("password_hash")
+  status                         AccountStatus                        @default(ENABLED)
+  adminLevel                     AdminLevel                           @default(MEMBER) @map("admin_level")
+  adminCenterId                  String?                              @map("admin_center_id") @db.Uuid
+  mustChangePassword             Boolean                              @default(true) @map("must_change_password")
+  failedLoginCount               Int                                  @default(0) @map("failed_login_count")
+  lockedUntil                    DateTime?                            @map("locked_until")
+  lastLoginAt                    DateTime?                            @map("last_login_at")
+  version                        Int                                  @default(1)
+  personId                       String                               @unique @map("person_id") @db.Uuid
+  person                         Person                               @relation(fields: [personId], references: [id], onDelete: Restrict)
+  adminCenter                    Center?                              @relation("AdminCenter", fields: [adminCenterId], references: [id], onDelete: Restrict)
+  sessions                       Session[]
+  responsibleRecruitmentBatches  RecruitmentBatchResponsibleAccount[]
+  uploads                        Upload[]                             @relation("UploadCreatedBy")
+  createdProjects                Project[]                            @relation("ProjectCreatedBy")
+  createdActivities              Activity[]                           @relation("ActivityCreatedBy")
+  createdGalleries               Gallery[]                            @relation("GalleryCreatedBy")
+  createdGalleryRevisions        GalleryRevision[]                    @relation("GalleryRevisionCreatedBy")
+  createdResources               Resource[]                           @relation("ResourceCreatedBy")
+  activityRegistrations          ActivityRegistration[]
+  reviewedHonors                 Honor[]                              @relation("HonorReviewedBy")
+  deletedHonors                  Honor[]                              @relation("HonorDeletedBy")
+  createdHelpDocuments           HelpDocument[]                       @relation("HelpDocumentCreatedBy")
+  createdHelpRevisions           HelpRevision[]                       @relation("HelpRevisionCreatedBy")
+  appointedOrganizationPositions OrganizationPosition[]               @relation("OrganizationPositionAppointedBy")
+  revokedOrganizationPositions   OrganizationPosition[]               @relation("OrganizationPositionRevokedBy")
+  createdAt                      DateTime                             @default(now()) @map("created_at")
+  updatedAt                      DateTime                             @updatedAt @map("updated_at")
+
+  @@map("accounts")
+}
+
+model Session {
+  id                    String    @id @default(uuid()) @db.Uuid
+  tokenHash             String    @unique @map("token_hash")
+  csrfTokenHash         String    @map("csrf_token_hash")
+  previousCsrfTokenHash String?   @map("previous_csrf_token_hash")
+  csrfRefreshCount      Int       @default(0) @map("csrf_refresh_count")
+  accountId             String    @map("account_id") @db.Uuid
+  account               Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  expiresAt             DateTime  @map("expires_at")
+  lastSeenAt            DateTime  @default(now()) @map("last_seen_at")
+  revokedAt             DateTime? @map("revoked_at")
+  ipHash                String?   @map("ip_hash")
+  userAgent             String?   @map("user_agent")
+  createdAt             DateTime  @default(now()) @map("created_at")
+
+  @@index([accountId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model LoginRateLimit {
+  ipHash           String   @id @map("ip_hash")
+  windowStartedAt  DateTime @map("window_started_at") @db.Timestamptz(3)
+  failedLoginCount Int      @map("failed_login_count")
+  updatedAt        DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@map("login_rate_limits")
+}
+
+model CenterMembership {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  personId               String                  @unique @map("person_id") @db.Uuid
+  centerId               String                  @map("center_id") @db.Uuid
+  duty                   MemberDuty              @default(REGULAR)
+  source                 MembershipSource
+  version                Int                     @default(1)
+  joinedAt               DateTime                @default(now()) @map("joined_at")
+  endedAt                DateTime?               @map("ended_at")
+  person                 Person                  @relation(fields: [personId], references: [id], onDelete: Restrict)
+  center                 Center                  @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  publicMemberProjection PublicMemberProjection?
+
+  @@index([centerId, endedAt])
+  @@map("center_memberships")
+}
+
+model CoreMemberRelation {
+  id                 String    @id @default(uuid()) @db.Uuid
+  personId           String    @unique @map("person_id") @db.Uuid
+  roleTitle          String    @default("核心成员") @map("role_title")
+  sortOrder          Int       @default(100) @map("sort_order")
+  version            Int       @default(1)
+  retiredAt          DateTime? @map("retired_at")
+  createdByAccountId String?   @map("created_by_account_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  person             Person    @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@map("core_member_relations")
+}
+
+model CenterLeadership {
+  id                   String   @id @default(uuid()) @db.Uuid
+  centerId             String   @unique @map("center_id") @db.Uuid
+  personId             String   @unique @map("person_id") @db.Uuid
+  appointedByAccountId String   @map("appointed_by_account_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at")
+  center               Center   @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  person               Person   @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@map("center_leaderships")
+}
+
+model OrganizationPosition {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  personId             String                   @map("person_id") @db.Uuid
+  type                 OrganizationPositionType
+  centerId             String?                  @map("center_id") @db.Uuid
+  version              Int                      @default(1)
+  appointedByAccountId String                   @map("appointed_by_account_id") @db.Uuid
+  appointedAt          DateTime                 @default(now()) @map("appointed_at") @db.Timestamptz(3)
+  revokedByAccountId   String?                  @map("revoked_by_account_id") @db.Uuid
+  revokedAt            DateTime?                @map("revoked_at") @db.Timestamptz(3)
+  reason               String?
+  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+  person               Person                   @relation(fields: [personId], references: [id], onDelete: Restrict)
+  center               Center?                  @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  appointedBy          Account                  @relation("OrganizationPositionAppointedBy", fields: [appointedByAccountId], references: [id], onDelete: Restrict)
+  revokedBy            Account?                 @relation("OrganizationPositionRevokedBy", fields: [revokedByAccountId], references: [id], onDelete: Restrict)
+
+  @@index([personId, type])
+  @@index([centerId, type, revokedAt])
+  @@index([revokedAt])
+  @@index([personId, appointedAt])
+  @@index([appointedByAccountId, appointedAt])
+  @@index([revokedByAccountId, revokedAt])
+  @@map("organization_positions")
+}
+
+model AuditEvent {
+  id             String         @id @default(uuid()) @db.Uuid
+  actorAccountId String?        @map("actor_account_id") @db.Uuid
+  actorType      AuditActorType @map("actor_type")
+  action         String
+  targetType     String         @map("target_type")
+  targetId       String         @map("target_id")
+  before         Json?
+  after          Json?
+  reason         String?
+  requestId      String         @map("request_id")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorAccountId, createdAt])
+  @@map("audit_events")
+}
+
+model RecruitmentBatch {
+  id                  String                               @id @default(uuid()) @db.Uuid
+  publicToken         String                               @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex')")) @map("public_token")
+  name                String
+  startAt             DateTime                             @map("start_at") @db.Timestamptz(3)
+  endAt               DateTime                             @map("end_at") @db.Timestamptz(3)
+  timezone            String                               @default("Asia/Shanghai")
+  lifecycleStatus     RecruitmentBatchLifecycleStatus      @default(DRAFT) @map("lifecycle_status")
+  manualOverride      RecruitmentBatchManualOverride       @default(NONE) @map("manual_override")
+  version             Int                                  @default(1)
+  publishedAt         DateTime?                            @map("published_at") @db.Timestamptz(3)
+  actualOpenedAt      DateTime?                            @map("actual_opened_at") @db.Timestamptz(3)
+  closedAt            DateTime?                            @map("closed_at") @db.Timestamptz(3)
+  archivedAt          DateTime?                            @map("archived_at") @db.Timestamptz(3)
+  createdAt           DateTime                             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime                             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  openCenters         RecruitmentBatchOpenCenter[]
+  responsibleAccounts RecruitmentBatchResponsibleAccount[]
+  applications        RecruitmentApplication[]
+  assessment          RecruitmentAssessmentBatch?
+
+  @@index([lifecycleStatus, startAt, endAt])
+  @@map("recruitment_batches")
+}
+
+model RecruitmentApplication {
+  id                          String                             @id @default(uuid()) @db.Uuid
+  batchId                     String                             @map("batch_id") @db.Uuid
+  personId                    String                             @map("person_id") @db.Uuid
+  contact                     String
+  baizeDirection              BaizeDirection?                    @map("baize_direction")
+  acceptsAdjustment           Boolean                            @map("accepts_adjustment")
+  status                      RecruitmentApplicationStatus       @default(SUBMITTED)
+  version                     Int                                @default(1)
+  batchNameSnapshot           String                             @map("batch_name_snapshot")
+  batchVersionAtSubmission    Int                                @map("batch_version_at_submission")
+  applicantProfileSnapshot    Json                               @map("applicant_profile_snapshot")
+  centerConfigurationSnapshot Json                               @map("center_configuration_snapshot")
+  submittedAt                 DateTime                           @default(now()) @map("submitted_at") @db.Timestamptz(3)
+  withdrawnAt                 DateTime?                          @map("withdrawn_at") @db.Timestamptz(3)
+  processingAt                DateTime?                          @map("processing_at") @db.Timestamptz(3)
+  completedAt                 DateTime?                          @map("completed_at") @db.Timestamptz(3)
+  createdAt                   DateTime                           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                   DateTime                           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  batch                       RecruitmentBatch                   @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  person                      Person                             @relation(fields: [personId], references: [id], onDelete: Restrict)
+  preferences                 RecruitmentApplicationPreference[]
+  roundResults                RecruitmentRoundResult[]
+  adjustmentProposal          RecruitmentAdjustmentProposal?
+  adjustmentDecision          RecruitmentAdjustmentDecision?
+  finalResult                 RecruitmentFinalResult?
+
+  @@unique([batchId, personId])
+  @@index([batchId, status])
+  @@index([personId, submittedAt])
+  @@map("recruitment_applications")
+}
+
+model RecruitmentBatchOpenCenter {
+  batchId   String           @map("batch_id") @db.Uuid
+  centerId  String           @map("center_id") @db.Uuid
+  createdAt DateTime         @default(now()) @map("created_at")
+  batch     RecruitmentBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  center    Center           @relation(fields: [centerId], references: [id], onDelete: Restrict)
+
+  @@id([batchId, centerId])
+  @@index([centerId])
+  @@map("recruitment_batch_open_centers")
+}
+
+model RecruitmentBatchResponsibleAccount {
+  batchId   String           @map("batch_id") @db.Uuid
+  accountId String           @map("account_id") @db.Uuid
+  createdAt DateTime         @default(now()) @map("created_at")
+  batch     RecruitmentBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  account   Account          @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@id([batchId, accountId])
+  @@index([accountId])
+  @@map("recruitment_batch_responsible_accounts")
+}
+
+model RecruitmentApplicationPreference {
+  id             String                    @id @default(uuid()) @db.Uuid
+  applicationId  String                    @map("application_id") @db.Uuid
+  rank           RecruitmentPreferenceRank
+  centerId       String                    @map("center_id") @db.Uuid
+  centerSnapshot Json                      @map("center_snapshot")
+  createdAt      DateTime                  @default(now()) @map("created_at")
+  application    RecruitmentApplication    @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  center         Center                    @relation(fields: [centerId], references: [id], onDelete: Restrict)
+
+  @@unique([applicationId, rank])
+  @@unique([applicationId, centerId])
+  @@index([centerId, applicationId], map: "recruitment_application_preferences_center_application_idx")
+  @@map("recruitment_application_preferences")
+}
+
+model RecruitmentAssessmentBatch {
+  batchId      String                      @id @map("batch_id") @db.Uuid
+  currentRound Int                         @default(1) @map("current_round")
+  status       RecruitmentAssessmentStatus @default(ASSESSING)
+  version      Int                         @default(1)
+  publishedAt  DateTime?                   @map("published_at") @db.Timestamptz(3)
+  createdAt    DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  batch        RecruitmentBatch            @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  @@map("recruitment_assessment_batches")
+}
+
+model RecruitmentRoundResult {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  batchId            String                  @map("batch_id") @db.Uuid
+  applicationId      String                  @map("application_id") @db.Uuid
+  round              Int
+  outcome            RecruitmentRoundOutcome
+  internalNote       String?                 @map("internal_note")
+  enteredByAccountId String                  @map("entered_by_account_id") @db.Uuid
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  application        RecruitmentApplication  @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  @@unique([applicationId, round])
+  @@index([batchId, round])
+  @@map("recruitment_round_results")
+}
+
+model RecruitmentAdjustmentProposal {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  batchId              String                 @map("batch_id") @db.Uuid
+  applicationId        String                 @unique @map("application_id") @db.Uuid
+  targetCenterId       String                 @map("target_center_id") @db.Uuid
+  suggestedByAccountId String                 @map("suggested_by_account_id") @db.Uuid
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  application          RecruitmentApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  targetCenter         Center                 @relation(fields: [targetCenterId], references: [id], onDelete: Restrict)
+
+  @@index([batchId])
+  @@map("recruitment_adjustment_proposals")
+}
+
+model RecruitmentAdjustmentDecision {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  batchId            String                   @map("batch_id") @db.Uuid
+  applicationId      String                   @unique @map("application_id") @db.Uuid
+  decision           RecruitmentFinalDecision
+  targetCenterId     String?                  @map("target_center_id") @db.Uuid
+  decidedByAccountId String                   @map("decided_by_account_id") @db.Uuid
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  application        RecruitmentApplication   @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  targetCenter       Center?                  @relation(fields: [targetCenterId], references: [id], onDelete: Restrict)
+
+  @@index([batchId])
+  @@map("recruitment_adjustment_decisions")
+}
+
+model RecruitmentFinalResult {
+  id                     String                      @id @default(uuid()) @db.Uuid
+  batchId                String                      @map("batch_id") @db.Uuid
+  applicationId          String                      @unique @map("application_id") @db.Uuid
+  personId               String                      @map("person_id") @db.Uuid
+  decision               RecruitmentFinalDecision
+  finalCenterId          String?                     @map("final_center_id") @db.Uuid
+  admissionSource        RecruitmentAdmissionSource? @map("admission_source")
+  publishedAt            DateTime                    @map("published_at") @db.Timestamptz(3)
+  createdAt              DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  application            RecruitmentApplication      @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  finalCenter            Center?                     @relation(fields: [finalCenterId], references: [id], onDelete: Restrict)
+  publicMemberProjection PublicMemberProjection?
+
+  @@index([batchId, publishedAt])
+  @@index([personId, publishedAt])
+  @@map("recruitment_final_results")
+}
+
+enum ContentKind {
+  FLASH
+  ARTICLE
+  NOTICE
+}
+
+enum ContentStatus {
+  DRAFT
+  REVIEW
+  PENDING_PUBLICATION
+  PUBLISHED
+  OFFLINE
+}
+
+enum PortalConfigurationSlot {
+  FLASH
+  NEWS
+  PROJECTS
+  ACTIVITIES
+  GALLERY
+  RESOURCES
+}
+
+enum PortalConfigurationEntityType {
+  FLASH
+  ARTICLE
+  NOTICE
+  PROJECT
+  ACTIVITY
+  GALLERY
+  RESOURCE
+}
+
+enum UploadStatus {
+  UPLOADING
+  PROCESSING
+  READY
+  FAILED
+  EXPIRED
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+}
+
+enum MediaAssetStatus {
+  PROCESSING
+  READY
+  FAILED
+  REVIEW_PENDING
+}
+
+enum MediaAttachmentStatus {
+  READY
+  FAILED
+}
+
+enum MediaOwnerType {
+  CONTENT
+  PORTAL_HOME
+  PORTAL_JOIN
+  PROJECT
+  ACTIVITY
+  GALLERY
+  RESOURCE
+}
+
+enum MediaRole {
+  COVER
+  DETAIL
+  VISUAL
+}
+
+enum MediaAspect {
+  LANDSCAPE
+  PORTRAIT
+  WIDE
+}
+
+enum PublicationStatus {
+  DRAFT
+  PUBLISHED
+  OFFLINE
+}
+
+enum ActivityRegistrationStatus {
+  REGISTERED
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+enum ResourceKind {
+  ARTICLE
+  PDF
+  DOCX
+  ARCHIVE
+  EXTERNAL
+}
+
+enum ResourceFormat {
+  WEB
+  PDF
+  DOCX
+  ZIP
+  EXTERNAL
+}
+
+enum ResourceAccess {
+  PUBLIC
+  MEMBER
+}
+
+enum ResourceAvailability {
+  AVAILABLE
+  UNAVAILABLE
+}
+
+enum MediaImportBatchStatus {
+  DRY_RUN
+  RUNNING
+  COMPLETED
+  FAILED
+  ROLLED_BACK
+}
+
+enum MediaImportItemStatus {
+  PENDING
+  UPLOADING
+  ATTACHED
+  CONTENT_CREATED
+  PUBLISHED
+  FAILED
+  ROLLED_BACK
+}
+
+enum HonorStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Honor {
+  id                  String      @id @default(uuid()) @db.Uuid
+  publicId            String      @unique @map("public_id")
+  personId            String      @map("person_id") @db.Uuid
+  centerId            String      @map("center_id") @db.Uuid
+  title               String
+  type                String
+  description         String
+  awardedAt           DateTime    @map("awarded_at") @db.Date
+  proofReference      String      @map("proof_reference")
+  publicConsent       Boolean     @default(false) @map("public_consent")
+  status              HonorStatus @default(PENDING)
+  version             Int         @default(1)
+  deletedAt           DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  deletedByAccountId  String?     @map("deleted_by_account_id") @db.Uuid
+  reviewedByAccountId String?     @map("reviewed_by_account_id") @db.Uuid
+  reviewedAt          DateTime?   @map("reviewed_at") @db.Timestamptz(3)
+  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  person              Person      @relation(fields: [personId], references: [id], onDelete: Restrict)
+  center              Center      @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  reviewedBy          Account?    @relation("HonorReviewedBy", fields: [reviewedByAccountId], references: [id], onDelete: Restrict)
+  deletedBy           Account?    @relation("HonorDeletedBy", fields: [deletedByAccountId], references: [id], onDelete: Restrict)
+
+  @@index([personId, status, publicConsent, awardedAt])
+  @@index([centerId, status, createdAt])
+  @@index([deletedAt, centerId])
+  @@map("honors")
+}
+
+model GrowthRecord {
+  id         String   @id @default(uuid()) @db.Uuid
+  personId   String   @map("person_id") @db.Uuid
+  title      String
+  category   String
+  reflection String
+  occurredOn DateTime @map("occurred_on") @db.Date
+  version    Int      @default(1)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  person     Person   @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@index([personId, occurredOn, createdAt])
+  @@map("growth_records")
+}
+
+model PublicMemberProjection {
+  id                       String                  @id @default(uuid()) @db.Uuid
+  publicId                 String                  @unique @default(uuid()) @map("public_id") @db.Uuid
+  publicToken              String                  @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex')")) @map("public_token")
+  personId                 String                  @unique @map("person_id") @db.Uuid
+  membershipId             String                  @unique @map("membership_id") @db.Uuid
+  recruitmentFinalResultId String?                 @unique @map("recruitment_final_result_id") @db.Uuid
+  centerId                 String                  @map("center_id") @db.Uuid
+  publishedAt              DateTime                @map("published_at") @db.Timestamptz(3)
+  createdAt                DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  person                   Person                  @relation(fields: [personId], references: [id], onDelete: Restrict)
+  membership               CenterMembership        @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  recruitmentFinalResult   RecruitmentFinalResult? @relation(fields: [recruitmentFinalResultId], references: [id], onDelete: Restrict)
+  center                   Center                  @relation(fields: [centerId], references: [id], onDelete: Restrict)
+
+  @@index([centerId, publishedAt])
+  @@map("public_member_projections")
+}
+
+model ContentDocument {
+  id                   String              @id @default(uuid()) @db.Uuid
+  publicId             String              @unique @default(uuid()) @map("public_id") @db.Uuid
+  centerId             String?             @map("center_id") @db.Uuid
+  slug                 String              @unique
+  kind                 ContentKind
+  status               ContentStatus       @default(DRAFT)
+  version              Int                 @default(1)
+  workingRevisionId    String?             @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId  String?             @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId   String              @map("created_by_account_id") @db.Uuid
+  reviewSubmittedAt    DateTime?           @map("review_submitted_at") @db.Timestamptz(3)
+  reviewSubmittedById  String?             @map("review_submitted_by_id") @db.Uuid
+  rejectionReason      String?             @map("rejection_reason")
+  approvedAt           DateTime?           @map("approved_at") @db.Timestamptz(3)
+  approvedByAccountId  String?             @map("approved_by_account_id") @db.Uuid
+  publishedAt          DateTime?           @map("published_at") @db.Timestamptz(3)
+  publishedByAccountId String?             @map("published_by_account_id") @db.Uuid
+  offlineAt            DateTime?           @map("offline_at") @db.Timestamptz(3)
+  offlineByAccountId   String?             @map("offline_by_account_id") @db.Uuid
+  offlineReason        String?             @map("offline_reason")
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center               Center?             @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  revisions            ContentRevision[]   @relation("ContentDocumentRevisions")
+  workingRevision      ContentRevision?    @relation("ContentWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision    ContentRevision?    @relation("ContentPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+  automationReceipts   AutomationReceipt[]
+
+  @@index([centerId, status, kind, publishedAt])
+  @@map("content_documents")
+}
+
+model OutboxEvent {
+  id                String             @id @default(uuid()) @db.Uuid
+  sourceDomain      String             @map("source_domain")
+  sourceId          String             @map("source_id")
+  eventType         String             @map("event_type")
+  sourceVersion     Int                @map("source_version")
+  payload           Json
+  attempts          Int                @default(0)
+  availableAt       DateTime           @default(now()) @map("available_at") @db.Timestamptz(3)
+  lockedAt          DateTime?          @map("locked_at") @db.Timestamptz(3)
+  lockedBy          String?            @map("locked_by")
+  processedAt       DateTime?          @map("processed_at") @db.Timestamptz(3)
+  lastError         String?            @map("last_error")
+  requestId         String             @map("request_id")
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  automationReceipt AutomationReceipt?
+
+  @@unique([sourceDomain, sourceId, eventType, sourceVersion], map: "outbox_events_semantic_source_key")
+  @@index([processedAt, availableAt, lockedAt], map: "outbox_events_claim_idx")
+  @@map("outbox_events")
+}
+
+model AutomationReceipt {
+  id                String           @id @default(uuid()) @db.Uuid
+  eventId           String           @unique @map("event_id") @db.Uuid
+  handler           String
+  outcome           String
+  contentDocumentId String?          @map("content_document_id") @db.Uuid
+  diagnostic        String?
+  processedAt       DateTime         @default(now()) @map("processed_at") @db.Timestamptz(3)
+  event             OutboxEvent      @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  contentDocument   ContentDocument? @relation(fields: [contentDocumentId], references: [id], onDelete: Restrict)
+
+  @@index([contentDocumentId], map: "automation_receipts_content_document_id_idx")
+  @@map("automation_receipts")
+}
+
+model ContentRevision {
+  id                       String                           @id @default(uuid()) @db.Uuid
+  documentId               String                           @map("document_id") @db.Uuid
+  revisionNumber           Int                              @map("revision_number")
+  title                    String
+  summary                  String?
+  tag                      String?
+  internalTarget           String?                          @map("internal_target")
+  expiresAt                DateTime?                        @map("expires_at") @db.Timestamptz(3)
+  blocks                   Json
+  publishedBlocks          Json?                            @map("published_blocks")
+  internalNote             String?                          @map("internal_note")
+  reserved                 Json?
+  createdByAccountId       String                           @map("created_by_account_id") @db.Uuid
+  createdAt                DateTime                         @default(now()) @map("created_at") @db.Timestamptz(3)
+  document                 ContentDocument                  @relation("ContentDocumentRevisions", fields: [documentId], references: [id], onDelete: Restrict)
+  workingFor               ContentDocument?                 @relation("ContentWorkingRevision")
+  publishedFor             ContentDocument?                 @relation("ContentPublishedRevision")
+  publishedMediaReferences ContentPublishedMediaReference[]
+
+  @@unique([documentId, revisionNumber])
+  @@index([documentId, createdAt])
+  @@map("content_revisions")
+}
+
+model PortalConfigurationDocument {
+  key               String                        @id @default("global")
+  version           Int                           @default(1)
+  workingRevisionId String?                       @unique @map("working_revision_id") @db.Uuid
+  createdAt         DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  revisions         PortalConfigurationRevision[] @relation("PortalConfigurationDocumentRevisions")
+  workingRevision   PortalConfigurationRevision?  @relation("PortalConfigurationWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+
+  @@map("portal_configuration_documents")
+}
+
+model PortalConfigurationRevision {
+  id                       String                          @id @default(uuid()) @db.Uuid
+  documentId               String                          @map("document_id")
+  revisionNumber           Int                             @map("revision_number")
+  createdByAccountId       String                          @map("created_by_account_id") @db.Uuid
+  createdAt                DateTime                        @default(now()) @map("created_at") @db.Timestamptz(3)
+  visuals                  Json                            @default("{}")
+  publishedVisuals         Json?                           @map("published_visuals")
+  document                 PortalConfigurationDocument     @relation("PortalConfigurationDocumentRevisions", fields: [documentId], references: [key], onDelete: Restrict)
+  entries                  PortalConfigurationEntry[]
+  workingFor               PortalConfigurationDocument?    @relation("PortalConfigurationWorkingRevision")
+  publication              PortalPublication?
+  publishedMediaReferences PortalPublishedMediaReference[]
+
+  @@unique([documentId, revisionNumber])
+  @@index([documentId, createdAt])
+  @@map("portal_configuration_revisions")
+}
+
+model PortalConfigurationEntry {
+  id         String                        @id @default(uuid()) @db.Uuid
+  revisionId String                        @map("revision_id") @db.Uuid
+  slot       PortalConfigurationSlot
+  position   Int
+  entityType PortalConfigurationEntityType @map("entity_type")
+  sourceId   String                        @map("source_id")
+  revision   PortalConfigurationRevision   @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+
+  @@unique([revisionId, slot, position])
+  @@unique([revisionId, entityType, sourceId])
+  @@index([entityType, sourceId])
+  @@map("portal_configuration_entries")
+}
+
+model PortalPublication {
+  key                  String                      @id @default("global")
+  revisionId           String                      @unique @map("revision_id") @db.Uuid
+  version              Int                         @default(1)
+  publishedByAccountId String                      @map("published_by_account_id") @db.Uuid
+  publishedAt          DateTime                    @map("published_at") @db.Timestamptz(3)
+  revision             PortalConfigurationRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+
+  @@map("portal_publications")
+}
+
+model Upload {
+  id                 String           @id @default(uuid()) @db.Uuid
+  centerId           String           @map("center_id") @db.Uuid
+  createdByAccountId String           @map("created_by_account_id") @db.Uuid
+  fileName           String           @map("file_name")
+  declaredMimeType   String           @map("declared_mime_type")
+  declaredByteSize   Int              @map("declared_byte_size")
+  checksumSha256     String           @map("checksum_sha256")
+  kind               MediaKind
+  status             UploadStatus     @default(UPLOADING)
+  version            Int              @default(1)
+  objectKey          String           @unique @map("object_key")
+  storageUploadId    String           @unique @map("storage_upload_id")
+  expiresAt          DateTime         @map("expires_at") @db.Timestamptz(3)
+  failureCode        String?          @map("failure_code")
+  completedAt        DateTime?        @map("completed_at") @db.Timestamptz(3)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center             Center           @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  createdBy          Account          @relation("UploadCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  asset              MediaAsset?
+  attachment         MediaAttachment?
+
+  @@index([centerId, status, createdAt])
+  @@index([createdByAccountId, status, createdAt])
+  @@map("uploads")
+}
+
+model MediaAsset {
+  id                            String                            @id @default(uuid()) @db.Uuid
+  publicToken                   String                            @unique @default(cuid()) @map("public_token")
+  uploadId                      String                            @unique @map("upload_id") @db.Uuid
+  centerId                      String                            @map("center_id") @db.Uuid
+  kind                          MediaKind
+  mimeType                      String                            @map("mime_type")
+  byteSize                      Int                               @map("byte_size")
+  checksumSha256                String                            @map("checksum_sha256")
+  objectKey                     String                            @unique @map("object_key")
+  safeObjectKey                 String                            @unique @map("safe_object_key")
+  thumbnailObjectKey            String?                           @unique @map("thumbnail_object_key")
+  status                        MediaAssetStatus                  @default(PROCESSING)
+  createdAt                     DateTime                          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                     DateTime                          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  upload                        Upload                            @relation(fields: [uploadId], references: [id], onDelete: Restrict)
+  center                        Center                            @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  attachments                   MediaAttachment[]
+  contentPublicationReferences  ContentPublishedMediaReference[]
+  portalPublicationReferences   PortalPublishedMediaReference[]
+  projectPublicationReferences  ProjectPublishedMediaReference[]
+  activityPublicationReferences ActivityPublishedMediaReference[]
+  galleryPublicationReferences  GalleryPublishedMediaReference[]
+  avatarForPeople               Person[]                          @relation("PersonAvatarAsset")
+
+  @@index([centerId, status, createdAt])
+  @@map("media_assets")
+}
+
+model ContentPublishedMediaReference {
+  revisionId String          @map("revision_id") @db.Uuid
+  assetId    String          @map("asset_id") @db.Uuid
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  revision   ContentRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  asset      MediaAsset      @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@id([revisionId, assetId])
+  @@index([assetId])
+  @@map("content_published_media_references")
+}
+
+model PortalPublishedMediaReference {
+  revisionId String                      @map("revision_id") @db.Uuid
+  assetId    String                      @map("asset_id") @db.Uuid
+  createdAt  DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  revision   PortalConfigurationRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  asset      MediaAsset                  @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@id([revisionId, assetId])
+  @@index([assetId])
+  @@map("portal_published_media_references")
+}
+
+model MediaAttachment {
+  id               String                @id @default(uuid()) @db.Uuid
+  uploadId         String                @unique @map("upload_id") @db.Uuid
+  assetId          String                @unique @map("asset_id") @db.Uuid
+  centerId         String                @map("center_id") @db.Uuid
+  ownerType        MediaOwnerType        @map("owner_type")
+  ownerId          String                @map("owner_id")
+  role             MediaRole
+  kind             MediaKind
+  title            String
+  caption          String
+  alt              String
+  aspect           MediaAspect
+  sortOrder        Int                   @map("sort_order")
+  status           MediaAttachmentStatus @default(READY)
+  version          Int                   @default(1)
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  upload           Upload                @relation(fields: [uploadId], references: [id], onDelete: Restrict)
+  asset            MediaAsset            @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  center           Center                @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  resourceVersions ResourceVersion[]     @relation("ResourceVersionAttachment")
+
+  @@index([ownerType, ownerId, role, sortOrder])
+  @@index([centerId, ownerType, ownerId])
+  @@map("media_attachments")
+}
+
+model Project {
+  id                  String            @id @default(uuid()) @db.Uuid
+  centerId            String            @map("center_id") @db.Uuid
+  slug                String            @unique
+  displayOrder        Int?              @map("display_order")
+  status              PublicationStatus @default(DRAFT)
+  version             Int               @default(1)
+  workingRevisionId   String?           @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId String?           @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId  String            @map("created_by_account_id") @db.Uuid
+  publishedAt         DateTime?         @map("published_at") @db.Timestamptz(3)
+  offlineAt           DateTime?         @map("offline_at") @db.Timestamptz(3)
+  offlineReason       String?           @map("offline_reason")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center              Center            @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  createdBy           Account           @relation("ProjectCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  revisions           ProjectRevision[] @relation("ProjectRevisions")
+  workingRevision     ProjectRevision?  @relation("ProjectWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision   ProjectRevision?  @relation("ProjectPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+
+  @@unique([displayOrder])
+  @@index([centerId, status, publishedAt])
+  @@map("projects")
+}
+
+model ProjectRevision {
+  id                       String                           @id @default(uuid()) @db.Uuid
+  projectId                String                           @map("project_id") @db.Uuid
+  revisionNumber           Int                              @map("revision_number")
+  title                    String
+  category                 ProjectCategory
+  year                     String
+  description              String
+  achievement              String
+  projectStage             String                           @map("project_stage")
+  challenge                String
+  solution                 String
+  coverAttachmentId        String?                          @map("cover_attachment_id") @db.Uuid
+  detailAttachmentIds      Json                             @default("[]") @map("detail_attachment_ids")
+  publicSnapshot           Json?                            @map("public_snapshot")
+  createdByAccountId       String                           @map("created_by_account_id") @db.Uuid
+  createdAt                DateTime                         @default(now()) @map("created_at") @db.Timestamptz(3)
+  project                  Project                          @relation("ProjectRevisions", fields: [projectId], references: [id], onDelete: Restrict)
+  workingFor               Project?                         @relation("ProjectWorkingRevision")
+  publishedFor             Project?                         @relation("ProjectPublishedRevision")
+  publishedMediaReferences ProjectPublishedMediaReference[]
+  members                  ProjectRevisionMember[]
+
+  @@unique([projectId, revisionNumber])
+  @@index([projectId, createdAt])
+  @@map("project_revisions")
+}
+
+model ProjectRevisionMember {
+  revisionId String          @map("revision_id") @db.Uuid
+  personId   String          @map("person_id") @db.Uuid
+  sortOrder  Int             @default(0) @map("sort_order")
+  revision   ProjectRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  person     Person          @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@id([revisionId, personId])
+  @@index([personId])
+  @@index([revisionId, sortOrder])
+  @@map("project_revision_members")
+}
+
+model ProjectPublishedMediaReference {
+  revisionId String          @map("revision_id") @db.Uuid
+  assetId    String          @map("asset_id") @db.Uuid
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  revision   ProjectRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  asset      MediaAsset      @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@id([revisionId, assetId])
+  @@index([assetId])
+  @@map("project_published_media_references")
+}
+
+model Gallery {
+  id                  String            @id @default(uuid()) @db.Uuid
+  centerId            String            @map("center_id") @db.Uuid
+  slug                String            @unique
+  status              PublicationStatus @default(DRAFT)
+  version             Int               @default(1)
+  workingRevisionId   String?           @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId String?           @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId  String            @map("created_by_account_id") @db.Uuid
+  publishedAt         DateTime?         @map("published_at") @db.Timestamptz(3)
+  offlineAt           DateTime?         @map("offline_at") @db.Timestamptz(3)
+  offlineReason       String?           @map("offline_reason")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center              Center            @relation("GalleryCenter", fields: [centerId], references: [id], onDelete: Restrict)
+  createdBy           Account           @relation("GalleryCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  revisions           GalleryRevision[] @relation("GalleryRevisions")
+  workingRevision     GalleryRevision?  @relation("GalleryWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision   GalleryRevision?  @relation("GalleryPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+
+  @@index([centerId, status, publishedAt])
+  @@map("galleries")
+}
+
+model GalleryRevision {
+  id                       String                           @id @default(uuid()) @db.Uuid
+  galleryId                String                           @map("gallery_id") @db.Uuid
+  revisionNumber           Int                              @map("revision_number")
+  title                    String
+  category                 String                           @default("event_documentary")
+  year                     String                           @default("2025")
+  description              String
+  team                     String?
+  coverAttachmentId        String?                          @map("cover_attachment_id") @db.Uuid
+  detailAttachmentIds      Json                             @default("[]") @map("detail_attachment_ids")
+  publicSnapshot           Json?                            @map("public_snapshot")
+  createdByAccountId       String                           @map("created_by_account_id") @db.Uuid
+  createdAt                DateTime                         @default(now()) @map("created_at") @db.Timestamptz(3)
+  gallery                  Gallery                          @relation("GalleryRevisions", fields: [galleryId], references: [id], onDelete: Restrict)
+  createdBy                Account                          @relation("GalleryRevisionCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  workingFor               Gallery?                         @relation("GalleryWorkingRevision")
+  publishedFor             Gallery?                         @relation("GalleryPublishedRevision")
+  publishedMediaReferences GalleryPublishedMediaReference[]
+
+  @@unique([galleryId, revisionNumber])
+  @@index([galleryId, createdAt])
+  @@map("gallery_revisions")
+}
+
+model MediaImportBatch {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  batchKey           String                 @unique @map("batch_key")
+  manifestSha256     String                 @map("manifest_sha256")
+  status             MediaImportBatchStatus @default(DRY_RUN)
+  createdByAccountId String                 @map("created_by_account_id") @db.Uuid
+  itemCount          Int                    @map("item_count")
+  completedCount     Int                    @default(0) @map("completed_count")
+  failedCount        Int                    @default(0) @map("failed_count")
+  startedAt          DateTime?              @map("started_at")
+  completedAt        DateTime?              @map("completed_at")
+  rolledBackAt       DateTime?              @map("rolled_back_at")
+  createdAt          DateTime               @default(now()) @map("created_at")
+  updatedAt          DateTime               @updatedAt @map("updated_at")
+  items              MediaImportItem[]
+
+  @@map("media_import_batches")
+}
+
+model MediaImportItem {
+  id               String                @id @default(uuid()) @db.Uuid
+  batchId          String                @map("batch_id") @db.Uuid
+  stableKey        String                @unique @map("stable_key")
+  module           String
+  directory        String
+  role             String
+  sortOrder        Int                   @default(0) @map("sort_order")
+  sourcePath       String                @map("source_path")
+  sourceSha256     String                @map("source_sha256")
+  contentStableKey String?               @map("content_stable_key")
+  contentId        String?               @map("content_id") @db.Uuid
+  attachmentId     String?               @map("attachment_id") @db.Uuid
+  status           MediaImportItemStatus @default(PENDING)
+  attemptCount     Int                   @default(0) @map("attempt_count")
+  errorCode        String?               @map("error_code")
+  errorMessage     String?               @map("error_message")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  batch            MediaImportBatch      @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId, status])
+  @@index([contentStableKey])
+  @@map("media_import_items")
+}
+
+model GalleryPublishedMediaReference {
+  revisionId String          @map("revision_id") @db.Uuid
+  assetId    String          @map("asset_id") @db.Uuid
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  revision   GalleryRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  asset      MediaAsset      @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@id([revisionId, assetId])
+  @@index([assetId])
+  @@map("gallery_published_media_references")
+}
+
+model Resource {
+  id                 String            @id @default(uuid()) @db.Uuid
+  centerId           String            @map("center_id") @db.Uuid
+  slug               String            @unique
+  title              String
+  summary            String
+  kind               ResourceKind
+  format             ResourceFormat
+  status             PublicationStatus @default(DRAFT)
+  version            Int               @default(1)
+  workingVersionId   String?           @unique @map("working_version_id") @db.Uuid
+  publishedVersionId String?           @unique @map("published_version_id") @db.Uuid
+  createdByAccountId String            @map("created_by_account_id") @db.Uuid
+  publishedAt        DateTime?         @map("published_at") @db.Timestamptz(3)
+  offlineAt          DateTime?         @map("offline_at") @db.Timestamptz(3)
+  offlineReason      String?           @map("offline_reason")
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center             Center            @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  createdBy          Account           @relation("ResourceCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  versions           ResourceVersion[] @relation("ResourceVersions")
+  workingVersion     ResourceVersion?  @relation("ResourceWorkingVersion", fields: [workingVersionId], references: [id], onDelete: Restrict)
+  publishedVersion   ResourceVersion?  @relation("ResourcePublishedVersion", fields: [publishedVersionId], references: [id], onDelete: Restrict)
+
+  @@index([centerId, status, publishedAt])
+  @@map("resources")
+}
+
+model ResourceVersion {
+  id                 String               @id @default(uuid()) @db.Uuid
+  resourceId         String               @map("resource_id") @db.Uuid
+  revisionNumber     Int                  @map("revision_number")
+  versionLabel       String               @map("version_label")
+  content            String
+  access             ResourceAccess
+  availability       ResourceAvailability
+  attachmentId       String?              @map("attachment_id") @db.Uuid
+  publicSnapshot     Json?                @map("public_snapshot")
+  createdByAccountId String               @map("created_by_account_id") @db.Uuid
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  resource           Resource             @relation("ResourceVersions", fields: [resourceId], references: [id], onDelete: Restrict)
+  workingFor         Resource?            @relation("ResourceWorkingVersion")
+  publishedFor       Resource?            @relation("ResourcePublishedVersion")
+  attachment         MediaAttachment?     @relation("ResourceVersionAttachment", fields: [attachmentId], references: [id], onDelete: Restrict)
+
+  @@unique([resourceId, revisionNumber])
+  @@unique([resourceId, versionLabel])
+  @@index([resourceId, createdAt])
+  @@index([attachmentId])
+  @@map("resource_versions")
+}
+
+model Activity {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  centerId            String                 @map("center_id") @db.Uuid
+  slug                String                 @unique
+  status              PublicationStatus      @default(DRAFT)
+  version             Int                    @default(1)
+  registrationOpen    Boolean                @default(false) @map("registration_open")
+  workingRevisionId   String?                @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId String?                @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId  String                 @map("created_by_account_id") @db.Uuid
+  publishedAt         DateTime?              @map("published_at") @db.Timestamptz(3)
+  offlineAt           DateTime?              @map("offline_at") @db.Timestamptz(3)
+  offlineReason       String?                @map("offline_reason")
+  createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center              Center                 @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  createdBy           Account                @relation("ActivityCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  revisions           ActivityRevision[]     @relation("ActivityRevisions")
+  workingRevision     ActivityRevision?      @relation("ActivityWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision   ActivityRevision?      @relation("ActivityPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+  registrations       ActivityRegistration[]
+
+  @@index([centerId, status, publishedAt])
+  @@map("activities")
+}
+
+model ActivityRevision {
+  id                       String                            @id @default(uuid()) @db.Uuid
+  activityId               String                            @map("activity_id") @db.Uuid
+  revisionNumber           Int                               @map("revision_number")
+  title                    String
+  type                     String
+  date                     String
+  time                     String
+  location                 String
+  summary                  String
+  content                  String
+  agenda                   Json
+  registrationEndAt        DateTime                          @map("registration_end_at") @db.Timestamptz(3)
+  coverAttachmentId        String?                           @map("cover_attachment_id") @db.Uuid
+  detailAttachmentIds      Json                              @default("[]") @map("detail_attachment_ids")
+  publicSnapshot           Json?                             @map("public_snapshot")
+  createdByAccountId       String                            @map("created_by_account_id") @db.Uuid
+  createdAt                DateTime                          @default(now()) @map("created_at") @db.Timestamptz(3)
+  activity                 Activity                          @relation("ActivityRevisions", fields: [activityId], references: [id], onDelete: Restrict)
+  workingFor               Activity?                         @relation("ActivityWorkingRevision")
+  publishedFor             Activity?                         @relation("ActivityPublishedRevision")
+  publishedMediaReferences ActivityPublishedMediaReference[]
+
+  @@unique([activityId, revisionNumber])
+  @@index([activityId, createdAt])
+  @@map("activity_revisions")
+}
+
+model ActivityPublishedMediaReference {
+  revisionId String           @map("revision_id") @db.Uuid
+  assetId    String           @map("asset_id") @db.Uuid
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  revision   ActivityRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  asset      MediaAsset       @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@id([revisionId, assetId])
+  @@index([assetId])
+  @@map("activity_published_media_references")
+}
+
+model ActivityRegistration {
+  id                 String                     @id @default(uuid()) @db.Uuid
+  activityId         String                     @map("activity_id") @db.Uuid
+  accountId          String                     @map("account_id") @db.Uuid
+  status             ActivityRegistrationStatus @default(REGISTERED)
+  version            Int                        @default(1)
+  decisionReason     String?                    @map("decision_reason")
+  decidedByAccountId String?                    @map("decided_by_account_id") @db.Uuid
+  decidedAt          DateTime?                  @map("decided_at") @db.Timestamptz(3)
+  cancelledAt        DateTime?                  @map("cancelled_at") @db.Timestamptz(3)
+  createdAt          DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  activity           Activity                   @relation(fields: [activityId], references: [id], onDelete: Restrict)
+  account            Account                    @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@unique([activityId, accountId])
+  @@index([activityId, status, createdAt])
+  @@index([accountId, createdAt])
+  @@map("activity_registrations")
+}
+
+model HelpDocument {
+  id                  String            @id @default(uuid()) @db.Uuid
+  slug                String            @unique
+  status              PublicationStatus @default(DRAFT)
+  version             Int               @default(1)
+  workingRevisionId   String?           @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId String?           @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId  String            @map("created_by_account_id") @db.Uuid
+  publishedAt         DateTime?         @map("published_at") @db.Timestamptz(3)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  revisions           HelpRevision[]    @relation("HelpRevisions")
+  workingRevision     HelpRevision?     @relation("HelpWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision   HelpRevision?     @relation("HelpPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+  createdBy           Account           @relation("HelpDocumentCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+
+  @@index([status, publishedAt])
+  @@map("help_documents")
+}
+
+model HelpRevision {
+  id                 String        @id @default(uuid()) @db.Uuid
+  documentId         String        @map("document_id") @db.Uuid
+  revisionNumber     Int           @map("revision_number")
+  title              String
+  summary            String
+  body               String
+  createdByAccountId String        @map("created_by_account_id") @db.Uuid
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  document           HelpDocument  @relation("HelpRevisions", fields: [documentId], references: [id], onDelete: Restrict)
+  workingFor         HelpDocument? @relation("HelpWorkingRevision")
+  publishedFor       HelpDocument? @relation("HelpPublishedRevision")
+  createdBy          Account       @relation("HelpRevisionCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+
+  @@unique([documentId, revisionNumber])
+  @@index([documentId, createdAt])
+  @@map("help_revisions")
+}
