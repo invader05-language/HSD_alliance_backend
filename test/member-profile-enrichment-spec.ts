@@ -33,4 +33,17 @@ describe('member profile enrichment plan', () => {
     expect(plan.ok).toBe(false)
     expect(plan.errors.some((error) => error.code === 'HONOR_STABLE_KEY_DUPLICATE')).toBe(true)
   })
+
+  it('rejects an unsupported honor date precision before any write', () => {
+    const malformed = {
+      ...manifest,
+      members: [{
+        ...manifest.members[0]!,
+        honors: [{ ...manifest.members[0]!.honors[0]!, awardedDatePrecision: 'INVALID' }],
+      }],
+    } as unknown as MemberProfileManifest
+    const plan = buildMemberProfilePlan(malformed, snapshot)
+    expect(plan.ok).toBe(false)
+    expect(plan.errors).toContainEqual(expect.objectContaining({ code: 'HONOR_DATE_PRECISION_INVALID', stableKey: 'award-1' }))
+  })
 })

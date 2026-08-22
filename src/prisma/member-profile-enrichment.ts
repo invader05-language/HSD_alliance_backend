@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { Prisma, PrismaClient, type HonorDatePrecision } from '@prisma/client'
+import { HonorDatePrecision, Prisma, PrismaClient, type HonorDatePrecision as HonorDatePrecisionValue } from '@prisma/client'
 
 export type MemberHonorImport = {
   stableKey: string
@@ -7,7 +7,7 @@ export type MemberHonorImport = {
   type: string
   description: string
   awardedAt: string
-  awardedDatePrecision: HonorDatePrecision
+  awardedDatePrecision: HonorDatePrecisionValue
 }
 export type MemberProfileImport = {
   studentId: string
@@ -50,6 +50,8 @@ export type MemberProfilePlan = {
 }
 
 type MemberProfileDb = PrismaClient | Prisma.TransactionClient
+
+const HONOR_DATE_PRECISIONS = new Set<string>(Object.values(HonorDatePrecision))
 
 const canonicalize = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonicalize)
@@ -112,6 +114,7 @@ export function buildMemberProfilePlan(manifest: MemberProfileManifest, snapshot
       stableKeys.add(honor.stableKey)
       if (!honor.title.trim() || !honor.type.trim()) errors.push({ code: 'HONOR_REQUIRED_FIELD_MISSING', studentId: member.studentId, stableKey: honor.stableKey, message: 'honor title and type are required' })
       if (!/^\d{4}-\d{2}-\d{2}$/.test(honor.awardedAt)) errors.push({ code: 'HONOR_DATE_INVALID', studentId: member.studentId, stableKey: honor.stableKey, message: 'honor anchor date must be YYYY-MM-DD' })
+      if (!HONOR_DATE_PRECISIONS.has(String(honor.awardedDatePrecision))) errors.push({ code: 'HONOR_DATE_PRECISION_INVALID', studentId: member.studentId, stableKey: honor.stableKey, message: 'honor date precision is not supported' })
     }
   }
   for (const studentId of actual.keys()) if (!expected.has(studentId)) errors.push({ code: 'UNEXPECTED_MEMBER_IN_SNAPSHOT', studentId, message: 'database returned a member outside the manifest' })
