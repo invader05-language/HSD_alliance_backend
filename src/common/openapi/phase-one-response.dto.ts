@@ -87,6 +87,8 @@ export class PublicHonorResponseDto {
   @ApiProperty() type!: string
   @ApiProperty() description!: string
   @ApiProperty({ format: 'date' }) awardedAt!: string
+  @ApiProperty({ enum: ['day', 'month', 'year', 'unknown'] }) awardedDatePrecision!: string
+  @ApiProperty() awardedDateLabel!: string
   @ApiProperty({ default: false }) featured!: boolean
 }
 

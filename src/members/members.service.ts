@@ -66,7 +66,7 @@ export const memberProjection = {
   },
   honors: {
     where: { status: 'APPROVED' as const, publicConsent: true, deletedAt: null },
-    select: { publicId: true, title: true, type: true, description: true, awardedAt: true },
+    select: { publicId: true, title: true, type: true, description: true, awardedAt: true, awardedDatePrecision: true },
     orderBy: { awardedAt: 'desc' as const },
   },
 } satisfies Prisma.PersonSelect

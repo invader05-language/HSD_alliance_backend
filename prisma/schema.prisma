@@ -643,6 +643,13 @@ enum HonorStatus {
   REJECTED
 }
 
+enum HonorDatePrecision {
+  DAY
+  MONTH
+  YEAR
+  UNKNOWN
+}
+
 model Honor {
   id                  String      @id @default(uuid()) @db.Uuid
   publicId            String      @unique @map("public_id")
@@ -652,6 +659,7 @@ model Honor {
   type                String
   description         String
   awardedAt           DateTime    @map("awarded_at") @db.Date
+  awardedDatePrecision HonorDatePrecision @default(DAY) @map("awarded_date_precision")
   proofReference      String      @map("proof_reference")
   publicConsent       Boolean     @default(false) @map("public_consent")
   status              HonorStatus @default(PENDING)

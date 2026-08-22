@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
-import { AdminLevel, HonorStatus, Prisma } from '@prisma/client'
+import { AdminLevel, HonorDatePrecision, HonorStatus, Prisma } from '@prisma/client'
 import { AuditService } from '../audit/audit.service'
 import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
 import type { CreateHonorDto, HonorCommandDto, UpdateHonorConsentDto } from './dto/honor.dto'
+import { formatHonorDateLabel } from './honor-date'
 
 interface Actor { id: string; personId: string; requestId: string }
 interface AdminActor { id: string; adminLevel: string; adminCenterId: string | null; requestId?: string }
@@ -22,6 +23,7 @@ export class HonorsService {
       const honor = await tx.honor.create({ data: {
         publicId: `hon_${randomBytes(12).toString('base64url')}`, personId: actor.personId, centerId: membership.centerId,
         title: input.title.trim(), type: input.type.trim(), description: input.description.trim(), awardedAt: new Date(`${input.awardedAt}T00:00:00.000Z`),
+        awardedDatePrecision: HonorDatePrecision.DAY,
         proofReference: input.proofReference.trim(), publicConsent: input.publicConsent,
       }, include: honorInclude })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'honor.submitted', targetType: 'Honor', targetId: honor.id, after: { centerId: honor.centerId, version: honor.version, publicConsent: honor.publicConsent }, requestId: actor.requestId })
@@ -87,7 +89,15 @@ export class HonorsService {
     return tx.centerMembership.findFirst({ where: { personId, endedAt: null }, select: { centerId: true } })
   }
   private lock(tx: Prisma.TransactionClient, id: string) { return tx.$queryRaw(Prisma.sql`SELECT "id" FROM "honors" WHERE "id" = ${id}::uuid FOR UPDATE`) }
-  private adminResponse(honor: any) { return { id: honor.id, publicId: honor.publicId, personId: honor.personId, centerId: honor.centerId, memberName: honor.person.name, title: honor.title, type: honor.type, description: honor.description, awardedAt: honor.awardedAt.toISOString().slice(0, 10), proofReference: honor.proofReference, publicConsent: honor.publicConsent, status: honor.status.toLowerCase(), version: honor.version, submittedAt: honor.createdAt.toISOString() } }
+  private adminResponse(honor: any) {
+    const precision = honor.awardedDatePrecision.toLowerCase()
+    return {
+      id: honor.id, publicId: honor.publicId, personId: honor.personId, centerId: honor.centerId, memberName: honor.person.name,
+      title: honor.title, type: honor.type, description: honor.description, awardedAt: honor.awardedAt.toISOString().slice(0, 10),
+      awardedDatePrecision: precision, awardedDateLabel: formatHonorDateLabel(honor.awardedAt, honor.awardedDatePrecision),
+      proofReference: honor.proofReference, publicConsent: honor.publicConsent, status: honor.status.toLowerCase(), version: honor.version, submittedAt: honor.createdAt.toISOString(),
+    }
+  }
   private scopeError() { return new DomainError('HONOR_CENTER_SCOPE_REQUIRED', 'Honor is outside the administrator center scope', 403) }
   private versionConflict() { return new DomainError('HONOR_VERSION_CONFLICT', 'Honor changed; refresh and retry', 409) }
   private notFound() { return new DomainError('HONOR_NOT_FOUND', 'Honor not found', 404) }
