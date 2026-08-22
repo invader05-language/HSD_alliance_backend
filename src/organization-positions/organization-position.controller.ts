@@ -65,19 +65,19 @@ export class OrganizationPositionController {
     return this.positions.setCoreMembership({ id: actor.id, requestId: request.requestId }, personId, input)
   }
 
-  @Post('project-leads/:personId')
-  @ApiOperation({ summary: 'Grant the fixed project-lead position' })
+  @Post('projects/:projectId/leads/:personId')
+  @ApiOperation({ summary: 'Grant a project-scoped project-lead position' })
   @ApiHeader({ name: 'X-CSRF-Token', required: true })
   @ApiCreatedResponse({ type: OrganizationPositionResponseDto })
-  grantProjectLead(@CurrentAccount() actor: AuthenticatedAccount, @Param('personId', ParseUUIDPipe) personId: string, @Body() input: AppointOrganizationPositionDto, @Req() request: FastifyRequest) {
-    return this.positions.grantProjectLead({ id: actor.id, requestId: request.requestId }, personId, input)
+  grantProjectLead(@CurrentAccount() actor: AuthenticatedAccount, @Param('projectId', ParseUUIDPipe) projectId: string, @Param('personId', ParseUUIDPipe) personId: string, @Body() input: AppointOrganizationPositionDto, @Req() request: FastifyRequest) {
+    return this.positions.grantProjectLead({ id: actor.id, requestId: request.requestId }, projectId, personId, input)
   }
 
-  @Post('project-leads/:personId/revoke')
+  @Post('projects/:projectId/leads/:personId/revoke')
   @HttpCode(200)
   @ApiHeader({ name: 'X-CSRF-Token', required: true })
   @ApiOkResponse({ type: OrganizationPositionResponseDto })
-  revokeProjectLead(@CurrentAccount() actor: AuthenticatedAccount, @Param('personId', ParseUUIDPipe) personId: string, @Body() input: RevokeOrganizationPositionDto, @Req() request: FastifyRequest) {
-    return this.positions.revokeProjectLead({ id: actor.id, requestId: request.requestId }, personId, input)
+  revokeProjectLead(@CurrentAccount() actor: AuthenticatedAccount, @Param('projectId', ParseUUIDPipe) projectId: string, @Param('personId', ParseUUIDPipe) personId: string, @Body() input: RevokeOrganizationPositionDto, @Req() request: FastifyRequest) {
+    return this.positions.revokeProjectLead({ id: actor.id, requestId: request.requestId }, projectId, personId, input)
   }
 }

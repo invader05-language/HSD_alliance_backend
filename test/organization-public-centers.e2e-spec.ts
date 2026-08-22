@@ -92,12 +92,13 @@ describe('public organization center projections', () => {
     await prisma.account.create({
       data: { personId: regularCore.id, username: 'public-projection-second-owner', passwordHash: 'test-only-hash' },
     })
+    const project = await prisma.project.create({ data: { centerId: center.id, slug: 'public-projection-project', createdByAccountId: actor.id } })
     await prisma.organizationPosition.createMany({ data: [
       { personId: visible.id, type: OrganizationPositionType.ALLIANCE_OWNER, appointedByAccountId: actor.id },
       { personId: regularCore.id, type: OrganizationPositionType.ALLIANCE_OWNER, appointedByAccountId: actor.id },
       { personId: visible.id, type: OrganizationPositionType.CENTER_MINISTER, centerId: center.id, appointedByAccountId: actor.id },
       { personId: regularCore.id, type: OrganizationPositionType.CENTER_MINISTER, centerId: center.id, appointedByAccountId: actor.id },
-      { personId: regularCore.id, type: OrganizationPositionType.PROJECT_LEAD, appointedByAccountId: actor.id },
+      { personId: regularCore.id, type: OrganizationPositionType.PROJECT_LEAD, projectId: project.id, appointedByAccountId: actor.id },
     ] })
 
     const list = await app.inject({ method: 'GET', url: '/api/v1/public/centers' })

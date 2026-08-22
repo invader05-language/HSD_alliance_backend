@@ -24,7 +24,7 @@ export class ProjectsService {
         projectId: project.id, revisionNumber: 1, createdByAccountId: actor.id, ...this.revisionData(input),
       } })
       await this.createRevisionMembers(tx, revision.id, memberPersonIds)
-      const changed = await tx.project.update({ where: { id: project.id }, data: { workingRevisionId: revision.id }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } } })
+      const changed = await tx.project.update({ where: { id: project.id }, data: { workingRevisionId: revision.id }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.draft.created', targetType: 'Project', targetId: project.id, after: { centerId: project.centerId, slug: project.slug, version: project.version }, requestId: actor.requestId })
       return this.adminResponse(changed)
     }))
@@ -34,7 +34,7 @@ export class ProjectsService {
     return this.withSlugConflict(() => this.prisma.$transaction(async (tx) => {
       const currentActor = await requireLiveAdmin(tx, actor.id)
       await this.lock(tx, projectId)
-      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } } })
+      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       if (!project?.workingRevision) throw new DomainError('PROJECT_NOT_FOUND', 'Project not found', 404)
       requireLiveAdminScope(currentActor, project.centerId, () => this.scopeError())
       if (project.version !== input.expectedVersion) throw this.versionConflict()
@@ -49,7 +49,7 @@ export class ProjectsService {
       const nextData = this.revisionData(nextInput)
       const revision = await tx.projectRevision.create({ data: { projectId, revisionNumber: project.workingRevision.revisionNumber + 1, createdByAccountId: actor.id, ...nextData } })
       await this.createRevisionMembers(tx, revision.id, memberPersonIds)
-      const changed = await tx.project.update({ where: { id: projectId }, data: { slug: input.slug ?? project.slug, ...(Object.prototype.hasOwnProperty.call(input, 'displayOrder') ? { displayOrder: input.displayOrder ?? null } : {}), workingRevisionId: revision.id, version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } } })
+      const changed = await tx.project.update({ where: { id: projectId }, data: { slug: input.slug ?? project.slug, ...(Object.prototype.hasOwnProperty.call(input, 'displayOrder') ? { displayOrder: input.displayOrder ?? null } : {}), workingRevisionId: revision.id, version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.draft.updated', targetType: 'Project', targetId: projectId, before: { version: project.version }, after: { version: changed.version }, requestId: actor.requestId })
       return this.adminResponse(changed)
     }))
@@ -59,7 +59,7 @@ export class ProjectsService {
     return this.prisma.$transaction(async (tx) => {
       const currentActor = await requireLiveAdmin(tx, actor.id)
       await this.lock(tx, projectId)
-      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { include: { person: { select: { name: true } } }, orderBy: { sortOrder: 'asc' } } } } } })
+      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { include: { person: { select: { name: true } } }, orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       if (!project?.workingRevision) throw new DomainError('PROJECT_NOT_FOUND', 'Project not found', 404)
       requireLiveAdminScope(currentActor, project.centerId, () => this.scopeError())
       if (project.version !== input.expectedVersion) throw this.versionConflict()
@@ -70,7 +70,7 @@ export class ProjectsService {
       const details = detailIds.map((id) => this.media.publicAttachment(attachments.get(id)!))
       const snapshot = this.publicSnapshot(project.slug, project.workingRevision, cover, details, project.displayOrder ?? null)
       await tx.projectRevision.update({ where: { id: project.workingRevision.id }, data: { publicSnapshot: snapshot as Prisma.InputJsonValue } })
-      const changed = await tx.project.update({ where: { id: project.id }, data: { status: 'PUBLISHED', publishedRevisionId: project.workingRevision.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } } })
+      const changed = await tx.project.update({ where: { id: project.id }, data: { status: 'PUBLISHED', publishedRevisionId: project.workingRevision.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.media.recordDomainPublication(tx, 'project', project.workingRevision.id, attachments)
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.published', targetType: 'Project', targetId: project.id, before: { version: project.version }, after: { version: changed.version, revisionNumber: project.workingRevision.revisionNumber }, requestId: actor.requestId })
       return this.adminResponse(changed)
@@ -81,12 +81,12 @@ export class ProjectsService {
     return this.prisma.$transaction(async (tx) => {
       const currentActor = await requireLiveAdmin(tx, actor.id)
       await this.lock(tx, projectId)
-      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } } })
+      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       if (!project?.workingRevision) throw new DomainError('PROJECT_NOT_FOUND', 'Project not found', 404)
       requireLiveAdminScope(currentActor, project.centerId, () => this.scopeError())
       if (project.version !== input.expectedVersion) throw this.versionConflict()
       if (project.status !== 'PUBLISHED') throw new DomainError('PROJECT_NOT_PUBLISHED', 'Project is not published', 409)
-      const changed = await tx.project.update({ where: { id: projectId }, data: { status: 'OFFLINE', offlineAt: new Date(), offlineReason: input.reason.trim(), version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } } })
+      const changed = await tx.project.update({ where: { id: projectId }, data: { status: 'OFFLINE', offlineAt: new Date(), offlineReason: input.reason.trim(), version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.offline', targetType: 'Project', targetId: projectId, reason: input.reason.trim(), before: { version: project.version }, after: { version: changed.version }, requestId: actor.requestId })
       return this.adminResponse(changed)
     })
@@ -100,7 +100,7 @@ export class ProjectsService {
   async listForAdmin(actorId: string) {
     return this.prisma.$transaction(async (tx) => {
       const actor = await requireLiveAdmin(tx, actorId)
-      const rows = await tx.project.findMany({ include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } }, orderBy: { createdAt: 'desc' } })
+      const rows = await tx.project.findMany({ include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } }, orderBy: { createdAt: 'desc' } })
       return { items: rows.filter((row) => actor.adminLevel === AdminLevel.OWNER || actor.adminCenterId === row.centerId).map((row) => this.adminResponse(row)) }
     })
   }
@@ -109,7 +109,7 @@ export class ProjectsService {
     return this.prisma.$transaction(async (tx) => {
       const actor = await requireLiveAdmin(tx, actorId)
       await this.lock(tx, projectId)
-      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } } } })
+      const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       if (!project?.workingRevision) throw new DomainError('PROJECT_NOT_FOUND', 'Project not found', 404)
       requireLiveAdminScope(actor, project.centerId, () => this.scopeError())
       return this.adminResponse(project)
@@ -146,7 +146,8 @@ export class ProjectsService {
 
   private adminResponse(project: any) {
     const revision = project.workingRevision
-    return { id: project.id, centerId: project.centerId, slug: project.slug, displayOrder: project.displayOrder ?? null, status: project.status.toLowerCase(), version: project.version, publishedAt: project.publishedAt?.toISOString() ?? null, ...(revision ? { title: revision.title, category: revision.category, year: revision.year, description: revision.description, achievement: revision.achievement, projectStage: revision.projectStage, challenge: revision.challenge, solution: revision.solution, memberPersonIds: (revision.members ?? []).map((member: { personId: string }) => member.personId), coverAttachmentId: revision.coverAttachmentId, detailAttachmentIds: this.stringArray(revision.detailAttachmentIds), revisionNumber: revision.revisionNumber } : {}) }
+    const lead = (project.organizationPositions ?? [])[0]
+    return { id: project.id, centerId: project.centerId, slug: project.slug, displayOrder: project.displayOrder ?? null, status: project.status.toLowerCase(), version: project.version, publishedAt: project.publishedAt?.toISOString() ?? null, lead: lead ? { personId: lead.personId, name: lead.person.name, positionVersion: lead.version } : null, ...(revision ? { title: revision.title, category: revision.category, year: revision.year, description: revision.description, achievement: revision.achievement, projectStage: revision.projectStage, challenge: revision.challenge, solution: revision.solution, memberPersonIds: (revision.members ?? []).map((member: { personId: string }) => member.personId), coverAttachmentId: revision.coverAttachmentId, detailAttachmentIds: this.stringArray(revision.detailAttachmentIds), revisionNumber: revision.revisionNumber } : {}) }
   }
 
   private stringArray(value: unknown): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [] }

@@ -37,6 +37,7 @@ describe('organization position domain service', () => {
     duty?: 'REGULAR' | 'CORE'
     enabled?: boolean
     position?: 'ALLIANCE_OWNER' | 'CENTER_MINISTER' | 'PROJECT_LEAD'
+    projectId?: string
   } = {}) {
     sequence += 1
     const centerId = options.centerId ?? (await prisma.center.create({
@@ -62,6 +63,7 @@ describe('organization position domain service', () => {
         personId: person.id,
         type: options.position,
         centerId: options.position === 'CENTER_MINISTER' ? centerId : null,
+        projectId: options.position === 'PROJECT_LEAD' ? options.projectId ?? null : null,
         appointedByAccountId: account.id,
       },
     }) : null
@@ -87,7 +89,8 @@ describe('organization position domain service', () => {
     const admin = await formalMember({ adminLevel: 'ADMIN' })
     const target = await formalMember({ duty: 'REGULAR' })
 
-    await expect(service.grantProjectLead(request(admin.account.id), target.person.id, {
+    const project = await prisma.project.create({ data: { centerId: target.centerId, slug: 'admin-project', createdByAccountId: target.account.id } })
+    await expect(service.grantProjectLead(request(admin.account.id), project.id, target.person.id, {
       expectedAccountVersion: target.account.version,
       expectedMembershipVersion: target.membership.version,
     })).rejects.toMatchObject({ code: 'OWNER_PERMISSION_REQUIRED', status: 403 })
@@ -100,7 +103,8 @@ describe('organization position domain service', () => {
     const staleOwner = await formalMember({ adminLevel: 'OWNER', duty: 'CORE' })
     const target = await formalMember({ duty: 'REGULAR' })
 
-    await expect(service.grantProjectLead(request(staleOwner.account.id), target.person.id, {
+    const project = await prisma.project.create({ data: { centerId: target.centerId, slug: 'stale-owner-project', createdByAccountId: staleOwner.account.id } })
+    await expect(service.grantProjectLead(request(staleOwner.account.id), project.id, target.person.id, {
       expectedAccountVersion: target.account.version,
       expectedMembershipVersion: target.membership.version,
     })).rejects.toMatchObject({ code: 'OWNER_PERMISSION_REQUIRED', status: 403 })
@@ -111,7 +115,7 @@ describe('organization position domain service', () => {
 
   it('appoints at most two eligible alliance owners, rejects duplicates, and changes projection atomically', async () => {
     const actor = await owner()
-    const candidate = await formalMember({ duty: 'CORE' })
+    const candidate = await formalMember({ duty: 'REGULAR' })
     await activeSession(candidate.account.id)
 
     const appointed = await service.appointAllianceOwner(request(actor.account.id), candidate.person.id, {
@@ -119,11 +123,13 @@ describe('organization position domain service', () => {
       expectedMembershipVersion: candidate.membership.version,
     })
 
-    expect(appointed).toMatchObject({ type: 'ALLIANCE_OWNER', centerId: null, version: 1 })
+    expect(appointed).toMatchObject({ type: 'ALLIANCE_OWNER', centerId: null, projectId: null, version: 1 })
+    expect(await prisma.centerMembership.findUniqueOrThrow({ where: { personId: candidate.person.id } }))
+      .toMatchObject({ duty: 'CORE', version: 2 })
     expect(await prisma.account.findUniqueOrThrow({ where: { id: candidate.account.id } }))
       .toMatchObject({ adminLevel: 'OWNER', adminCenterId: null, version: 2 })
     expect(await prisma.session.count({ where: { accountId: candidate.account.id, revokedAt: null } })).toBe(0)
-    expect(await prisma.auditEvent.findFirstOrThrow({ where: { targetId: candidate.person.id } }))
+    expect(await prisma.auditEvent.findFirstOrThrow({ where: { targetId: candidate.person.id, action: 'organization.position.alliance-owner.appointed' } }))
       .toMatchObject({
         action: 'organization.position.alliance-owner.appointed',
         requestId: `position-${actor.account.id}`,
@@ -151,7 +157,7 @@ describe('organization position domain service', () => {
 
     await expect(service.appointAllianceOwner(request(actor.account.id), candidate.person.id, {
       expectedAccountVersion: 2,
-      expectedMembershipVersion: candidate.membership.version,
+      expectedMembershipVersion: 2,
     })).rejects.toMatchObject({ code: 'POSITION_ALREADY_ACTIVE' })
 
     const third = await formalMember({ duty: 'CORE' })
@@ -164,7 +170,6 @@ describe('organization position domain service', () => {
   it.each([
     { mutation: 'inactive membership', prepare: async (target: Awaited<ReturnType<typeof formalMember>>) => prisma.centerMembership.update({ where: { id: target.membership.id }, data: { endedAt: new Date() } }), code: 'ACTIVE_FORMAL_MEMBERSHIP_REQUIRED' },
     { mutation: 'disabled account', prepare: async (target: Awaited<ReturnType<typeof formalMember>>) => prisma.account.update({ where: { id: target.account.id }, data: { status: 'DISABLED' } }), code: 'ENABLED_ACCOUNT_REQUIRED' },
-    { mutation: 'non-core owner', prepare: async () => undefined, code: 'CORE_MEMBERSHIP_REQUIRED' },
   ])('rejects an ineligible alliance-owner candidate with $mutation', async ({ prepare, code }) => {
     const actor = await owner()
     const target = await formalMember({ duty: 'REGULAR' })
@@ -178,13 +183,15 @@ describe('organization position domain service', () => {
 
   it('appoints a current-center core minister while preserving global OWNER precedence', async () => {
     const actor = await owner()
-    const target = await formalMember({ duty: 'CORE' })
+    const target = await formalMember({ duty: 'REGULAR' })
 
     const appointed = await service.appointCenterMinister(request(actor.account.id), target.centerId, target.person.id, {
       expectedAccountVersion: target.account.version,
       expectedMembershipVersion: target.membership.version,
     })
     expect(appointed).toMatchObject({ type: 'CENTER_MINISTER', centerId: target.centerId })
+    expect(await prisma.centerMembership.findUniqueOrThrow({ where: { personId: target.person.id } }))
+      .toMatchObject({ duty: 'CORE', version: 2 })
     expect(await prisma.account.findUniqueOrThrow({ where: { id: target.account.id } }))
       .toMatchObject({ adminLevel: 'ADMIN', adminCenterId: target.centerId })
 
@@ -243,7 +250,7 @@ describe('organization position domain service', () => {
       .toMatchObject({ adminLevel: 'ADMIN', adminCenterId: outgoing.centerId })
   })
 
-  it('prevents core downgrade for owner or minister positions but retains a project lead', async () => {
+  it('prevents core downgrade for owner, minister, or project-lead positions', async () => {
     const actor = await owner()
     const minister = await formalMember({ adminLevel: 'ADMIN', duty: 'CORE', position: 'CENTER_MINISTER' })
 
@@ -252,12 +259,12 @@ describe('organization position domain service', () => {
       expectedMembershipVersion: minister.membership.version,
     })).rejects.toMatchObject({ code: 'CORE_REQUIRED_BY_ACTIVE_POSITION' })
 
-    const projectLead = await formalMember({ duty: 'CORE', position: 'PROJECT_LEAD' })
-    const downgraded = await service.setCoreMembership(request(actor.account.id), projectLead.person.id, {
+    const project = await prisma.project.create({ data: { centerId: minister.centerId, slug: 'project-core-protection', createdByAccountId: actor.account.id } })
+    const projectLead = await formalMember({ duty: 'CORE', position: 'PROJECT_LEAD', projectId: project.id, centerId: minister.centerId })
+    await expect(service.setCoreMembership(request(actor.account.id), projectLead.person.id, {
       core: false,
       expectedMembershipVersion: projectLead.membership.version,
-    })
-    expect(downgraded).toMatchObject({ duty: 'REGULAR', version: 2 })
+    })).rejects.toMatchObject({ code: 'CORE_REQUIRED_BY_ACTIVE_POSITION' })
     expect(await prisma.organizationPosition.findUniqueOrThrow({ where: { id: projectLead.position!.id } }))
       .toMatchObject({ revokedAt: null })
   })
@@ -303,23 +310,35 @@ describe('organization position domain service', () => {
       .toMatchObject({ id: relationAfterGrant.id, retiredAt: null, version: 3 })
   })
 
-  it('grants and revokes project lead for a regular member without changing permissions', async () => {
+  it('grants a project lead atomically with core membership and revokes only the selected project', async () => {
     const actor = await owner()
     const target = await formalMember({ duty: 'REGULAR' })
+    const secondProject = await prisma.project.create({ data: { centerId: target.centerId, slug: 'project-second', createdByAccountId: actor.account.id } })
+    const firstProject = await prisma.project.create({ data: { centerId: target.centerId, slug: 'project-first', createdByAccountId: actor.account.id } })
 
-    const granted = await service.grantProjectLead(request(actor.account.id), target.person.id, {
+    const granted = await service.grantProjectLead(request(actor.account.id), firstProject.id, target.person.id, {
       expectedAccountVersion: target.account.version,
       expectedMembershipVersion: target.membership.version,
     })
-    expect(granted).toMatchObject({ type: 'PROJECT_LEAD', centerId: null })
+    expect(granted).toMatchObject({ type: 'PROJECT_LEAD', centerId: null, projectId: firstProject.id })
+    expect(await prisma.centerMembership.findUniqueOrThrow({ where: { personId: target.person.id } }))
+      .toMatchObject({ duty: 'CORE', version: 2 })
     expect(await prisma.account.findUniqueOrThrow({ where: { id: target.account.id } }))
       .toMatchObject({ adminLevel: 'MEMBER', adminCenterId: null })
 
-    const revoked = await service.revokeProjectLead(request(actor.account.id), target.person.id, {
+    const secondGranted = await service.grantProjectLead(request(actor.account.id), secondProject.id, target.person.id, {
+      expectedAccountVersion: target.account.version,
+      expectedMembershipVersion: 2,
+    })
+    expect(secondGranted).toMatchObject({ type: 'PROJECT_LEAD', projectId: secondProject.id })
+
+    const revoked = await service.revokeProjectLead(request(actor.account.id), firstProject.id, target.person.id, {
       expectedPositionVersion: granted.version,
       reason: 'rotation',
     })
     expect(revoked).toMatchObject({ revokedAt: expect.any(Date), reason: 'rotation', version: 2 })
+    expect(await prisma.organizationPosition.count({ where: { personId: target.person.id, projectId: secondProject.id, revokedAt: null } })).toBe(1)
+    expect(await prisma.centerMembership.findUniqueOrThrow({ where: { personId: target.person.id } })).toMatchObject({ duty: 'CORE' })
   })
 
   it('rejects stale optimistic versions without changing positions, sessions, or audit', async () => {

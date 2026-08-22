@@ -25,6 +25,7 @@ const positionSelect = {
   personId: true,
   type: true,
   centerId: true,
+  projectId: true,
   version: true,
   appointedByAccountId: true,
   appointedAt: true,
@@ -71,13 +72,15 @@ export class OrganizationPositionService {
     this.assertRequestId(actor)
     return this.inTransaction(async (tx) => {
       const target = await this.lockCommandScope(tx, actor.id, personId)
-      this.assertAppointmentCandidate(target, input, true)
+      this.assertAppointmentCandidate(target, input, false)
       await this.assertNoActivePosition(tx, personId, OrganizationPositionType.ALLIANCE_OWNER)
 
       const enabledOwners = await this.enabledPositionCount(tx, OrganizationPositionType.ALLIANCE_OWNER)
       if (enabledOwners >= 2) {
         throw new DomainError('ALLIANCE_OWNER_LIMIT_REACHED', 'At most two enabled alliance owners are allowed', 409)
       }
+
+      await this.ensureCoreMembership(tx, actor, target)
 
       const position = await tx.organizationPosition.create({
         data: { personId, type: OrganizationPositionType.ALLIANCE_OWNER, appointedByAccountId: actor.id },
@@ -130,12 +133,14 @@ export class OrganizationPositionService {
     this.assertRequestId(actor)
     return this.inTransaction(async (tx) => {
       const target = await this.lockCommandScope(tx, actor.id, personId, centerId)
-      this.assertAppointmentCandidate(target, input, true)
+      this.assertAppointmentCandidate(target, input, false)
       await this.assertActiveCenter(tx, centerId)
       if (target.membership!.centerId !== centerId) {
         throw new DomainError('MINISTER_CENTER_MISMATCH', 'A minister must serve the member current center', 422)
       }
       await this.assertNoMinisterPosition(tx, personId, centerId)
+
+      await this.ensureCoreMembership(tx, actor, target)
 
       const position = await tx.organizationPosition.create({
         data: { personId, type: OrganizationPositionType.CENTER_MINISTER, centerId, appointedByAccountId: actor.id },
@@ -199,12 +204,14 @@ export class OrganizationPositionService {
       this.assertAppointmentCandidate(incomingTarget, {
         expectedAccountVersion: input.expectedIncomingAccountVersion,
         expectedMembershipVersion: input.expectedIncomingMembershipVersion,
-      }, true)
+      }, false)
       await this.assertActiveCenter(tx, centerId)
       if (incomingTarget.membership!.centerId !== centerId) {
         throw new DomainError('MINISTER_CENTER_MISMATCH', 'A minister must serve the member current center', 422)
       }
       await this.assertNoMinisterPosition(tx, incomingPersonId, centerId)
+
+      await this.ensureCoreMembership(tx, actor, incomingTarget)
 
       const incoming = await tx.organizationPosition.create({
         data: { personId: incomingPersonId, type: OrganizationPositionType.CENTER_MINISTER, centerId, appointedByAccountId: actor.id },
@@ -241,45 +248,42 @@ export class OrganizationPositionService {
           where: {
             personId,
             revokedAt: null,
-            type: { in: [OrganizationPositionType.ALLIANCE_OWNER, OrganizationPositionType.CENTER_MINISTER] },
+            type: { in: [OrganizationPositionType.ALLIANCE_OWNER, OrganizationPositionType.CENTER_MINISTER, OrganizationPositionType.PROJECT_LEAD] },
           },
           select: { id: true },
         })
         if (protectedPosition) {
-          throw new DomainError('CORE_REQUIRED_BY_ACTIVE_POSITION', 'Alliance owners and center ministers must remain core members', 409)
+          throw new DomainError('CORE_REQUIRED_BY_ACTIVE_POSITION', 'Active organization positions must remain core members', 409)
         }
       }
 
-      const duty = input.core ? MemberDuty.CORE : MemberDuty.REGULAR
+      if (input.core) {
+        const result = await this.applyCoreMembership(tx, actor, target, 'organization.membership.core-granted')
+        return tx.centerMembership.findUniqueOrThrow({
+          where: { id: result.membershipId },
+          select: { id: true, personId: true, centerId: true, duty: true, version: true, endedAt: true },
+        })
+      }
+
       const coreRelationBefore = await tx.coreMemberRelation.findUnique({ where: { personId } })
-      const updated = target.membership!.duty === duty
+      const updated = target.membership!.duty === MemberDuty.REGULAR
         ? target.membership!
         : await tx.centerMembership.update({
           where: { id: target.membership!.id },
-          data: { duty, version: { increment: 1 } },
+          data: { duty: MemberDuty.REGULAR, version: { increment: 1 } },
           select: { id: true, personId: true, centerId: true, duty: true, version: true, endedAt: true },
         })
       let coreRelation = coreRelationBefore
-      if (input.core && !coreRelationBefore) {
-        coreRelation = await tx.coreMemberRelation.create({ data: { personId, createdByAccountId: actor.id } })
-      } else if (input.core && coreRelationBefore?.retiredAt) {
-        coreRelation = await tx.coreMemberRelation.update({
-          where: { id: coreRelationBefore.id },
-          data: { retiredAt: null, version: { increment: 1 } },
-        })
-      } else if (!input.core && coreRelationBefore && !coreRelationBefore.retiredAt) {
+      if (coreRelationBefore && !coreRelationBefore.retiredAt) {
         coreRelation = await tx.coreMemberRelation.update({
           where: { id: coreRelationBefore.id },
           data: { retiredAt: new Date(), version: { increment: 1 } },
         })
       }
-      if (input.core) {
-        await tx.person.update({ where: { id: personId }, data: { publicProfileEnabled: true, version: { increment: 1 } } })
-      }
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
-        action: input.core ? 'organization.membership.core-granted' : 'organization.membership.core-revoked',
+        action: 'organization.membership.core-revoked',
         targetType: 'person',
         targetId: personId,
         before: {
@@ -298,16 +302,19 @@ export class OrganizationPositionService {
 
   async grantProjectLead(
     actor: OrganizationPositionActor,
+    projectId: string,
     personId: string,
     input: PositionAppointmentInput,
   ): Promise<PositionRecord> {
     this.assertRequestId(actor)
     return this.inTransaction(async (tx) => {
-      const target = await this.lockCommandScope(tx, actor.id, personId)
+      const target = await this.lockCommandScope(tx, actor.id, personId, undefined, projectId)
       this.assertAppointmentCandidate(target, input, false)
-      await this.assertNoActivePosition(tx, personId, OrganizationPositionType.PROJECT_LEAD)
+      await this.assertActiveProject(tx, projectId)
+      await this.assertNoActiveProjectLead(tx, projectId)
+      await this.ensureCoreMembership(tx, actor, target)
       const position = await tx.organizationPosition.create({
-        data: { personId, type: OrganizationPositionType.PROJECT_LEAD, appointedByAccountId: actor.id },
+        data: { personId, type: OrganizationPositionType.PROJECT_LEAD, projectId, appointedByAccountId: actor.id },
         select: positionSelect,
       })
       const projection = permissionProjection(target.account!)
@@ -318,13 +325,14 @@ export class OrganizationPositionService {
 
   async revokeProjectLead(
     actor: OrganizationPositionActor,
+    projectId: string,
     personId: string,
     input: PositionRevocationInput,
   ): Promise<PositionRecord> {
     this.assertRequestId(actor)
     return this.inTransaction(async (tx) => {
-      const target = await this.lockCommandScope(tx, actor.id, personId)
-      const current = await this.requireActivePosition(tx, personId, OrganizationPositionType.PROJECT_LEAD)
+      const target = await this.lockCommandScope(tx, actor.id, personId, undefined, projectId)
+      const current = await this.requireActivePosition(tx, personId, OrganizationPositionType.PROJECT_LEAD, undefined, projectId)
       this.assertPositionVersion(input.expectedPositionVersion, current.version)
       const revoked = await this.revokePosition(tx, current, actor.id, input.reason)
       const projection = permissionProjection(target.account!)
@@ -384,18 +392,23 @@ export class OrganizationPositionService {
     actorAccountId: string,
     personId: string,
     centerId?: string,
+    projectId?: string,
   ): Promise<LockedTarget> {
-    await this.lockGovernance(tx, centerId)
+    await this.lockGovernance(tx, centerId, projectId)
     const targets = await this.lockPeopleAndAccounts(tx, actorAccountId, [personId])
     await this.requireLiveOwner(tx, actorAccountId)
     return targets.get(personId)!
   }
 
-  private async lockGovernance(tx: Prisma.TransactionClient, centerId?: string): Promise<void> {
+  private async lockGovernance(tx: Prisma.TransactionClient, centerId?: string, projectId?: string): Promise<void> {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('hsd:organization-positions'))`
     if (centerId) {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM centers WHERE id = ${centerId}::uuid FOR UPDATE`
       if (rows.length === 0) throw new DomainError('CENTER_NOT_FOUND', 'Center does not exist', 404)
+    }
+    if (projectId) {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM projects WHERE id = ${projectId}::uuid FOR UPDATE`
+      if (rows.length === 0) throw new DomainError('PROJECT_NOT_FOUND', 'Project does not exist', 404)
     }
   }
 
@@ -494,13 +507,28 @@ export class OrganizationPositionService {
     personId: string,
     type: OrganizationPositionType,
     centerId?: string,
+    projectId?: string,
   ): Promise<PositionRecord> {
     const position = await tx.organizationPosition.findFirst({
-      where: { personId, type, revokedAt: null, ...(centerId ? { centerId } : {}) },
+      where: { personId, type, revokedAt: null, ...(centerId ? { centerId } : {}), ...(projectId ? { projectId } : {}) },
       select: positionSelect,
     })
     if (!position) throw new DomainError('ACTIVE_POSITION_NOT_FOUND', 'The active organization position does not exist', 404)
     return position
+  }
+
+  private async assertActiveProject(tx: Prisma.TransactionClient, projectId: string): Promise<void> {
+    const project = await tx.project.findUnique({ where: { id: projectId }, select: { status: true } })
+    if (!project) throw new DomainError('PROJECT_NOT_FOUND', 'Project does not exist', 404)
+    if (project.status === 'OFFLINE') throw new DomainError('PROJECT_INACTIVE', 'An offline project cannot have a new project lead', 422)
+  }
+
+  private async assertNoActiveProjectLead(tx: Prisma.TransactionClient, projectId: string): Promise<void> {
+    const position = await tx.organizationPosition.findFirst({
+      where: { projectId, type: OrganizationPositionType.PROJECT_LEAD, revokedAt: null },
+      select: { id: true },
+    })
+    if (position) throw new DomainError('PROJECT_LEAD_ALREADY_ASSIGNED', 'This project already has an active project lead', 409)
   }
 
   private async enabledPositionCount(
@@ -516,6 +544,62 @@ export class OrganizationPositionService {
         person: { account: { is: { status: AccountStatus.ENABLED } } },
       },
     })
+  }
+
+  private async ensureCoreMembership(
+    tx: Prisma.TransactionClient,
+    actor: OrganizationPositionActor,
+    target: LockedTarget,
+  ): Promise<{ membershipChanged: boolean; membershipVersion: number }> {
+    this.assertFormalEnabledTarget(target)
+    const result = await this.applyCoreMembership(tx, actor, target, 'organization.membership.core-auto-granted')
+    return { membershipChanged: result.membershipChanged, membershipVersion: result.membershipVersion }
+  }
+
+  private async applyCoreMembership(
+    tx: Prisma.TransactionClient,
+    actor: OrganizationPositionActor,
+    target: LockedTarget,
+    auditAction: string,
+  ): Promise<{ membershipId: string; membershipChanged: boolean; membershipVersion: number }> {
+    const coreRelationBefore = await tx.coreMemberRelation.findUnique({ where: { personId: target.id } })
+    const membershipChanged = target.membership!.duty !== MemberDuty.CORE
+    const updated = membershipChanged
+      ? await tx.centerMembership.update({
+        where: { id: target.membership!.id },
+        data: { duty: MemberDuty.CORE, version: { increment: 1 } },
+        select: { id: true, personId: true, centerId: true, duty: true, version: true, endedAt: true },
+      })
+      : target.membership!
+    let coreRelation = coreRelationBefore
+    if (!coreRelationBefore) {
+      coreRelation = await tx.coreMemberRelation.create({ data: { personId: target.id, createdByAccountId: actor.id } })
+    } else if (coreRelationBefore.retiredAt) {
+      coreRelation = await tx.coreMemberRelation.update({
+        where: { id: coreRelationBefore.id },
+        data: { retiredAt: null, version: { increment: 1 } },
+      })
+    }
+    if (membershipChanged || !coreRelationBefore || Boolean(coreRelationBefore.retiredAt)) {
+      await tx.person.update({ where: { id: target.id }, data: { publicProfileEnabled: true, version: { increment: 1 } } })
+      await this.audit.record(tx, {
+        actorAccountId: actor.id,
+        actorType: 'ACCOUNT',
+        action: auditAction,
+        targetType: 'person',
+        targetId: target.id,
+        before: {
+          membership: membershipAudit(target.membership!),
+          coreMemberRelation: coreRelationAudit(coreRelationBefore),
+        },
+        after: {
+          membership: membershipAudit(updated),
+          coreMemberRelation: coreRelationAudit(coreRelation),
+        },
+        requestId: actor.requestId,
+      })
+    }
+    return { membershipId: updated.id, membershipChanged, membershipVersion: updated.version }
   }
 
   private async revokePosition(
@@ -609,6 +693,7 @@ const positionAudit = (position: PositionRecord): Prisma.InputJsonObject => ({
   personId: position.personId,
   type: position.type,
   centerId: position.centerId,
+  projectId: position.projectId,
   version: position.version,
   appointedByAccountId: position.appointedByAccountId,
   appointedAt: position.appointedAt.toISOString(),
