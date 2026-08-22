@@ -87,6 +87,8 @@ export class PublicHonorResponseDto {
   @ApiProperty() type!: string
   @ApiProperty() description!: string
   @ApiProperty({ format: 'date' }) awardedAt!: string
+  @ApiProperty({ enum: ['day', 'month', 'year', 'unknown'] }) awardedDatePrecision!: string
+  @ApiProperty() awardedDateLabel!: string
   @ApiProperty({ default: false }) featured!: boolean
 }
 
@@ -210,6 +212,7 @@ export class ManagedAccountSummaryResponseDto {
   @ApiProperty({ enum: ['MEMBER', 'ADMIN', 'OWNER'] }) adminLevel!: string
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) adminCenterId!: string | null
   @ApiProperty() mustChangePassword!: boolean
+  @ApiProperty({ minimum: 1 }) version!: number
 }
 
 export class ManagedMemberResponseDto extends MemberProfileResponseDto {
@@ -235,6 +238,7 @@ export class OrganizationPositionResponseDto {
   @ApiProperty({ format: 'uuid' }) personId!: string
   @ApiProperty({ enum: ['ALLIANCE_OWNER', 'CENTER_MINISTER', 'PROJECT_LEAD'] }) type!: string
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) centerId!: string | null
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) projectId!: string | null
   @ApiProperty({ minimum: 1 }) version!: number
   @ApiProperty({ format: 'date-time' }) appointedAt!: string
 }
@@ -259,7 +263,6 @@ export class AdminCenterListResponseDto {
 
 export class AdminAccountResponseDto extends ManagedAccountSummaryResponseDto {
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) lastLoginAt!: string | null
-  @ApiProperty() version!: number
   @ApiProperty({ format: 'date-time' }) createdAt!: string
   @ApiProperty({ format: 'date-time' }) updatedAt!: string
   @ApiProperty({ type: () => AdminPersonSummaryResponseDto }) person!: AdminPersonSummaryResponseDto

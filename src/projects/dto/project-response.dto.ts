@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 
+export class AdminProjectLeadSummaryDto {
+  @ApiProperty({ format: 'uuid' }) personId!: string
+  @ApiProperty() name!: string
+  @ApiProperty({ minimum: 1 }) positionVersion!: number
+}
+
 export class AdminProjectResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ format: 'uuid' }) centerId!: string
@@ -20,6 +26,7 @@ export class AdminProjectResponseDto {
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) coverAttachmentId!: string | null
   @ApiProperty({ type: [String] }) detailAttachmentIds!: string[]
   @ApiProperty() revisionNumber!: number
+  @ApiProperty({ type: () => AdminProjectLeadSummaryDto, nullable: true }) lead!: AdminProjectLeadSummaryDto | null
 }
 
 export class AdminProjectListResponseDto { @ApiProperty({ type: () => [AdminProjectResponseDto] }) items!: AdminProjectResponseDto[] }
@@ -43,4 +50,4 @@ export class PublicProjectResponseDto {
 }
 
 export class PublicProjectListResponseDto { @ApiProperty({ type: () => [PublicProjectResponseDto] }) items!: PublicProjectResponseDto[] }
-export const PROJECT_RESPONSE_MODELS = [AdminProjectResponseDto, AdminProjectListResponseDto, PublicProjectResponseDto, PublicProjectListResponseDto] as const
+export const PROJECT_RESPONSE_MODELS = [AdminProjectLeadSummaryDto, AdminProjectResponseDto, AdminProjectListResponseDto, PublicProjectResponseDto, PublicProjectListResponseDto] as const

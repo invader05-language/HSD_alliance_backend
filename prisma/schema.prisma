@@ -285,6 +285,7 @@ model OrganizationPosition {
   personId             String                   @map("person_id") @db.Uuid
   type                 OrganizationPositionType
   centerId             String?                  @map("center_id") @db.Uuid
+  projectId            String?                  @map("project_id") @db.Uuid
   version              Int                      @default(1)
   appointedByAccountId String                   @map("appointed_by_account_id") @db.Uuid
   appointedAt          DateTime                 @default(now()) @map("appointed_at") @db.Timestamptz(3)
@@ -295,11 +296,13 @@ model OrganizationPosition {
   updatedAt            DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
   person               Person                   @relation(fields: [personId], references: [id], onDelete: Restrict)
   center               Center?                  @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  project              Project?                 @relation(fields: [projectId], references: [id], onDelete: Restrict)
   appointedBy          Account                  @relation("OrganizationPositionAppointedBy", fields: [appointedByAccountId], references: [id], onDelete: Restrict)
   revokedBy            Account?                 @relation("OrganizationPositionRevokedBy", fields: [revokedByAccountId], references: [id], onDelete: Restrict)
 
   @@index([personId, type])
   @@index([centerId, type, revokedAt])
+  @@index([projectId, type, revokedAt])
   @@index([revokedAt])
   @@index([personId, appointedAt])
   @@index([appointedByAccountId, appointedAt])
@@ -643,6 +646,13 @@ enum HonorStatus {
   REJECTED
 }
 
+enum HonorDatePrecision {
+  DAY
+  MONTH
+  YEAR
+  UNKNOWN
+}
+
 model Honor {
   id                  String      @id @default(uuid()) @db.Uuid
   publicId            String      @unique @map("public_id")
@@ -652,6 +662,7 @@ model Honor {
   type                String
   description         String
   awardedAt           DateTime    @map("awarded_at") @db.Date
+  awardedDatePrecision HonorDatePrecision @default(DAY) @map("awarded_date_precision")
   proofReference      String      @map("proof_reference")
   publicConsent       Boolean     @default(false) @map("public_consent")
   status              HonorStatus @default(PENDING)
@@ -990,6 +1001,7 @@ model Project {
   revisions           ProjectRevision[] @relation("ProjectRevisions")
   workingRevision     ProjectRevision?  @relation("ProjectWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
   publishedRevision   ProjectRevision?  @relation("ProjectPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+  organizationPositions OrganizationPosition[]
 
   @@unique([displayOrder])
   @@index([centerId, status, publishedAt])

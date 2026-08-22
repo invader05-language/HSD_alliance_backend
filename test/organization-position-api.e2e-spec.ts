@@ -53,6 +53,7 @@ describe('OWNER-only organization position HTTP API', () => {
     await prisma.organizationPosition.create({
       data: { personId: owner.personId, type: OrganizationPositionType.ALLIANCE_OWNER, appointedByAccountId: owner.id },
     })
+    const project = await prisma.project.create({ data: { centerId: center.id, slug: 'position-project', createdByAccountId: owner.id } })
 
     const admin = await createLoginAccount(prisma, 'position-admin', { adminLevel: 'ADMIN', adminCenterId: center.id, studentId: '2026081402' })
     const firstMinister = await createLoginAccount(prisma, 'position-minister-one', { studentId: '2026081403' })
@@ -64,6 +65,7 @@ describe('OWNER-only organization position HTTP API', () => {
 
     return {
       center,
+      project,
       owner,
       admin,
       firstMinister,
@@ -91,7 +93,7 @@ describe('OWNER-only organization position HTTP API', () => {
   })
 
   it('rejects a center ADMIN from every organization-position mutation', async () => {
-    const { center, owner, firstMinister, secondMinister, adminHeaders } = await scenario()
+    const { center, project, owner, firstMinister, secondMinister, adminHeaders } = await scenario()
     const commands = [
       [`/api/v1/admin/organization/positions/alliance-owners/${firstMinister.personId}`, { expectedAccountVersion: 1, expectedMembershipVersion: 1 }],
       [`/api/v1/admin/organization/positions/alliance-owners/${owner.personId}/revoke`, { expectedPositionVersion: 1 }],
@@ -99,8 +101,8 @@ describe('OWNER-only organization position HTTP API', () => {
       [`/api/v1/admin/organization/positions/centers/${center.id}/ministers/${firstMinister.personId}/revoke`, { expectedPositionVersion: 1 }],
       [`/api/v1/admin/organization/positions/centers/${center.id}/ministers/${firstMinister.personId}/handover/${secondMinister.personId}`, { expectedOutgoingPositionVersion: 1, expectedIncomingAccountVersion: 1, expectedIncomingMembershipVersion: 1 }],
       [`/api/v1/admin/organization/positions/core-members/${firstMinister.personId}`, { core: false, expectedMembershipVersion: 1 }],
-      [`/api/v1/admin/organization/positions/project-leads/${firstMinister.personId}`, { expectedAccountVersion: 1, expectedMembershipVersion: 1 }],
-      [`/api/v1/admin/organization/positions/project-leads/${firstMinister.personId}/revoke`, { expectedPositionVersion: 1 }],
+      [`/api/v1/admin/organization/positions/projects/${project.id}/leads/${firstMinister.personId}`, { expectedAccountVersion: 1, expectedMembershipVersion: 1 }],
+      [`/api/v1/admin/organization/positions/projects/${project.id}/leads/${firstMinister.personId}/revoke`, { expectedPositionVersion: 1 }],
     ] as const
 
     for (const [url, payload] of commands) {
@@ -127,6 +129,37 @@ describe('OWNER-only organization position HTTP API', () => {
       { personId: firstMinister.personId },
       { personId: secondMinister.personId },
     ].sort((left, right) => left.personId.localeCompare(right.personId)))
+  })
+
+  it('allows a live OWNER to appoint and revoke a project-scoped lead', async () => {
+    const { project, firstMinister, ownerHeaders } = await scenario()
+
+    const appointed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/organization/positions/projects/${project.id}/leads/${firstMinister.personId}`,
+      headers: ownerHeaders,
+      payload: { expectedAccountVersion: firstMinister.version, expectedMembershipVersion: 1 },
+    })
+
+    expect(appointed.statusCode).toBe(201)
+    expect(appointed.json()).toMatchObject({
+      personId: firstMinister.personId,
+      type: 'PROJECT_LEAD',
+      centerId: null,
+      projectId: project.id,
+    })
+    expect(await prisma.organizationPosition.count({ where: { projectId: project.id, personId: firstMinister.personId, revokedAt: null } })).toBe(1)
+
+    const revoked = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/organization/positions/projects/${project.id}/leads/${firstMinister.personId}/revoke`,
+      headers: ownerHeaders,
+      payload: { expectedPositionVersion: appointed.json().version },
+    })
+
+    expect(revoked.statusCode).toBe(200)
+    expect(revoked.json()).toMatchObject({ personId: firstMinister.personId, projectId: project.id, type: 'PROJECT_LEAD' })
+    expect(await prisma.organizationPosition.count({ where: { projectId: project.id, personId: firstMinister.personId, revokedAt: null } })).toBe(0)
   })
 
   it('deprecates the legacy leadership endpoint without changing organization positions', async () => {

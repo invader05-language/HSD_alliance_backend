@@ -66,7 +66,7 @@ export const memberProjection = {
   },
   honors: {
     where: { status: 'APPROVED' as const, publicConsent: true, deletedAt: null },
-    select: { publicId: true, title: true, type: true, description: true, awardedAt: true },
+    select: { publicId: true, title: true, type: true, description: true, awardedAt: true, awardedDatePrecision: true },
     orderBy: { awardedAt: 'desc' as const },
   },
 } satisfies Prisma.PersonSelect
@@ -94,7 +94,7 @@ const managedProfileProjection = {
   organizationPositions: {
     where: { revokedAt: null },
     orderBy: [{ appointedAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, personId: true, type: true, centerId: true, version: true, appointedAt: true },
+    select: { id: true, personId: true, type: true, centerId: true, projectId: true, version: true, appointedAt: true },
   },
   coreRelation: {
     select: {
@@ -108,7 +108,7 @@ const managedProfileProjection = {
       updatedAt: true,
     },
   },
-  account: { select: { id: true, username: true, status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true } },
+  account: { select: { id: true, username: true, status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true, version: true } },
 } satisfies Prisma.PersonSelect
 
 @Injectable()

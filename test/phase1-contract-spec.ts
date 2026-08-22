@@ -150,8 +150,8 @@ describe('phase-one operational contract', () => {
       '/api/v1/admin/organization/positions/centers/{centerId}/ministers/{personId}/revoke',
       '/api/v1/admin/organization/positions/centers/{centerId}/ministers/{outgoingPersonId}/handover/{incomingPersonId}',
       '/api/v1/admin/organization/positions/core-members/{personId}',
-      '/api/v1/admin/organization/positions/project-leads/{personId}',
-      '/api/v1/admin/organization/positions/project-leads/{personId}/revoke',
+      '/api/v1/admin/organization/positions/projects/{projectId}/leads/{personId}',
+      '/api/v1/admin/organization/positions/projects/{projectId}/leads/{personId}/revoke',
     ]
 
     expect(response.statusCode).toBe(200)
@@ -190,8 +190,8 @@ describe('phase-one operational contract', () => {
       ['post', '/api/v1/admin/organization/positions/centers/{centerId}/ministers/{personId}', '201', 'OrganizationPositionResponseDto'],
       ['post', '/api/v1/admin/organization/positions/centers/{centerId}/ministers/{personId}/revoke', '200', 'OrganizationPositionResponseDto'],
       ['post', '/api/v1/admin/organization/positions/core-members/{personId}', '200', 'MembershipResponseDto'],
-      ['post', '/api/v1/admin/organization/positions/project-leads/{personId}', '201', 'OrganizationPositionResponseDto'],
-      ['post', '/api/v1/admin/organization/positions/project-leads/{personId}/revoke', '200', 'OrganizationPositionResponseDto'],
+      ['post', '/api/v1/admin/organization/positions/projects/{projectId}/leads/{personId}', '201', 'OrganizationPositionResponseDto'],
+      ['post', '/api/v1/admin/organization/positions/projects/{projectId}/leads/{personId}/revoke', '200', 'OrganizationPositionResponseDto'],
     ] as const
     for (const [method, path, status, schema] of successfulResponses) {
       expect(document.components.schemas[schema], `${schema} component`).toBeDefined()
@@ -213,8 +213,8 @@ describe('phase-one operational contract', () => {
       ['post', '/api/v1/admin/organization/positions/centers/{centerId}/ministers/{personId}'],
       ['post', '/api/v1/admin/organization/positions/centers/{centerId}/ministers/{personId}/revoke'],
       ['post', '/api/v1/admin/organization/positions/core-members/{personId}'],
-      ['post', '/api/v1/admin/organization/positions/project-leads/{personId}'],
-      ['post', '/api/v1/admin/organization/positions/project-leads/{personId}/revoke'],
+      ['post', '/api/v1/admin/organization/positions/projects/{projectId}/leads/{personId}'],
+      ['post', '/api/v1/admin/organization/positions/projects/{projectId}/leads/{personId}/revoke'],
     ] as const
     for (const [method, path] of m23Mutations) {
       const operation = document.paths[path][method]

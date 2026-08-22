@@ -10,6 +10,7 @@ S3-compatible storage bridge, ClamAV, and the transactional-outbox worker.
 - [Outbox worker](outbox-worker.md)
 - [Monitoring and incident response](monitoring.md)
 - [Audit retention and media lifecycle](data-lifecycle.md)
+- [Production member-profile enrichment](production-member-profile-enrichment.md)
 
 The root `compose.yaml` is local infrastructure only. It deliberately does not deploy the API or
 worker; run both under a production supervisor with independent health and restart policies.

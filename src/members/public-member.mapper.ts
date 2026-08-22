@@ -1,3 +1,5 @@
+import { formatHonorDateLabel } from '../honors/honor-date'
+
 export interface MemberProjectionRecord {
   id: string
   name: string
@@ -26,6 +28,7 @@ export interface MemberProjectionRecord {
     type: string
     description: string
     awardedAt: Date
+    awardedDatePrecision: 'DAY' | 'MONTH' | 'YEAR' | 'UNKNOWN'
   }>
 }
 
@@ -52,6 +55,8 @@ export const publicMember = (person: MemberProjectionRecord) => {
       type: honor.type,
       description: honor.description,
       awardedAt: honor.awardedAt.toISOString().slice(0, 10),
+      awardedDatePrecision: honor.awardedDatePrecision.toLowerCase(),
+      awardedDateLabel: formatHonorDateLabel(honor.awardedAt, honor.awardedDatePrecision),
       featured: false,
     })),
     positions: (person.organizationPositions ?? []).map((position) => ({
@@ -64,4 +69,5 @@ export const publicMember = (person: MemberProjectionRecord) => {
     ? { ...result, baizeDirection: person.baizeDirection }
     : result
 }
+
 import type { BaizeDirection } from '@prisma/client'

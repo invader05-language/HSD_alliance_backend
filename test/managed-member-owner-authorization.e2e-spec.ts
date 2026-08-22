@@ -106,9 +106,10 @@ describe('managed-member personnel authorization HTTP API', () => {
     const target = await createLoginAccount(prisma, 'managed-member-projection-target', { studentId: '2026081482' })
     await prisma.person.update({ where: { id: target.personId }, data: { status: 'FORMAL_MEMBER' } })
     await prisma.centerMembership.create({ data: { personId: target.personId, centerId: center.id, duty: 'CORE', source: 'DIRECT_ENTRY' } })
+    const project = await prisma.project.create({ data: { centerId: center.id, slug: 'managed-member-position-project', createdByAccountId: owner.id } })
     const [allianceOwner, projectLead] = await Promise.all([
       prisma.organizationPosition.create({ data: { personId: target.personId, type: OrganizationPositionType.ALLIANCE_OWNER, appointedByAccountId: owner.id } }),
-      prisma.organizationPosition.create({ data: { personId: target.personId, type: OrganizationPositionType.PROJECT_LEAD, appointedByAccountId: owner.id } }),
+      prisma.organizationPosition.create({ data: { personId: target.personId, type: OrganizationPositionType.PROJECT_LEAD, projectId: project.id, appointedByAccountId: owner.id } }),
     ])
 
     const response = await app.inject({ method: 'GET', url: '/api/v1/admin/members', headers: { cookie: (await login(owner.username)).cookie } })

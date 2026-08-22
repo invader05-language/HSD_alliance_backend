@@ -10,6 +10,8 @@ export class AdminHonorResponseDto {
   @ApiProperty() type!: string
   @ApiProperty() description!: string
   @ApiProperty({ format: 'date' }) awardedAt!: string
+  @ApiProperty({ enum: ['day', 'month', 'year', 'unknown'] }) awardedDatePrecision!: string
+  @ApiProperty({ description: 'Human-readable date label that respects source precision.' }) awardedDateLabel!: string
   @ApiProperty() proofReference!: string
   @ApiProperty() publicConsent!: boolean
   @ApiProperty({ enum: ['pending', 'approved', 'rejected'] }) status!: string

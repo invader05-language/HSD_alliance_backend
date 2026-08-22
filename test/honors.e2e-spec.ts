@@ -70,7 +70,8 @@ describe('honors HTTP API', () => {
     const published = await app.inject({ method: 'GET', url: `/api/v1/public/members/${member.projection.publicId}` })
     expect(published.json().honors).toEqual([{
       id: expect.stringMatching(/^hon_/), title: 'Provincial Innovation Award', type: 'competition',
-      description: 'Built an accessible campus service.', awardedAt: '2026-07-20', featured: false,
+      description: 'Built an accessible campus service.', awardedAt: '2026-07-20',
+      awardedDatePrecision: 'day', awardedDateLabel: '2026年7月20日', featured: false,
     }])
     expect(JSON.stringify(published.json().honors)).not.toMatch(/proof|personId|centerId|accountId|version|status|consent|rank|order|[0-9a-f]{8}-[0-9a-f-]{27}/i)
 
