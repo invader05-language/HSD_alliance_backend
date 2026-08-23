@@ -14,6 +14,47 @@ if (!testDatabaseUrl || new URL(testDatabaseUrl).pathname !== '/hsd_test') {
 process.env.DATABASE_URL = testDatabaseUrl
 process.env.CORS_ORIGIN = testOrigin
 
+type JsonScalar = string | number | boolean | null
+type SafeSnapshot = Record<string, JsonScalar | JsonScalar[]>
+
+function expectExactSafeSnapshot(actual: unknown, expected: SafeSnapshot | null): void {
+  expect(actual).toEqual(expected)
+  if (expected === null) return
+  expect(actual).not.toBeNull()
+  expect(Array.isArray(actual)).toBe(false)
+  const record = actual as Record<string, unknown>
+  expect(Object.keys(record).sort()).toEqual(Object.keys(expected).sort())
+  for (const [key, value] of Object.entries(record)) {
+    const values = Array.isArray(value) ? value : [value]
+    for (const [index, scalar] of values.entries()) {
+      expect(
+        scalar === null || ['string', 'number', 'boolean'].includes(typeof scalar),
+        `${key}[${index}] must be a JSON scalar`,
+      ).toBe(true)
+    }
+  }
+}
+
+function expectNoForbiddenAuditData(
+  value: unknown,
+  forbiddenKeys: ReadonlySet<string>,
+  forbiddenValues: ReadonlySet<unknown>,
+  path = '$',
+): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => expectNoForbiddenAuditData(item, forbiddenKeys, forbiddenValues, `${path}[${index}]`))
+    return
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      expect(forbiddenKeys.has(key), `${path}.${key} must not be returned`).toBe(false)
+      expectNoForbiddenAuditData(item, forbiddenKeys, forbiddenValues, `${path}.${key}`)
+    }
+    return
+  }
+  expect(forbiddenValues.has(value), `${path} contains a forbidden audit value`).toBe(false)
+}
+
 describe('safe audit event query', () => {
   const prisma = new PrismaClient()
   let app: NestFastifyApplication
@@ -231,22 +272,59 @@ describe('safe audit event query', () => {
 
     expect(response.statusCode).toBe(200)
     const byId = new Map(response.json().items.map((item: { id: string }) => [item.id, item]))
-    expect(byId.get(rows[0].id)).toMatchObject({
+    expect(byId.get(rows[0].id)).toEqual({
+      id: rows[0].id,
       actor: { type: 'account', accountId: owner.id, username: owner.username, displayName: owner.person.name },
+      action: 'account.updated',
+      target: { type: 'account', id: owner.id },
       before: { status: 'ENABLED', version: 7, adminLevel: 'OWNER', adminCenterId: null },
       after: { status: 'DISABLED', version: 7, adminLevel: 'OWNER', adminCenterId: null },
       reason: 'authorized reason',
+      createdAt: rows[0].createdAt.toISOString(),
     })
-    expect(byId.get(rows[1].id)).toMatchObject({
+    expect(byId.get(rows[1].id)).toEqual({
+      id: rows[1].id,
       actor: { type: 'account', accountId: orphanId, username: null, displayName: 'Unknown account' },
+      action: 'account.orphaned',
+      target: { type: 'Person', id: orphanId },
       before: {}, after: {},
+      reason: null,
+      createdAt: rows[1].createdAt.toISOString(),
     })
-    expect(byId.get(rows[2].id)).toMatchObject({
+    expect(byId.get(rows[2].id)).toEqual({
+      id: rows[2].id,
       actor: { type: 'system', accountId: null, username: null, displayName: 'System' },
+      action: 'system.event',
+      target: { type: 'qa_fixture', id: 'system' },
       before: {}, after: null,
+      reason: null,
+      createdAt: rows[2].createdAt.toISOString(),
     })
+    expectExactSafeSnapshot((byId.get(rows[0].id) as { before: unknown }).before, {
+      status: 'ENABLED', version: 7, adminLevel: 'OWNER', adminCenterId: null,
+    })
+    expectExactSafeSnapshot((byId.get(rows[0].id) as { after: unknown }).after, {
+      status: 'DISABLED', version: 7, adminLevel: 'OWNER', adminCenterId: null,
+    })
+    expectExactSafeSnapshot((byId.get(rows[1].id) as { before: unknown }).before, {})
+    expectExactSafeSnapshot((byId.get(rows[1].id) as { after: unknown }).after, {})
+    expectExactSafeSnapshot((byId.get(rows[2].id) as { before: unknown }).before, {})
+    expectExactSafeSnapshot((byId.get(rows[2].id) as { after: unknown }).after, null)
     expect(actorLookup).toHaveBeenCalledTimes(1)
-    expect(JSON.stringify(response.json())).not.toMatch(/secret-(?:contact|bio|biography|applicant|profile|request|ip-hash|agent|session|token|password|checksum|object|storage|header)|column-secret|orphan-secret|system-secret|nested-secret/)
+    expectNoForbiddenAuditData(
+      response.json(),
+      new Set([
+        'contact', 'bio', 'biography', 'applicant', 'profile', 'requestId', 'ip', 'ipHash', 'userAgent',
+        'session', 'token', 'passwordHash', 'checksum', 'objectKey', 'storageKey', 'presignedHeaders',
+        'nested', 'scalarArray', 'objectArray',
+      ]),
+      new Set([
+        'secret-contact', 'secret-bio', 'secret-biography', 'secret-applicant', 'secret-profile',
+        'secret-request', '127.0.0.1', 'secret-ip-hash', 'secret-agent', 'secret-session', 'secret-token',
+        'secret-password', 'secret-checksum', 'secret-object', 'secret-storage', 'secret-header',
+        'nested-secret', 'allowed-shape-but-key-denied', 'column-secret', 'orphan-secret', 'system-secret',
+      ]),
+    )
     actorLookup.mockRestore()
   })
 
@@ -265,11 +343,14 @@ describe('safe audit event query', () => {
 
     const response = await app.inject({ method: 'GET', url: '/api/v1/admin/audit-events', headers })
 
-    expect(response.json().items[0]).toMatchObject({
-      before: { openCenterIds: ['center-1', null, 2, true], version: 2 },
-      after: null,
+    expectExactSafeSnapshot(response.json().items[0].before, {
+      openCenterIds: ['center-1', null, 2, true], version: 2,
     })
-    expect(response.json().items[0].before).not.toHaveProperty('responsibleAccountIds')
-    expect(response.json().items[0].before).not.toHaveProperty('name')
+    expectExactSafeSnapshot(response.json().items[0].after, null)
+    expectNoForbiddenAuditData(
+      response.json().items[0].before,
+      new Set(['responsibleAccountIds', 'name']),
+      new Set(['must-drop']),
+    )
   })
 })

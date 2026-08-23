@@ -1,7 +1,28 @@
 import { ApiProperty } from '@nestjs/swagger'
+import type { SchemaObject } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface'
 
 export type JsonScalar = string | number | boolean | null
 export type SafeAuditSnapshot = Record<string, JsonScalar | JsonScalar[]>
+
+export const jsonScalarOrArrayOpenApiSchema = {
+  oneOf: [
+    { type: 'string' },
+    { type: 'number' },
+    { type: 'boolean' },
+    { nullable: true, enum: [null] },
+    {
+      type: 'array',
+      items: {
+        oneOf: [
+          { type: 'string' },
+          { type: 'number' },
+          { type: 'boolean' },
+          { nullable: true, enum: [null] },
+        ],
+      },
+    },
+  ],
+} satisfies SchemaObject
 
 export class SafeAuditActorDto {
   @ApiProperty({ enum: ['account', 'system'] })
@@ -38,10 +59,10 @@ export class SafeAuditEventDto {
   @ApiProperty({ type: SafeAuditTargetDto })
   target!: SafeAuditTargetDto
 
-  @ApiProperty({ type: 'object', nullable: true, additionalProperties: true })
+  @ApiProperty({ type: 'object', nullable: true, additionalProperties: jsonScalarOrArrayOpenApiSchema })
   before!: SafeAuditSnapshot | null
 
-  @ApiProperty({ type: 'object', nullable: true, additionalProperties: true })
+  @ApiProperty({ type: 'object', nullable: true, additionalProperties: jsonScalarOrArrayOpenApiSchema })
   after!: SafeAuditSnapshot | null
 
   @ApiProperty({ type: 'string', nullable: true })

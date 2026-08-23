@@ -17,6 +17,7 @@ import {
 } from '@nestjs/common'
 import {
   ApiCookieAuth,
+  ApiBody,
   ApiCreatedResponse,
   ApiHeader,
   ApiOkResponse,
@@ -304,6 +305,18 @@ export class RecruitmentAdminController {
   @Post(':batchId/archive')
   @HttpCode(200)
   @OwnerBatchCommand()
+  @ApiBody({
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['expectedVersion', 'confirmed'],
+      properties: {
+        expectedVersion: { type: 'integer', minimum: 1 },
+        confirmed: { type: 'boolean', enum: [true] },
+        reason: { type: 'string', minLength: 1, maxLength: 500 },
+      },
+    },
+  })
   archive(
     @CurrentAccount() actor: AuthenticatedAccount,
     @Param('batchId', ParseUUIDPipe) batchId: string,

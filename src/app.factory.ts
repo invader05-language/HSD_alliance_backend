@@ -103,11 +103,20 @@ export async function createApp(): Promise<NestFastifyApplication> {
     ],
   })
   configurePhaseOneOpenApiContract(document)
+  closeSafeLifecycleSnapshotSchema(document)
   SwaggerModule.setup('api/docs', app, document, {
     jsonDocumentUrl: 'api/docs-json',
   })
 
   return app
+}
+
+function closeSafeLifecycleSnapshotSchema(document: OpenAPIObject): void {
+  const snapshot = document.components?.schemas?.RecruitmentBatchLifecycleSnapshotDto
+  if (!snapshot || '$ref' in snapshot) {
+    throw new Error('RecruitmentBatchLifecycleSnapshotDto OpenAPI schema is required')
+  }
+  snapshot.additionalProperties = false
 }
 
 const mutatingPhaseOnePaths = new Set([

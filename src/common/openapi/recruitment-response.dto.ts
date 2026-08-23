@@ -1,6 +1,10 @@
 import { BaizeDirection } from '@prisma/client'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { SafeAuditActorDto } from '../../audit/dto/audit-response.dto'
+import {
+  jsonScalarOrArrayOpenApiSchema,
+  type JsonScalar,
+  SafeAuditActorDto,
+} from '../../audit/dto/audit-response.dto'
 import { batchLifecycleActions } from '../../audit/audit.mapper'
 
 const effectiveStatuses = ['draft', 'upcoming', 'open', 'paused', 'closed', 'archived'] as const
@@ -125,15 +129,15 @@ export class AdminRecruitmentBatchListDto {
 }
 
 export class RecruitmentBatchLifecycleSnapshotDto {
-  @ApiPropertyOptional() name?: string
-  @ApiPropertyOptional({ format: 'date-time' }) startAt?: string
-  @ApiPropertyOptional({ format: 'date-time' }) endAt?: string
-  @ApiPropertyOptional({ enum: ['Asia/Shanghai'] }) timezone?: string
-  @ApiPropertyOptional({ enum: ['DRAFT', 'PUBLISHED', 'CLOSED', 'ARCHIVED'] }) lifecycleStatus?: string
-  @ApiPropertyOptional({ enum: ['NONE', 'FORCE_OPEN', 'PAUSED', 'FORCE_CLOSED'] }) manualOverride?: string
-  @ApiPropertyOptional() version?: number
-  @ApiPropertyOptional({ type: [String] }) openCenterIds?: string[]
-  @ApiPropertyOptional({ type: [String] }) responsibleAccountIds?: string[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) name?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) startAt?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) endAt?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) timezone?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) lifecycleStatus?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) manualOverride?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) version?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) openCenterIds?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) responsibleAccountIds?: JsonScalar | JsonScalar[]
 }
 
 export class RecruitmentBatchLifecycleTargetDto {

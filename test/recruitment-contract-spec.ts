@@ -26,6 +26,26 @@ type LoginHeaders = {
 
 type JsonMethod = 'get' | 'post' | 'patch'
 
+const jsonScalarOrArraySchema = {
+  oneOf: [
+    { type: 'string' },
+    { type: 'number' },
+    { type: 'boolean' },
+    { nullable: true, enum: [null] },
+    {
+      type: 'array',
+      items: {
+        oneOf: [
+          { type: 'string' },
+          { type: 'number' },
+          { type: 'boolean' },
+          { nullable: true, enum: [null] },
+        ],
+      },
+    },
+  ],
+} as const
+
 describe('Phase 2 recruitment OpenAPI contract', () => {
   const prisma = new PrismaClient()
   let app: NestFastifyApplication
@@ -74,16 +94,15 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
 
   function expectLiveShape(document: OpenAPIObject, value: unknown, input: SchemaObject | { $ref: string }, path = '$'): void {
     const schema = resolveSchema(document, input)
-    if (value === null) {
-      expect(schema.nullable || schema.type === 'null', `${path} permits null`).toBeTruthy()
-      return
-    }
     if (schema.oneOf || schema.anyOf) {
       const alternatives = (schema.oneOf ?? schema.anyOf) as Array<SchemaObject | { $ref: string }>
-      const permitsNull = alternatives.some((alternative) => resolveSchema(document, alternative).type === 'null')
-      if (value === null && permitsNull) return
-      const candidate = alternatives.find((alternative) => resolveSchema(document, alternative).type !== 'null')
-      if (candidate) expectLiveShape(document, value, candidate, path)
+      const candidates = alternatives.filter((alternative) => schemaAcceptsValueKind(document, alternative, value))
+      expect(candidates.length, `${path} matches an OpenAPI union branch`).toBeGreaterThan(0)
+      expectLiveShape(document, value, candidates[0], path)
+      return
+    }
+    if (value === null) {
+      expect(schema.nullable || schema.type === 'null', `${path} permits null`).toBeTruthy()
       return
     }
     if (schema.enum) expect(schema.enum, `${path} enum`).toContain(value)
@@ -111,6 +130,24 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
     if (schema.type === 'integer' || schema.type === 'number') expect(value, path).toBeTypeOf('number')
     if (schema.type === 'boolean') expect(value, path).toBeTypeOf('boolean')
     if (schema.type === 'string') expect(value, path).toBeTypeOf('string')
+  }
+
+  function schemaAcceptsValueKind(
+    document: OpenAPIObject,
+    input: SchemaObject | { $ref: string },
+    value: unknown,
+  ): boolean {
+    const schema = resolveSchema(document, input)
+    if (schema.enum && !schema.enum.includes(value)) return false
+    if (value === null) return schema.nullable === true || schema.type === 'null'
+    if (Array.isArray(value)) return schema.type === 'array'
+    if (typeof value === 'string') return schema.type === 'string'
+    if (typeof value === 'boolean') return schema.type === 'boolean'
+    if (typeof value === 'number') {
+      return schema.type === 'number' || (schema.type === 'integer' && Number.isInteger(value))
+    }
+    return typeof value === 'object'
+      && (schema.type === 'object' || schema.properties !== undefined || schema.allOf !== undefined)
   }
 
   function collectObjectContract(
@@ -209,18 +246,43 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
     const safeAuditEventSchema = document.components?.schemas?.SafeAuditEventDto as SchemaObject
     const lifecycleSnapshotSchema = document.components?.schemas?.RecruitmentBatchLifecycleSnapshotDto as SchemaObject
     const lifecycleEventSchema = document.components?.schemas?.RecruitmentBatchLifecycleEventDto as SchemaObject
-    expect(safeAuditEventSchema.properties).not.toHaveProperty('requestId')
-    expect(lifecycleSnapshotSchema.properties).toEqual(expect.objectContaining({
-      name: expect.any(Object), lifecycleStatus: expect.any(Object), version: expect.any(Object),
-      openCenterIds: expect.any(Object), responsibleAccountIds: expect.any(Object),
-    }))
-    expect(lifecycleSnapshotSchema.properties).not.toHaveProperty('requestId')
+    expect(Object.keys(safeAuditEventSchema.properties ?? {}).sort()).toEqual([
+      'action', 'actor', 'after', 'before', 'createdAt', 'id', 'reason', 'target',
+    ])
+    for (const field of ['before', 'after'] as const) {
+      const snapshot = safeAuditEventSchema.properties?.[field] as SchemaObject
+      expect(snapshot).toMatchObject({ type: 'object', nullable: true })
+      expect(snapshot.additionalProperties).not.toBe(true)
+      expect(snapshot.additionalProperties).toEqual(jsonScalarOrArraySchema)
+    }
+    const lifecycleSnapshotKeys = [
+      'name', 'startAt', 'endAt', 'timezone', 'lifecycleStatus', 'manualOverride', 'version',
+      'openCenterIds', 'responsibleAccountIds',
+    ]
+    expect(Object.keys(lifecycleSnapshotSchema.properties ?? {}).sort()).toEqual([...lifecycleSnapshotKeys].sort())
+    expect(lifecycleSnapshotSchema.additionalProperties).toBe(false)
+    for (const key of lifecycleSnapshotKeys) {
+      expect(lifecycleSnapshotSchema.properties?.[key], key).toEqual(jsonScalarOrArraySchema)
+    }
     expect(lifecycleEventSchema.properties?.action).toMatchObject({
       enum: [
         'recruitment.batch.created', 'recruitment.batch.updated', 'recruitment.batch.published',
         'recruitment.batch.opened', 'recruitment.batch.paused', 'recruitment.batch.resumed',
         'recruitment.batch.closed', 'recruitment.batch.reopened', 'recruitment.batch.archived',
       ],
+    })
+    const archiveRequestBody = document.paths['/api/v1/admin/recruitment/batches/{batchId}/archive']?.post?.requestBody as {
+      content?: { 'application/json'?: { schema?: SchemaObject } }
+    }
+    expect(archiveRequestBody.content?.['application/json']?.schema).toEqual({
+      type: 'object',
+      additionalProperties: false,
+      required: ['expectedVersion', 'confirmed'],
+      properties: {
+        expectedVersion: { type: 'integer', minimum: 1 },
+        confirmed: { type: 'boolean', enum: [true] },
+        reason: { type: 'string', minLength: 1, maxLength: 500 },
+      },
     })
     const rosterParameters = document.paths['/api/v1/admin/recruitment/batches/{batchId}/applications']?.get?.parameters
     expect(rosterParameters).toEqual(expect.arrayContaining([
