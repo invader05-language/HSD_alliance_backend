@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PrismaClient } from '@prisma/client'
+import { AdminAccessController } from '../src/admin-access/admin-access.controller'
+import { AdminAccessService } from '../src/admin-access/admin-access.service'
 import { ActivitiesService } from '../src/activities/activities.service'
 import { GalleriesService } from '../src/galleries/galleries.service'
 import { MediaService } from '../src/media/media.service'
@@ -14,6 +16,7 @@ import {
   appLocalModuleNames,
   assertQaCoverageMatchesAppModule,
 } from '../src/prisma/qa-coverage'
+import * as qaCoverageModule from '../src/prisma/qa-coverage'
 import { runQaSeed } from '../src/prisma/qa-seed'
 import * as qaSeedModule from '../src/prisma/qa-seed'
 
@@ -159,6 +162,34 @@ describe('QA seed safety guards', () => {
     expect(manifest.at(-1)?.name).toBe('20260822000200_project_scoped_leadership')
     expect(manifest.every((entry) => /^[a-f0-9]{64}$/.test(entry.checksum))).toBe(true)
   })
+
+  it.each([
+    ['required application table', { requiredTable: null, requiredConstraint: 'organization_positions_type_scope_check' }],
+    ['required application constraint', { requiredTable: 'help_documents', requiredConstraint: null }],
+  ])('rejects a migrated ledger with a missing %s before a write transaction', async (_label, readiness) => {
+    const expectedMigrations = [migration('001_base')]
+    const prisma = guardPrisma('hsd_test', expectedMigrations, [], readiness)
+
+    await expect(runQaSeed(
+      prisma.client,
+      { ALLOW_TEST_SEED: 'true' },
+      { migrations: expectedMigrations },
+    )).rejects.toThrow(/schema|constraint/i)
+    expect(prisma.transaction).not.toHaveBeenCalled()
+  })
+
+  it('starts the write transaction when the migration ledger and physical schema are ready', async () => {
+    const expectedMigrations = [migration('001_base')]
+    const prisma = guardPrisma('hsd_test', expectedMigrations)
+
+    await runQaSeed(
+      prisma.client,
+      { ALLOW_TEST_SEED: 'true' },
+      { migrations: expectedMigrations },
+    )
+
+    expect(prisma.transaction).toHaveBeenCalledOnce()
+  })
 })
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
@@ -171,11 +202,14 @@ describe.skipIf(!testDatabaseUrl).sequential('QA fixture graph integration', () 
       const environment = { ALLOW_TEST_SEED: 'true' }
       const first = await runQaSeed(prisma, environment)
       const firstIdentitySnapshot = await qaIdentitySnapshot(prisma)
+      const firstGraphSnapshot = await qaFullGraphSnapshot(prisma)
       const second = await runQaSeed(prisma, environment)
       const secondIdentitySnapshot = await qaIdentitySnapshot(prisma)
+      const secondGraphSnapshot = await qaFullGraphSnapshot(prisma)
 
       expect(second).toEqual(first)
       expect(secondIdentitySnapshot).toEqual(firstIdentitySnapshot)
+      expect(secondGraphSnapshot).toEqual(firstGraphSnapshot)
 
       const publicProject = await prisma.project.findUnique({
         where: { slug: 'qa-public-project' },
@@ -270,6 +304,62 @@ describe.skipIf(!testDatabaseUrl).sequential('QA fixture graph integration', () 
     }
   })
 
+  it('rejects immutable help, import, and outbox conflicts with whole-transaction rollback', async () => {
+    const prisma = new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } })
+    try {
+      const owner = await prisma.account.findUniqueOrThrow({ where: { username: 'qa-owner' } })
+      const admin = await prisma.account.findUniqueOrThrow({ where: { username: 'qa-admin' } })
+      const help = await prisma.helpDocument.findUniqueOrThrow({
+        where: { slug: 'qa-getting-started' }, include: { workingRevision: true },
+      })
+      const item = await prisma.mediaImportItem.findUniqueOrThrow({ where: { stableKey: 'qa-media-import-item-v1' } })
+      const receipt = await prisma.automationReceipt.findFirstOrThrow({ where: { handler: 'qa-fixture-handler' } })
+      const alternateBatch = await prisma.mediaImportBatch.create({ data: {
+        batchKey: 'sentinel-existing-import-batch', manifestSha256: 'sentinel-not-qa-owned', status: 'DRY_RUN',
+        createdByAccountId: admin.id, itemCount: 0,
+      } })
+
+      await expectImmutableConflictRollback(prisma,
+        () => prisma.helpDocument.update({ where: { id: help.id }, data: { createdByAccountId: admin.id } }),
+        () => prisma.helpDocument.findUniqueOrThrow({ where: { id: help.id } }).then((row) => row.createdByAccountId),
+        admin.id,
+        () => prisma.helpDocument.update({ where: { id: help.id }, data: { createdByAccountId: owner.id } }),
+      )
+      await expectImmutableConflictRollback(prisma,
+        () => prisma.helpRevision.update({ where: { id: help.workingRevision!.id }, data: { createdByAccountId: admin.id } }),
+        () => prisma.helpRevision.findUniqueOrThrow({ where: { id: help.workingRevision!.id } }).then((row) => row.createdByAccountId),
+        admin.id,
+        () => prisma.helpRevision.update({ where: { id: help.workingRevision!.id }, data: { createdByAccountId: owner.id } }),
+      )
+      await expectImmutableConflictRollback(prisma,
+        () => prisma.helpDocument.update({ where: { id: help.id }, data: { workingRevisionId: null } }),
+        () => prisma.helpDocument.findUniqueOrThrow({ where: { id: help.id } }).then((row) => row.workingRevisionId),
+        null,
+        () => prisma.helpDocument.update({ where: { id: help.id }, data: { workingRevisionId: help.workingRevision!.id } }),
+      )
+      await expectImmutableConflictRollback(prisma,
+        () => prisma.mediaImportItem.update({ where: { id: item.id }, data: { batchId: alternateBatch.id } }),
+        () => prisma.mediaImportItem.findUniqueOrThrow({ where: { id: item.id } }).then((row) => row.batchId),
+        alternateBatch.id,
+        () => prisma.mediaImportItem.update({ where: { id: item.id }, data: { batchId: item.batchId } }),
+      )
+      await expectImmutableConflictRollback(prisma,
+        () => prisma.mediaImportItem.update({ where: { id: item.id }, data: { attachmentId: null } }),
+        () => prisma.mediaImportItem.findUniqueOrThrow({ where: { id: item.id } }).then((row) => row.attachmentId),
+        null,
+        () => prisma.mediaImportItem.update({ where: { id: item.id }, data: { attachmentId: item.attachmentId } }),
+      )
+      await expectImmutableConflictRollback(prisma,
+        () => prisma.automationReceipt.update({ where: { id: receipt.id }, data: { contentDocumentId: null } }),
+        () => prisma.automationReceipt.findUniqueOrThrow({ where: { id: receipt.id } }).then((row) => row.contentDocumentId),
+        null,
+        () => prisma.automationReceipt.update({ where: { id: receipt.id }, data: { contentDocumentId: receipt.contentDocumentId } }),
+      )
+    } finally {
+      await prisma.$disconnect()
+    }
+  })
+
   it('rejects a non-QA portal singleton and rolls back the whole seed transaction', async () => {
     const prisma = new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } })
     const environment = { ALLOW_TEST_SEED: 'true' }
@@ -295,6 +385,10 @@ describe.skipIf(!testDatabaseUrl).sequential('QA fixture graph integration', () 
   it('updates a proven QA-owned portal singleton through versioned revision CAS', async () => {
     const prisma = new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } })
     try {
+      const changedEntry = await prisma.portalConfigurationEntry.findFirstOrThrow({
+        where: { revision: { workingFor: { is: { key: 'global' } } }, entityType: 'PROJECT' },
+      })
+      await prisma.portalConfigurationEntry.update({ where: { id: changedEntry.id }, data: { sourceId: 'qa-stale-project' } })
       const before = await portalOwnershipSnapshot(prisma)
       await runQaSeed(prisma, { ALLOW_TEST_SEED: 'true' })
       const after = await portalOwnershipSnapshot(prisma)
@@ -315,10 +409,97 @@ describe.skipIf(!testDatabaseUrl).sequential('QA fixture graph integration', () 
   it('rolls back a changed portal singleton when the final CAS claim loses', async () => {
     const prisma = new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } })
     try {
+      const changedEntry = await prisma.portalConfigurationEntry.findFirstOrThrow({
+        where: { revision: { workingFor: { is: { key: 'global' } } }, entityType: 'PROJECT' },
+      })
+      await prisma.portalConfigurationEntry.update({ where: { id: changedEntry.id }, data: { sourceId: 'qa-cas-conflict-project' } })
       const before = await portalOwnershipSnapshot(prisma)
       await expect(runQaSeed(withPortalCasConflict(prisma), { ALLOW_TEST_SEED: 'true' }))
         .rejects.toThrow(/PORTAL_CONTENT_VERSION_CONFLICT/)
       expect(await portalOwnershipSnapshot(prisma)).toEqual(before)
+      await prisma.portalConfigurationEntry.update({ where: { id: changedEntry.id }, data: { sourceId: 'qa-public-project' } })
+    } finally {
+      await prisma.$disconnect()
+    }
+  })
+
+  it('rejects a global portal with any non-QA historical revision or entry', async () => {
+    const prisma = new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } })
+    try {
+      const document = await prisma.portalConfigurationDocument.findUniqueOrThrow({
+        where: { key: 'global' }, include: { revisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } },
+      })
+      const owner = await prisma.account.findUniqueOrThrow({ where: { username: 'qa-owner' } })
+      const nonQaActor = await prisma.account.findUniqueOrThrow({ where: { username: 'qa-admin' } })
+      const historical = await prisma.portalConfigurationRevision.create({ data: {
+        documentId: document.key,
+        revisionNumber: document.revisions[0].revisionNumber + 1,
+        createdByAccountId: nonQaActor.id,
+        visuals: {},
+        entries: { create: { slot: 'PROJECTS', position: 1, entityType: 'PROJECT', sourceId: 'sentinel-non-qa-project' } },
+      } })
+      const center = await prisma.center.findUniqueOrThrow({ where: { slug: 'qa-baize-development' } })
+      await prisma.center.update({ where: { id: center.id }, data: { active: false } })
+
+      let error: unknown
+      try {
+        await runQaSeed(prisma, { ALLOW_TEST_SEED: 'true' })
+      } catch (caught) {
+        error = caught
+      }
+      const active = (await prisma.center.findUniqueOrThrow({ where: { id: center.id } })).active
+      await prisma.portalConfigurationRevision.update({ where: { id: historical.id }, data: { createdByAccountId: owner.id } })
+      await prisma.portalConfigurationEntry.updateMany({
+        where: { revisionId: historical.id }, data: { sourceId: 'qa-historical-project' },
+      })
+      await prisma.center.update({ where: { id: center.id }, data: { active: true } })
+
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toMatch(/portal.*ownership/i)
+      expect(active).toBe(false)
+    } finally {
+      await prisma.$disconnect()
+    }
+  })
+
+  it('executes every manifest probe against the seeded graph and detects drift', async () => {
+    const prisma = new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } })
+    try {
+      const execute = (qaCoverageModule as unknown as {
+        executeQaCoverageProbes(client: PrismaClient): Promise<Array<{
+          key: string; kind: string; passed: boolean; evidence: string
+        }>>
+      }).executeQaCoverageProbes
+      const results = await execute(prisma)
+      const manifestEntries = [...Object.values(QA_COVERAGE_MANIFEST), ...Object.values(QA_BEHAVIOR_BOUNDARIES)]
+      expect(results.map((result) => result.key).sort())
+        .toEqual(manifestEntries.map((entry) => entry.probe.key).sort())
+      expect(results.every((result) => result.passed && result.evidence.length > 0)).toBe(true)
+
+      const resource = await prisma.resource.findUniqueOrThrow({ where: { slug: 'qa-public-resource' } })
+      await prisma.resource.update({ where: { id: resource.id }, data: { status: 'DRAFT' } })
+      const drifted = await execute(prisma)
+      await prisma.resource.update({ where: { id: resource.id }, data: { status: resource.status } })
+      expect(drifted.find((result) => result.key === 'fixture:resource-qa-public-resource')?.passed).toBe(false)
+    } finally {
+      await prisma.$disconnect()
+    }
+  })
+
+  it('exposes seeded administrator qualifications through the real admin controller and service', async () => {
+    const prisma = new PrismaClient({ datasources: { db: { url: testDatabaseUrl } } })
+    try {
+      const service = new AdminAccessService(prisma as never, undefined as never, undefined as never)
+      const controller = new AdminAccessController(service)
+      const response = await controller.list({ page: 1, pageSize: 100, search: 'qa-' })
+      expect(response.total).toBeGreaterThanOrEqual(5)
+      expect(response.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ username: 'qa-owner', adminLevel: 'OWNER' }),
+        expect.objectContaining({
+          username: 'qa-center-admin', adminLevel: 'ADMIN',
+          adminCenter: expect.objectContaining({ slug: 'qa-baize-development' }),
+        }),
+      ]))
     } finally {
       await prisma.$disconnect()
     }
@@ -329,12 +510,15 @@ function guardPrisma(
   database: string,
   appliedMigrations: Array<{ name: string; checksum: string }> = [],
   unfinishedMigrations: string[] = [],
+  readiness: { requiredTable: string | null; requiredConstraint: string | null } = {
+    requiredTable: 'help_documents', requiredConstraint: 'organization_positions_type_scope_check',
+  },
 ) {
   const queryRaw = vi.fn().mockImplementation((query: string) => {
     if (query.includes('current_database')) return Promise.resolve([{ database }])
-    if (query.includes('to_regclass')) return Promise.resolve([{ migrationTable: '_prisma_migrations', requiredTable: 'help_documents' }])
     if (query.includes('finished_at IS NULL')) return Promise.resolve(unfinishedMigrations.map((name) => ({ name })))
     if (query.includes('_prisma_migrations')) return Promise.resolve(appliedMigrations)
+    if (query.includes('requiredConstraint')) return Promise.resolve([readiness])
     throw new Error(`Unexpected QA guard query: ${query}`)
   })
   const transaction = vi.fn()
@@ -343,6 +527,34 @@ function guardPrisma(
     queryRaw,
     transaction,
   }
+}
+
+async function expectImmutableConflictRollback<T>(
+  prisma: PrismaClient,
+  mutate: () => Promise<unknown>,
+  readConflict: () => Promise<T>,
+  expectedConflict: T,
+  restore: () => Promise<unknown>,
+) {
+  const center = await prisma.center.findUniqueOrThrow({ where: { slug: 'qa-baize-development' } })
+  await mutate()
+  await prisma.center.update({ where: { id: center.id }, data: { active: false } })
+  let error: unknown
+  try {
+    await runQaSeed(prisma, { ALLOW_TEST_SEED: 'true' })
+  } catch (caught) {
+    error = caught
+  }
+  const [conflictValue, active] = await Promise.all([
+    readConflict(),
+    prisma.center.findUniqueOrThrow({ where: { id: center.id } }).then((row) => row.active),
+  ])
+  await restore()
+  await prisma.center.update({ where: { id: center.id }, data: { active: true } })
+  expect(error).toBeInstanceOf(Error)
+  expect((error as Error).message).toMatch(/relationship conflict/i)
+  expect(conflictValue).toEqual(expectedConflict)
+  expect(active).toBe(false)
 }
 
 function migration(name: string, checksum = `${name}-checksum`) {
@@ -358,6 +570,134 @@ async function qaIdentitySnapshot(prisma: PrismaClient) {
     prisma.honor.findMany({ where: { publicId: { startsWith: 'qa-' } }, select: { id: true, publicId: true }, orderBy: { publicId: 'asc' } }),
   ])
   return { people, centers, content, uploads, honors }
+}
+
+async function qaFullGraphSnapshot(prisma: PrismaClient) {
+  const [
+    identity, accounts, memberships, batches, content, projects, activities, galleries, resources,
+    media, imports, outbox, help, growth, portalDocument, portalPublication, portalRevisions,
+  ] = await Promise.all([
+    qaIdentitySnapshot(prisma),
+    prisma.account.findMany({
+      where: { username: { startsWith: 'qa-' } },
+      select: { id: true, username: true, personId: true, status: true, adminLevel: true, adminCenterId: true },
+      orderBy: { username: 'asc' },
+    }),
+    prisma.centerMembership.findMany({
+      where: { person: { studentId: { startsWith: 'qa-' } } },
+      select: { id: true, personId: true, centerId: true, duty: true, source: true, endedAt: true },
+      orderBy: { personId: 'asc' },
+    }),
+    prisma.recruitmentBatch.findMany({
+      where: { name: { startsWith: 'qa-' } },
+      select: {
+        id: true, name: true, lifecycleStatus: true, manualOverride: true, version: true,
+        openCenters: { select: { centerId: true }, orderBy: { centerId: 'asc' } },
+        responsibleAccounts: { select: { accountId: true }, orderBy: { accountId: 'asc' } },
+        applications: {
+          select: {
+            id: true, personId: true, status: true,
+            preferences: { select: { rank: true, centerId: true }, orderBy: { rank: 'asc' } },
+            roundResults: { select: { round: true, outcome: true }, orderBy: { round: 'asc' } },
+          },
+          orderBy: { id: 'asc' },
+        },
+      },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.contentDocument.findMany({
+      where: { slug: { startsWith: 'qa-' } },
+      select: {
+        id: true, slug: true, workingRevisionId: true, publishedRevisionId: true,
+        revisions: { select: { id: true, revisionNumber: true, createdByAccountId: true }, orderBy: { revisionNumber: 'asc' } },
+      },
+      orderBy: { slug: 'asc' },
+    }),
+    prisma.project.findMany({
+      where: { slug: { startsWith: 'qa-' } },
+      select: {
+        id: true, slug: true, version: true, workingRevisionId: true, publishedRevisionId: true,
+        revisions: {
+          select: {
+            id: true, revisionNumber: true, createdByAccountId: true,
+            members: { select: { personId: true, sortOrder: true }, orderBy: { personId: 'asc' } },
+            publishedMediaReferences: { select: { assetId: true }, orderBy: { assetId: 'asc' } },
+          },
+          orderBy: { revisionNumber: 'asc' },
+        },
+      },
+      orderBy: { slug: 'asc' },
+    }),
+    prisma.activity.findMany({
+      where: { slug: { startsWith: 'qa-' } },
+      select: {
+        id: true, slug: true, version: true, workingRevisionId: true, publishedRevisionId: true,
+        revisions: { select: { id: true, revisionNumber: true, createdByAccountId: true, publishedMediaReferences: { select: { assetId: true }, orderBy: { assetId: 'asc' } } }, orderBy: { revisionNumber: 'asc' } },
+        registrations: { select: { accountId: true, status: true }, orderBy: { accountId: 'asc' } },
+      },
+      orderBy: { slug: 'asc' },
+    }),
+    prisma.gallery.findMany({
+      where: { slug: { startsWith: 'qa-' } },
+      select: {
+        id: true, slug: true, version: true, workingRevisionId: true, publishedRevisionId: true,
+        revisions: { select: { id: true, revisionNumber: true, createdByAccountId: true, publishedMediaReferences: { select: { assetId: true }, orderBy: { assetId: 'asc' } } }, orderBy: { revisionNumber: 'asc' } },
+      },
+      orderBy: { slug: 'asc' },
+    }),
+    prisma.resource.findMany({
+      where: { slug: { startsWith: 'qa-' } },
+      select: {
+        id: true, slug: true, version: true, workingVersionId: true, publishedVersionId: true,
+        versions: { select: { id: true, revisionNumber: true, versionLabel: true, attachmentId: true, createdByAccountId: true }, orderBy: { revisionNumber: 'asc' } },
+      },
+      orderBy: { slug: 'asc' },
+    }),
+    prisma.upload.findMany({
+      where: { objectKey: { startsWith: 'qa-seed/' } },
+      select: {
+        id: true, objectKey: true, centerId: true, createdByAccountId: true, kind: true,
+        asset: { select: { id: true, publicToken: true, safeObjectKey: true, thumbnailObjectKey: true } },
+        attachment: { select: { id: true, assetId: true, ownerType: true, ownerId: true, role: true, kind: true } },
+      },
+      orderBy: { objectKey: 'asc' },
+    }),
+    prisma.mediaImportBatch.findMany({
+      where: { batchKey: { startsWith: 'qa-' } },
+      select: { id: true, batchKey: true, createdByAccountId: true, items: { select: { id: true, stableKey: true, batchId: true, attachmentId: true }, orderBy: { stableKey: 'asc' } } },
+      orderBy: { batchKey: 'asc' },
+    }),
+    prisma.outboxEvent.findMany({
+      where: { sourceDomain: { startsWith: 'qa-' } },
+      select: { id: true, sourceDomain: true, sourceId: true, eventType: true, sourceVersion: true, automationReceipt: { select: { id: true, eventId: true, contentDocumentId: true } } },
+      orderBy: { id: 'asc' },
+    }),
+    prisma.helpDocument.findMany({
+      where: { slug: { startsWith: 'qa-' } },
+      select: { id: true, slug: true, version: true, workingRevisionId: true, publishedRevisionId: true, revisions: { select: { id: true, revisionNumber: true, createdByAccountId: true }, orderBy: { revisionNumber: 'asc' } } },
+      orderBy: { slug: 'asc' },
+    }),
+    prisma.growthRecord.findMany({
+      where: { person: { studentId: { startsWith: 'qa-' } } },
+      select: { id: true, personId: true, title: true, category: true, occurredOn: true },
+      orderBy: { id: 'asc' },
+    }),
+    prisma.portalConfigurationDocument.findUnique({ where: { key: 'global' }, select: { key: true, version: true, workingRevisionId: true } }),
+    prisma.portalPublication.findUnique({ where: { key: 'global' }, select: { key: true, revisionId: true, version: true, publishedByAccountId: true } }),
+    prisma.portalConfigurationRevision.findMany({
+      where: { documentId: 'global' },
+      select: {
+        id: true, revisionNumber: true, createdByAccountId: true,
+        entries: { select: { slot: true, position: true, entityType: true, sourceId: true }, orderBy: [{ slot: 'asc' }, { position: 'asc' }] },
+        publishedMediaReferences: { select: { assetId: true }, orderBy: { assetId: 'asc' } },
+      },
+      orderBy: { revisionNumber: 'asc' },
+    }),
+  ])
+  return {
+    identity, accounts, memberships, batches, content, projects, activities, galleries, resources,
+    media, imports, outbox, help, growth, portalDocument, portalPublication, portalRevisions,
+  }
 }
 
 interface PublicAttachmentFixture { url: string }

@@ -86,6 +86,26 @@ export async function runQaSeed(
   `)
   assertMigrationHistory(appliedMigrations, options.migrations ?? localMigrationManifest())
 
+  const schemaReadiness = await prisma.$queryRawUnsafe<Array<{
+    requiredTable: string | null
+    requiredConstraint: string | null
+  }>>(`
+    SELECT
+      to_regclass('public.help_documents')::text AS "requiredTable",
+      (
+        SELECT constraint_name
+        FROM information_schema.table_constraints
+        WHERE table_schema = 'public'
+          AND table_name = 'organization_positions'
+          AND constraint_name = 'organization_positions_type_scope_check'
+          AND constraint_type = 'CHECK'
+      ) AS "requiredConstraint"
+  `)
+  if (schemaReadiness[0]?.requiredTable !== 'help_documents'
+    || schemaReadiness[0]?.requiredConstraint !== 'organization_positions_type_scope_check') {
+    throw new Error('QA seed requires the current physical application schema and constraints')
+  }
+
   return prisma.$transaction(async (transaction) => {
     await seedFixtureGraph(transaction)
     return { ...QA_SUMMARY }
@@ -1137,6 +1157,9 @@ async function seedActivityRegistration(tx: Prisma.TransactionClient, activityId
 }
 
 async function seedHelp(tx: Prisma.TransactionClient, accountId: string) {
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "help_documents" WHERE "slug" = 'qa-getting-started' FOR UPDATE`)
+  const existingDocument = await tx.helpDocument.findUnique({ where: { slug: 'qa-getting-started' } })
+  if (existingDocument) assertEqual('help document creator', existingDocument.createdByAccountId, accountId)
   const document = await tx.helpDocument.upsert({
     where: { slug: 'qa-getting-started' },
     update: { status: 'PUBLISHED', publishedAt: FIXED.published },
@@ -1147,6 +1170,11 @@ async function seedHelp(tx: Prisma.TransactionClient, accountId: string) {
       publishedAt: FIXED.published,
     },
   })
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "help_revisions" WHERE "document_id" = ${document.id}::uuid AND "revision_number" = 1 FOR UPDATE`)
+  const existingRevision = await tx.helpRevision.findUnique({
+    where: { documentId_revisionNumber: { documentId: document.id, revisionNumber: 1 } },
+  })
+  if (existingRevision) assertEqual('help revision creator', existingRevision.createdByAccountId, accountId)
   const revision = await tx.helpRevision.upsert({
     where: { documentId_revisionNumber: { documentId: document.id, revisionNumber: 1 } },
     update: { title: 'QA 帮助', summary: '合成帮助摘要', body: 'QA synthetic help body.' },
@@ -1159,6 +1187,10 @@ async function seedHelp(tx: Prisma.TransactionClient, accountId: string) {
       createdByAccountId: accountId,
     },
   })
+  if (existingDocument) {
+    assertEqual('help working revision', document.workingRevisionId, revision.id)
+    assertEqual('help published revision', document.publishedRevisionId, revision.id)
+  }
   await tx.helpDocument.update({ where: { id: document.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
 }
 
@@ -1228,12 +1260,19 @@ async function seedImportAndOutbox(
   contentDocumentId: string,
   attachmentId: string,
 ) {
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "media_import_batches" WHERE "batch_key" = 'qa-media-import-v1' FOR UPDATE`)
+  const expectedManifest = createHash('sha256').update('qa-media-import-v1').digest('hex')
+  const existingBatch = await tx.mediaImportBatch.findUnique({ where: { batchKey: 'qa-media-import-v1' } })
+  if (existingBatch) {
+    assertEqual('media import batch creator', existingBatch.createdByAccountId, accountId)
+    assertEqual('media import batch manifest', existingBatch.manifestSha256, expectedManifest)
+  }
   const batch = await tx.mediaImportBatch.upsert({
     where: { batchKey: 'qa-media-import-v1' },
     update: { status: 'COMPLETED', itemCount: 1, completedCount: 1, failedCount: 0, completedAt: FIXED.published },
     create: {
       batchKey: 'qa-media-import-v1',
-      manifestSha256: createHash('sha256').update('qa-media-import-v1').digest('hex'),
+      manifestSha256: expectedManifest,
       status: 'COMPLETED',
       createdByAccountId: accountId,
       itemCount: 1,
@@ -1243,9 +1282,15 @@ async function seedImportAndOutbox(
       completedAt: FIXED.published,
     },
   })
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "media_import_items" WHERE "stable_key" = 'qa-media-import-item-v1' FOR UPDATE`)
+  const existingItem = await tx.mediaImportItem.findUnique({ where: { stableKey: 'qa-media-import-item-v1' } })
+  if (existingItem) {
+    assertEqual('media import item batch', existingItem.batchId, batch.id)
+    assertEqual('media import item attachment', existingItem.attachmentId, attachmentId)
+  }
   await tx.mediaImportItem.upsert({
     where: { stableKey: 'qa-media-import-item-v1' },
-    update: { batchId: batch.id, attachmentId, status: 'PUBLISHED', attemptCount: 1 },
+    update: { status: 'PUBLISHED', attemptCount: 1 },
     create: {
       batchId: batch.id,
       stableKey: 'qa-media-import-item-v1',
@@ -1280,9 +1325,15 @@ async function seedImportAndOutbox(
       requestId: 'qa-outbox-request-v1',
     },
   })
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "automation_receipts" WHERE "event_id" = ${event.id}::uuid FOR UPDATE`)
+  const existingReceipt = await tx.automationReceipt.findUnique({ where: { eventId: event.id } })
+  if (existingReceipt) {
+    assertEqual('automation receipt event', existingReceipt.eventId, event.id)
+    assertEqual('automation receipt content document', existingReceipt.contentDocumentId, contentDocumentId)
+  }
   await tx.automationReceipt.upsert({
     where: { eventId: event.id },
-    update: { handler: 'qa-fixture-handler', outcome: 'CREATED', contentDocumentId, diagnostic: 'synthetic' },
+    update: { handler: 'qa-fixture-handler', outcome: 'CREATED', diagnostic: 'synthetic' },
     create: {
       eventId: event.id,
       handler: 'qa-fixture-handler',
@@ -1318,7 +1369,10 @@ async function seedPortal(
   await tx.$queryRaw(Prisma.sql`SELECT "key" FROM "portal_configuration_documents" WHERE "key" = 'global' FOR UPDATE`)
   const existingDocument = await tx.portalConfigurationDocument.findUnique({
     where: { key: 'global' },
-    include: { workingRevision: { include: { entries: true } } },
+    include: {
+      workingRevision: { include: { entries: true, publishedMediaReferences: true } },
+      revisions: { include: { entries: true, publishedMediaReferences: true } },
+    },
   })
   const existingPublication = await tx.portalPublication.findUnique({
     where: { key: 'global' },
@@ -1327,7 +1381,10 @@ async function seedPortal(
 
   if (existingDocument) {
     if (!existingDocument.workingRevision || !existingPublication) throw portalOwnershipConflict()
-    if (existingDocument.workingRevision.createdByAccountId !== accountId
+    if (existingDocument.revisions.some((revision) => revision.createdByAccountId !== accountId)
+      || !(await Promise.all(existingDocument.revisions.map((revision) =>
+        portalEntriesAreQaOwned(tx, revision.entries)))).every(Boolean)
+      || existingDocument.workingRevision.createdByAccountId !== accountId
       || existingPublication.revision.createdByAccountId !== accountId
       || existingPublication.publishedByAccountId !== accountId
       || !await portalEntriesAreQaOwned(tx, existingDocument.workingRevision.entries)
@@ -1339,6 +1396,15 @@ async function seedPortal(
   }
 
   const document = existingDocument ?? await tx.portalConfigurationDocument.create({ data: { key: 'global' } })
+  if (existingDocument && existingPublication
+    && existingPublication.revisionId === existingDocument.workingRevision!.id
+    && portalEntriesMatch(existingDocument.workingRevision!.entries, entries)
+    && sameJson(existingDocument.workingRevision!.visuals, { synthetic: true })
+    && sameJson(existingDocument.workingRevision!.publishedVisuals, { synthetic: true })
+    && existingDocument.workingRevision!.publishedMediaReferences.length === 1
+    && existingDocument.workingRevision!.publishedMediaReferences[0].assetId === sources.mediaAssetId) {
+    return
+  }
   const latestRevision = await tx.portalConfigurationRevision.findFirst({
     where: { documentId: document.key },
     orderBy: { revisionNumber: 'desc' },
@@ -1405,6 +1471,21 @@ async function portalEntriesAreQaOwned(
 
 function portalOwnershipConflict(): Error {
   return new Error('QA portal ownership conflict; refusing to modify the global configuration')
+}
+
+function portalEntriesMatch(
+  actual: Array<{ slot: string; position: number; entityType: string; sourceId: string }>,
+  expected: ReadonlyArray<readonly [string, string, string]>,
+): boolean {
+  if (actual.length !== expected.length) return false
+  const key = (slot: string, position: number, entityType: string, sourceId: string) =>
+    `${slot}:${position}:${entityType}:${sourceId}`
+  const actualKeys = new Set(actual.map((entry) => key(entry.slot, entry.position, entry.entityType, entry.sourceId)))
+  return expected.every(([slot, entityType, sourceId]) => actualKeys.has(key(slot, 1, entityType, sourceId)))
+}
+
+function sameJson(actual: unknown, expected: unknown): boolean {
+  return JSON.stringify(actual) === JSON.stringify(expected)
 }
 
 async function seedProjectPosition(tx: Prisma.TransactionClient, personId: string, projectId: string, accountId: string) {
