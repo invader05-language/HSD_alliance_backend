@@ -23,6 +23,7 @@ import * as qaSeedModule from '../src/prisma/qa-seed'
 const EXPECTED_APP_MODULES = [
   'PrismaModule',
   'AuthModule',
+  'AuditAdminModule',
   'MembersModule',
   'AdminAccessModule',
   'OrganizationPositionModule',

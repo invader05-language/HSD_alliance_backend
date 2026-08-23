@@ -157,6 +157,7 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
   it('documents every Phase 2 route, complete success schemas, cookie security, CSRF and errors', async () => {
     const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
     const successfulResponses = [
+      ['get', '/api/v1/admin/audit-events', '200', 'SafeAuditEventListDto'],
       ['get', '/api/v1/recruitment/current', '200', 'PublicRecruitmentBatchEnvelopeDto'],
       ['get', '/api/v1/recruitment/upcoming', '200', 'PublicRecruitmentBatchEnvelopeDto'],
       ['get', '/api/v1/recruitment/batches/{batchId}/my-application', '200', 'MyRecruitmentApplicationEnvelopeDto'],
@@ -166,9 +167,11 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
       ['post', '/api/v1/admin/recruitment/batches', '201', 'AdminRecruitmentBatchDto'],
       ['get', '/api/v1/admin/recruitment/batches', '200', 'AdminRecruitmentBatchListDto'],
       ['get', '/api/v1/admin/recruitment/batches/{batchId}', '200', 'AdminRecruitmentBatchDto'],
+      ['get', '/api/v1/admin/recruitment/batches/{batchId}/lifecycle-events', '200', 'RecruitmentBatchLifecycleEventListDto'],
       ['patch', '/api/v1/admin/recruitment/batches/{batchId}', '200', 'AdminRecruitmentBatchDto'],
       ...['publish', 'open-now', 'pause', 'resume', 'close', 'reopen'].map((command) =>
         ['post', `/api/v1/admin/recruitment/batches/{batchId}/${command}`, '200', 'AdminRecruitmentBatchDto']),
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/archive', '200', 'AdminRecruitmentBatchDto'],
       ['get', '/api/v1/admin/recruitment/batches/{batchId}/applications', '200', 'AdminRecruitmentApplicationListDto'],
       ['get', '/api/v1/admin/recruitment/batches/{batchId}/applications/{applicationId}', '200', 'AdminRecruitmentApplicationDto'],
     ] as string[][]
@@ -203,6 +206,22 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
     })
     expect(document.components?.schemas?.AdminRecruitmentApplicationDto?.properties)
       .not.toHaveProperty('baizeDirectionLabel')
+    const safeAuditEventSchema = document.components?.schemas?.SafeAuditEventDto as SchemaObject
+    const lifecycleSnapshotSchema = document.components?.schemas?.RecruitmentBatchLifecycleSnapshotDto as SchemaObject
+    const lifecycleEventSchema = document.components?.schemas?.RecruitmentBatchLifecycleEventDto as SchemaObject
+    expect(safeAuditEventSchema.properties).not.toHaveProperty('requestId')
+    expect(lifecycleSnapshotSchema.properties).toEqual(expect.objectContaining({
+      name: expect.any(Object), lifecycleStatus: expect.any(Object), version: expect.any(Object),
+      openCenterIds: expect.any(Object), responsibleAccountIds: expect.any(Object),
+    }))
+    expect(lifecycleSnapshotSchema.properties).not.toHaveProperty('requestId')
+    expect(lifecycleEventSchema.properties?.action).toMatchObject({
+      enum: [
+        'recruitment.batch.created', 'recruitment.batch.updated', 'recruitment.batch.published',
+        'recruitment.batch.opened', 'recruitment.batch.paused', 'recruitment.batch.resumed',
+        'recruitment.batch.closed', 'recruitment.batch.reopened', 'recruitment.batch.archived',
+      ],
+    })
     const rosterParameters = document.paths['/api/v1/admin/recruitment/batches/{batchId}/applications']?.get?.parameters
     expect(rosterParameters).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'page', schema: expect.objectContaining({ maximum: 100000 }) }),
@@ -219,7 +238,7 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
       'POST /api/v1/recruitment/batches/{batchId}/applications/{applicationId}/withdraw',
       'POST /api/v1/admin/recruitment/batches',
       'PATCH /api/v1/admin/recruitment/batches/{batchId}',
-      ...['publish', 'open-now', 'pause', 'resume', 'close', 'reopen']
+      ...['publish', 'open-now', 'pause', 'resume', 'close', 'reopen', 'archive']
         .map((command) => `POST /api/v1/admin/recruitment/batches/{batchId}/${command}`),
     ])
     for (const [method, path] of [
@@ -234,6 +253,14 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
           expect.objectContaining({ in: 'header', name: 'X-CSRF-Token', required: true }),
         ]))
       }
+    }
+    for (const [path, method] of [
+      ['/api/v1/admin/audit-events', 'get'],
+      ['/api/v1/admin/recruitment/batches/{batchId}/lifecycle-events', 'get'],
+    ] as const) {
+      expect(document.paths[path]?.[method]?.parameters ?? []).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ in: 'header', name: 'X-CSRF-Token' }),
+      ]))
     }
   })
 
@@ -279,6 +306,13 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
     await capture('GET', `/api/v1/admin/recruitment/batches/${batchId}`, '/api/v1/admin/recruitment/batches/{batchId}', '200', {
       headers: { cookie: ownerHeaders.cookie },
     })
+    await capture(
+      'GET',
+      `/api/v1/admin/recruitment/batches/${batchId}/lifecycle-events`,
+      '/api/v1/admin/recruitment/batches/{batchId}/lifecycle-events',
+      '200',
+      { headers: { cookie: ownerHeaders.cookie } },
+    )
     await capture('PATCH', `/api/v1/admin/recruitment/batches/${batchId}`, '/api/v1/admin/recruitment/batches/{batchId}', '200', {
       headers: ownerHeaders,
       payload: { expectedVersion: 1, name: 'Contract recruitment updated' },

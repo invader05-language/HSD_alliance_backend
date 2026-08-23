@@ -1,5 +1,7 @@
 import { BaizeDirection } from '@prisma/client'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { SafeAuditActorDto } from '../../audit/dto/audit-response.dto'
+import { batchLifecycleActions } from '../../audit/audit.mapper'
 
 const effectiveStatuses = ['draft', 'upcoming', 'open', 'paused', 'closed', 'archived'] as const
 const effectiveStatusReasons = [
@@ -122,6 +124,44 @@ export class AdminRecruitmentBatchListDto {
   @ApiProperty({ type: () => [AdminRecruitmentBatchDto] }) items!: AdminRecruitmentBatchDto[]
 }
 
+export class RecruitmentBatchLifecycleSnapshotDto {
+  @ApiPropertyOptional() name?: string
+  @ApiPropertyOptional({ format: 'date-time' }) startAt?: string
+  @ApiPropertyOptional({ format: 'date-time' }) endAt?: string
+  @ApiPropertyOptional({ enum: ['Asia/Shanghai'] }) timezone?: string
+  @ApiPropertyOptional({ enum: ['DRAFT', 'PUBLISHED', 'CLOSED', 'ARCHIVED'] }) lifecycleStatus?: string
+  @ApiPropertyOptional({ enum: ['NONE', 'FORCE_OPEN', 'PAUSED', 'FORCE_CLOSED'] }) manualOverride?: string
+  @ApiPropertyOptional() version?: number
+  @ApiPropertyOptional({ type: [String] }) openCenterIds?: string[]
+  @ApiPropertyOptional({ type: [String] }) responsibleAccountIds?: string[]
+}
+
+export class RecruitmentBatchLifecycleTargetDto {
+  @ApiProperty({ enum: ['RecruitmentBatch'] }) type!: 'RecruitmentBatch'
+  @ApiProperty() id!: string
+}
+
+export class RecruitmentBatchLifecycleEventDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty({ type: () => SafeAuditActorDto }) actor!: SafeAuditActorDto
+  @ApiProperty({ enum: batchLifecycleActions }) action!: typeof batchLifecycleActions[number]
+  @ApiProperty({ type: () => RecruitmentBatchLifecycleTargetDto }) target!: RecruitmentBatchLifecycleTargetDto
+  @ApiProperty({ type: () => RecruitmentBatchLifecycleSnapshotDto, nullable: true })
+  before!: RecruitmentBatchLifecycleSnapshotDto | null
+  @ApiProperty({ type: () => RecruitmentBatchLifecycleSnapshotDto, nullable: true })
+  after!: RecruitmentBatchLifecycleSnapshotDto | null
+  @ApiProperty({ type: String, nullable: true }) reason!: string | null
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+}
+
+export class RecruitmentBatchLifecycleEventListDto {
+  @ApiProperty({ minimum: 1 }) page!: number
+  @ApiProperty({ minimum: 1, maximum: 100 }) pageSize!: number
+  @ApiProperty({ minimum: 0 }) total!: number
+  @ApiProperty({ type: () => [RecruitmentBatchLifecycleEventDto] })
+  items!: RecruitmentBatchLifecycleEventDto[]
+}
+
 export class RecruitmentApplicantSnapshotDto {
   @ApiProperty() name!: string
   @ApiProperty() studentId!: string
@@ -177,6 +217,10 @@ export const PHASE_TWO_RESPONSE_MODELS = [
   AdminRecruitmentBatchStatusDto,
   AdminRecruitmentBatchDto,
   AdminRecruitmentBatchListDto,
+  RecruitmentBatchLifecycleSnapshotDto,
+  RecruitmentBatchLifecycleTargetDto,
+  RecruitmentBatchLifecycleEventDto,
+  RecruitmentBatchLifecycleEventListDto,
   RecruitmentApplicantSnapshotDto,
   AdminRecruitmentApplicationPreferenceDto,
   AdminRecruitmentApplicationDto,

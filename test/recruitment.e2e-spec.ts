@@ -104,6 +104,79 @@ describe('recruitment batch administration', () => {
     responsibleAccountIds,
   })
 
+  async function createClosedArchiveBatch(actors: Awaited<ReturnType<typeof seedActors>>, name: string) {
+    const publishedAt = new Date(Date.now() - 4 * 60 * 60 * 1_000)
+    const actualOpenedAt = new Date(Date.now() - 3 * 60 * 60 * 1_000)
+    const closedAt = new Date(Date.now() - 2 * 60 * 60 * 1_000)
+    const batch = await prisma.recruitmentBatch.create({
+      data: {
+        name,
+        startAt: new Date(Date.now() - 6 * 60 * 60 * 1_000),
+        endAt: new Date(Date.now() + 6 * 60 * 60 * 1_000),
+        lifecycleStatus: 'CLOSED',
+        manualOverride: 'FORCE_CLOSED',
+        publishedAt,
+        actualOpenedAt,
+        closedAt,
+        openCenters: { create: { centerId: actors.media.id } },
+      },
+    })
+    return { batch, publishedAt, actualOpenedAt, closedAt }
+  }
+
+  async function createArchiveApplication(
+    batch: { id: string; name: string; version: number },
+    center: { id: string; name: string },
+    status: 'SUBMITTED' | 'WITHDRAWN' | 'PROCESSING' | 'COMPLETED',
+    studentId: string,
+  ) {
+    const person = await prisma.person.create({ data: personFixture(studentId) })
+    return prisma.recruitmentApplication.create({
+      data: {
+        batchId: batch.id,
+        personId: person.id,
+        contact: '13800000000',
+        acceptsAdjustment: false,
+        status,
+        batchNameSnapshot: batch.name,
+        batchVersionAtSubmission: batch.version,
+        applicantProfileSnapshot: {
+          name: `Archive ${studentId}`, studentId, grade: '2026', className: 'Archive class', contact: '13800000000',
+        },
+        centerConfigurationSnapshot: [],
+        ...(status === 'WITHDRAWN' ? { withdrawnAt: new Date() } : {}),
+        ...(status === 'PROCESSING' ? { processingAt: new Date() } : {}),
+        ...(status === 'COMPLETED' ? { completedAt: new Date() } : {}),
+        preferences: {
+          create: { rank: 'FIRST', centerId: center.id, centerSnapshot: { id: center.id, name: center.name } },
+        },
+      },
+    })
+  }
+
+  async function publishArchiveAssessment(batchId: string) {
+    return prisma.recruitmentAssessmentBatch.create({
+      data: { batchId, status: 'PUBLISHED', publishedAt: new Date() },
+    })
+  }
+
+  async function seedArchivableBatch(actors: Awaited<ReturnType<typeof seedActors>>, name: string) {
+    const context = await createClosedArchiveBatch(actors, name)
+    await publishArchiveAssessment(context.batch.id)
+    const completed = await createArchiveApplication(context.batch, actors.media, 'COMPLETED', `${name}-completed`)
+    await prisma.recruitmentFinalResult.create({
+      data: {
+        batchId: context.batch.id,
+        applicationId: completed.id,
+        personId: completed.personId,
+        decision: 'NOT_ADMITTED',
+        publishedAt: new Date(),
+      },
+    })
+    const withdrawn = await createArchiveApplication(context.batch, actors.media, 'WITHDRAWN', `${name}-withdrawn`)
+    return { ...context, completed, withdrawn }
+  }
+
   async function createBatch(headers: LoginHeaders, payload: Record<string, unknown>) {
     return app.inject({
       method: 'POST',
@@ -1547,15 +1620,323 @@ describe('recruitment batch administration', () => {
     expect(await prisma.auditEvent.count()).toBe(0)
   })
 
-  it('does not expose the archive endpoint before terminal application results exist', async () => {
+  it('returns only canonical batch lifecycle events with stable ascending pagination and strict projection', async () => {
     const actors = await seedActors()
-    const created = await createBatch(actors.ownerHeaders, batchPayload([actors.media.id], []))
+    const batch = await prisma.recruitmentBatch.create({
+      data: { name: 'Lifecycle audit batch', startAt: new Date(isoFromNow(24)), endAt: new Date(isoFromNow(48)) },
+    })
+    const createdAt = new Date('2026-08-02T00:00:00.000Z')
+    const ids = [
+      '30000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000002',
+      '30000000-0000-4000-8000-000000000003',
+    ]
+    const orphanId = '30000000-0000-4000-8000-000000000004'
+    await prisma.auditEvent.createMany({ data: [
+      {
+        id: ids[0], actorType: 'SYSTEM', action: 'recruitment.batch.created',
+        targetType: 'RecruitmentBatch', targetId: batch.id, createdAt,
+        after: {
+          name: batch.name, lifecycleStatus: 'DRAFT', version: 1,
+          openCenterIds: [actors.media.id], responsibleAccountIds: [{ id: actors.owner.id }],
+          applicant: 'must-not-leak', requestId: 'must-not-leak', nested: { contact: 'must-not-leak' },
+        },
+        requestId: 'lifecycle-created-secret',
+      },
+      {
+        id: ids[1], actorType: 'ACCOUNT', actorAccountId: orphanId, action: 'recruitment.batch.updated',
+        targetType: 'RecruitmentBatch', targetId: batch.id, createdAt,
+        before: { name: batch.name, version: 1 }, after: ['not-an-object'],
+        requestId: 'lifecycle-updated-secret',
+      },
+      {
+        id: ids[2], actorType: 'ACCOUNT', actorAccountId: actors.owner.id, action: 'recruitment.batch.published',
+        targetType: 'RecruitmentBatch', targetId: batch.id, createdAt,
+        before: { lifecycleStatus: 'DRAFT', version: 1 },
+        after: { lifecycleStatus: 'PUBLISHED', version: 2 }, requestId: 'lifecycle-published-secret',
+      },
+      {
+        actorType: 'SYSTEM', action: 'recruitment.batch.future-action', targetType: 'RecruitmentBatch',
+        targetId: batch.id, createdAt, requestId: 'unknown-prefix',
+      },
+      {
+        actorType: 'SYSTEM', action: 'recruitment.application.submitted', targetType: 'RecruitmentBatch',
+        targetId: batch.id, createdAt, requestId: 'application-action',
+      },
+      {
+        actorType: 'SYSTEM', action: 'recruitment.assessment.published', targetType: 'RecruitmentBatch',
+        targetId: batch.id, createdAt, requestId: 'assessment-action',
+      },
+      {
+        actorType: 'SYSTEM', action: 'recruitment.batch.closed', targetType: 'RecruitmentApplication',
+        targetId: batch.id, createdAt, requestId: 'wrong-target-type',
+      },
+    ] })
 
-    const archive = await command(actors.ownerHeaders, created.json().id, 'archive', {
-      expectedVersion: 1,
-      confirmed: true,
+    const first = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/recruitment/batches/${batch.id}/lifecycle-events?pageSize=2`,
+      headers: { cookie: actors.adminHeaders.cookie },
+    })
+    const second = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/recruitment/batches/${batch.id}/lifecycle-events?pageSize=2&page=2`,
+      headers: { cookie: actors.ownerHeaders.cookie },
     })
 
-    expect(archive.statusCode).toBe(404)
+    expect(first.statusCode).toBe(200)
+    expect(first.json()).toEqual({
+      page: 1,
+      pageSize: 2,
+      total: 3,
+      items: [
+        {
+          id: ids[0],
+          actor: { type: 'system', accountId: null, username: null, displayName: 'System' },
+          action: 'recruitment.batch.created',
+          target: { type: 'RecruitmentBatch', id: batch.id },
+          before: null,
+          after: { name: batch.name, lifecycleStatus: 'DRAFT', version: 1, openCenterIds: [actors.media.id] },
+          reason: null,
+          createdAt: createdAt.toISOString(),
+        },
+        {
+          id: ids[1],
+          actor: { type: 'account', accountId: orphanId, username: null, displayName: 'Unknown account' },
+          action: 'recruitment.batch.updated',
+          target: { type: 'RecruitmentBatch', id: batch.id },
+          before: { name: batch.name, version: 1 },
+          after: {},
+          reason: null,
+          createdAt: createdAt.toISOString(),
+        },
+      ],
+    })
+    expect(second.statusCode).toBe(200)
+    expect(second.json()).toMatchObject({ page: 2, pageSize: 2, total: 3 })
+    expect(second.json().items).toEqual([expect.objectContaining({
+      id: ids[2],
+      actor: {
+        type: 'account', accountId: actors.owner.id,
+        username: actors.owner.username, displayName: actors.owner.person.name,
+      },
+    })])
+    expect(JSON.stringify([first.json(), second.json()])).not.toMatch(/must-not-leak|lifecycle-(?:created|updated|published)-secret/)
+  })
+
+  it('enforces lifecycle reader authorization, UUID/page validation, and missing batch handling', async () => {
+    const actors = await seedActors()
+    const unscopedAdmin = await createLoginAccount(prisma, 'lifecycle-unscoped-admin', { adminLevel: 'ADMIN' })
+    const unscopedHeaders = await login(unscopedAdmin.username)
+    const batch = await prisma.recruitmentBatch.create({
+      data: { name: 'Lifecycle auth batch', startAt: new Date(isoFromNow(24)), endAt: new Date(isoFromNow(48)) },
+    })
+    const url = `/api/v1/admin/recruitment/batches/${batch.id}/lifecycle-events`
+
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'GET', url, headers: actors.memberHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url, headers: unscopedHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: `${url}?page=0`, headers: actors.ownerHeaders })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'GET', url: `${url}?pageSize=101`, headers: actors.ownerHeaders })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/admin/recruitment/batches/not-a-uuid/lifecycle-events', headers: actors.ownerHeaders })).statusCode).toBe(400)
+    const missing = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/recruitment/batches/40000000-0000-4000-8000-000000000001/lifecycle-events',
+      headers: actors.ownerHeaders,
+    })
+    expect(missing.statusCode).toBe(404)
+    expect(missing.json()).toMatchObject({ code: 'RECRUITMENT_BATCH_NOT_FOUND' })
+  })
+
+  it('enforces archive authentication, owner authorization, CSRF, confirmation, and exact body shape', async () => {
+    const actors = await seedActors()
+    const { batch } = await createClosedArchiveBatch(actors, 'Archive auth batch')
+    const url = `/api/v1/admin/recruitment/batches/${batch.id}/archive`
+    const anonymous = await app.inject({ method: 'POST', url, payload: { expectedVersion: 1, confirmed: true } })
+    const admin = await app.inject({ method: 'POST', url, headers: actors.adminHeaders, payload: { expectedVersion: 1, confirmed: true } })
+    const member = await app.inject({ method: 'POST', url, headers: actors.memberHeaders, payload: { expectedVersion: 1, confirmed: true } })
+    const missingCsrf = await app.inject({
+      method: 'POST', url, headers: { cookie: actors.ownerHeaders.cookie }, payload: { expectedVersion: 1, confirmed: true },
+    })
+    const invalidCsrf = await app.inject({
+      method: 'POST', url,
+      headers: { ...actors.ownerHeaders, 'x-csrf-token': 'invalid-csrf' },
+      payload: { expectedVersion: 1, confirmed: true },
+    })
+    const missingConfirmation = await command(actors.ownerHeaders, batch.id, 'archive', { expectedVersion: 1 })
+    const falseConfirmation = await command(actors.ownerHeaders, batch.id, 'archive', { expectedVersion: 1, confirmed: false })
+    const unknownField = await command(actors.ownerHeaders, batch.id, 'archive', {
+      expectedVersion: 1, confirmed: true, unauthorized: true,
+    })
+
+    expect(anonymous.statusCode).toBe(401)
+    expect(admin.statusCode).toBe(403)
+    expect(member.statusCode).toBe(403)
+    expect(missingCsrf.statusCode).toBe(403)
+    expect(invalidCsrf.statusCode).toBe(403)
+    expect(missingConfirmation.json()).toMatchObject({ code: 'CONFIRMATION_REQUIRED' })
+    expect(falseConfirmation.json()).toMatchObject({ code: 'CONFIRMATION_REQUIRED' })
+    expect(unknownField.statusCode).toBe(400)
+    expect(await prisma.auditEvent.count({ where: { targetId: batch.id } })).toBe(0)
+  })
+
+  it('rejects stale versions and every non-closed effective state without audit side effects', async () => {
+    const actors = await seedActors()
+    const stale = await createClosedArchiveBatch(actors, 'Archive stale version')
+    const staleResponse = await command(actors.ownerHeaders, stale.batch.id, 'archive', {
+      expectedVersion: 2, confirmed: true,
+    })
+    expect(staleResponse.json()).toMatchObject({ code: 'BATCH_VERSION_CONFLICT' })
+
+    const cases = [
+      { name: 'draft', lifecycleStatus: 'DRAFT', manualOverride: 'NONE', startAt: isoFromNow(24), endAt: isoFromNow(48), code: 'BATCH_INVALID_TRANSITION' },
+      { name: 'upcoming', lifecycleStatus: 'PUBLISHED', manualOverride: 'NONE', startAt: isoFromNow(24), endAt: isoFromNow(48), code: 'BATCH_INVALID_TRANSITION' },
+      { name: 'open', lifecycleStatus: 'PUBLISHED', manualOverride: 'NONE', startAt: isoFromNow(-1), endAt: isoFromNow(1), code: 'BATCH_INVALID_TRANSITION' },
+      { name: 'paused', lifecycleStatus: 'PUBLISHED', manualOverride: 'PAUSED', startAt: isoFromNow(-1), endAt: isoFromNow(1), code: 'BATCH_INVALID_TRANSITION' },
+      { name: 'archived', lifecycleStatus: 'ARCHIVED', manualOverride: 'NONE', startAt: isoFromNow(-48), endAt: isoFromNow(-24), code: 'BATCH_ARCHIVED_READ_ONLY' },
+    ] as const
+    for (const item of cases) {
+      const batch = await prisma.recruitmentBatch.create({
+        data: {
+          name: `Archive ${item.name}`, startAt: new Date(item.startAt), endAt: new Date(item.endAt),
+          lifecycleStatus: item.lifecycleStatus, manualOverride: item.manualOverride,
+          ...(item.lifecycleStatus === 'ARCHIVED' ? { archivedAt: new Date() } : {}),
+        },
+      })
+      const response = await command(actors.ownerHeaders, batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+      expect(response.statusCode, item.name).toBe(409)
+      expect(response.json(), item.name).toMatchObject({ code: item.code })
+      await prisma.recruitmentBatch.delete({ where: { id: batch.id } })
+    }
+    expect(await prisma.auditEvent.count()).toBe(0)
+  })
+
+  it('requires published assessment results and a nonempty fully terminal result set', async () => {
+    const actors = await seedActors()
+
+    const missing = await createClosedArchiveBatch(actors, 'Archive missing assessment')
+    const missingResponse = await command(actors.ownerHeaders, missing.batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+    expect(missingResponse.json()).toMatchObject({ code: 'BATCH_RESULTS_NOT_PUBLISHED' })
+
+    const unpublished = await createClosedArchiveBatch(actors, 'Archive unpublished assessment')
+    await prisma.recruitmentAssessmentBatch.create({ data: { batchId: unpublished.batch.id, status: 'ASSESSING' } })
+    const unpublishedResponse = await command(actors.ownerHeaders, unpublished.batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+    expect(unpublishedResponse.json()).toMatchObject({ code: 'BATCH_RESULTS_NOT_PUBLISHED' })
+
+    const missingTimestamp = await createClosedArchiveBatch(actors, 'Archive unpublished timestamp')
+    await prisma.recruitmentAssessmentBatch.create({ data: { batchId: missingTimestamp.batch.id, status: 'PUBLISHED', publishedAt: null } })
+    const missingTimestampResponse = await command(actors.ownerHeaders, missingTimestamp.batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+    expect(missingTimestampResponse.json()).toMatchObject({ code: 'BATCH_RESULTS_NOT_PUBLISHED' })
+
+    const empty = await createClosedArchiveBatch(actors, 'Archive empty batch')
+    await publishArchiveAssessment(empty.batch.id)
+    const emptyResponse = await command(actors.ownerHeaders, empty.batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+    expect(emptyResponse.json()).toMatchObject({ code: 'BATCH_ARCHIVE_NOT_READY' })
+
+    const nonterminal = await createClosedArchiveBatch(actors, 'Archive nonterminal application')
+    await publishArchiveAssessment(nonterminal.batch.id)
+    await createArchiveApplication(nonterminal.batch, actors.media, 'SUBMITTED', 'archive-nonterminal')
+    const nonterminalResponse = await command(actors.ownerHeaders, nonterminal.batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+    expect(nonterminalResponse.json()).toMatchObject({ code: 'BATCH_ARCHIVE_NOT_READY' })
+
+    const missingFinal = await createClosedArchiveBatch(actors, 'Archive missing final result')
+    await publishArchiveAssessment(missingFinal.batch.id)
+    await createArchiveApplication(missingFinal.batch, actors.media, 'COMPLETED', 'archive-missing-final')
+    const missingFinalResponse = await command(actors.ownerHeaders, missingFinal.batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+    expect(missingFinalResponse.json()).toMatchObject({ code: 'BATCH_ARCHIVE_NOT_READY' })
+
+    for (const batchId of [missing.batch.id, unpublished.batch.id, missingTimestamp.batch.id, empty.batch.id, nonterminal.batch.id, missingFinal.batch.id]) {
+      expect(await prisma.recruitmentBatch.findUniqueOrThrow({ where: { id: batchId } })).toMatchObject({ version: 1, archivedAt: null })
+      expect(await prisma.auditEvent.count({ where: { targetId: batchId } })).toBe(0)
+    }
+  })
+
+  it('archives once, preserves lifecycle timestamps, trims reason, and leaves authorized reads available', async () => {
+    const actors = await seedActors()
+    const context = await seedArchivableBatch(actors, 'Archive success batch')
+    const response = await command(
+      { ...actors.ownerHeaders, 'x-request-id': 'archive-success-request' },
+      context.batch.id,
+      'archive',
+      { expectedVersion: 1, confirmed: true, reason: '  security review complete  ' },
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toMatchObject({
+      id: context.batch.id, lifecycleStatus: 'ARCHIVED', manualOverride: 'NONE', version: 2,
+      publishedAt: context.publishedAt.toISOString(), actualOpenedAt: context.actualOpenedAt.toISOString(),
+      closedAt: context.closedAt.toISOString(), effectiveStatus: 'archived', effectiveStatusReason: 'archived',
+    })
+    expect(response.json().archivedAt).toEqual(expect.any(String))
+    const persisted = await prisma.recruitmentBatch.findUniqueOrThrow({ where: { id: context.batch.id } })
+    expect(persisted).toMatchObject({
+      lifecycleStatus: 'ARCHIVED', manualOverride: 'NONE', version: 2,
+      publishedAt: context.publishedAt, actualOpenedAt: context.actualOpenedAt, closedAt: context.closedAt,
+    })
+    expect(persisted.archivedAt).not.toBeNull()
+    const audits = await prisma.auditEvent.findMany({ where: { targetId: context.batch.id, action: 'recruitment.batch.archived' } })
+    expect(audits).toHaveLength(1)
+    expect(audits[0]).toMatchObject({ reason: 'security review complete', requestId: 'archive-success-request' })
+    expect(await prisma.outboxEvent.count({ where: { sourceId: context.batch.id } })).toBe(0)
+
+    const metadata = await app.inject({ method: 'GET', url: `/api/v1/admin/recruitment/batches/${context.batch.id}`, headers: actors.ownerHeaders })
+    const lifecycle = await app.inject({
+      method: 'GET', url: `/api/v1/admin/recruitment/batches/${context.batch.id}/lifecycle-events`,
+      headers: { cookie: actors.ownerHeaders.cookie },
+    })
+    const roster = await app.inject({ method: 'GET', url: `/api/v1/admin/recruitment/batches/${context.batch.id}/applications`, headers: actors.ownerHeaders })
+    const exported = await app.inject({ method: 'GET', url: `/api/v1/admin/recruitment/batches/${context.batch.id}/applications/export.csv`, headers: actors.ownerHeaders })
+    const rejectedPatch = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/recruitment/batches/${context.batch.id}`, headers: actors.ownerHeaders,
+      payload: { expectedVersion: 2, name: 'Must not update archived' },
+    })
+    const rejectedAssessment = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.completed.id}/round-results`,
+      headers: actors.ownerHeaders,
+      payload: { expectedVersion: 1, round: 1, outcome: 'PASSED' },
+    })
+
+    expect(metadata.statusCode).toBe(200)
+    expect(lifecycle.statusCode).toBe(200)
+    expect(lifecycle.json().items.at(-1)).toMatchObject({ action: 'recruitment.batch.archived' })
+    expect(JSON.stringify(lifecycle.json())).not.toContain('archive-success-request')
+    expect(roster.statusCode).toBe(200)
+    expect(exported.statusCode).toBe(200)
+    expect(rejectedPatch.json()).toMatchObject({ code: 'BATCH_ARCHIVED_READ_ONLY' })
+    expect(rejectedAssessment.json()).toMatchObject({ code: 'ASSESSMENT_RESULT_ENTRY_NOT_ALLOWED' })
+  })
+
+  it('serializes two archive requests with the same version into one update and one audit', async () => {
+    const actors = await seedActors()
+    const context = await seedArchivableBatch(actors, 'Archive concurrent batch')
+    const responses = await Promise.all([
+      command({ ...actors.ownerHeaders, 'x-request-id': 'archive-concurrent-one' }, context.batch.id, 'archive', { expectedVersion: 1, confirmed: true }),
+      command({ ...actors.ownerHeaders, 'x-request-id': 'archive-concurrent-two' }, context.batch.id, 'archive', { expectedVersion: 1, confirmed: true }),
+    ])
+
+    expect(responses.filter(({ statusCode }) => statusCode === 200)).toHaveLength(1)
+    expect(responses.filter(({ statusCode }) => statusCode === 409)).toHaveLength(1)
+    expect(await prisma.recruitmentBatch.findUniqueOrThrow({ where: { id: context.batch.id } })).toMatchObject({
+      lifecycleStatus: 'ARCHIVED', version: 2,
+    })
+    expect(await prisma.auditEvent.count({ where: { targetId: context.batch.id, action: 'recruitment.batch.archived' } })).toBe(1)
+  })
+
+  it('rolls back archive state and audit when audit persistence fails', async () => {
+    const actors = await seedActors()
+    const context = await seedArchivableBatch(actors, 'Archive rollback batch')
+    const before = await prisma.recruitmentBatch.findUniqueOrThrow({ where: { id: context.batch.id } })
+    const audit = app.get(AuditService)
+    const failure = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('injected archive audit failure'))
+    try {
+      const response = await command(actors.ownerHeaders, context.batch.id, 'archive', { expectedVersion: 1, confirmed: true })
+      const after = await prisma.recruitmentBatch.findUniqueOrThrow({ where: { id: context.batch.id } })
+      expect(response.statusCode).toBe(500)
+      expect(after).toEqual(before)
+      expect(await prisma.auditEvent.count({ where: { targetId: context.batch.id, action: 'recruitment.batch.archived' } })).toBe(0)
+    } finally {
+      failure.mockRestore()
+    }
   })
 })

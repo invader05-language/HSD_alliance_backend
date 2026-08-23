@@ -17,6 +17,7 @@ const behavior = (key: string, evidence: string): QaCoverageEntry =>
 export const QA_COVERAGE_MANIFEST = {
   PrismaModule: behavior('qa-seed-guards', 'database-name, migration, transaction, and idempotency guards'),
   AuthModule: fixture('account-qa-owner', 'QA owner, administrator, scoped administrator, and member accounts'),
+  AuditAdminModule: fixture('audit-qa-fixture-v1', 'synthetic QA audit event for the owner-only safe audit read'),
   MembersModule: fixture('person-qa-owner-0001', 'formal, preparatory, public, core, and recruitment member profiles'),
   AdminAccessModule: fixture('account-qa-center-admin', 'global and center-scoped administrator relationships'),
   OrganizationPositionModule: fixture('position-qa-alliance-owner', 'alliance owner, center minister, and project lead positions'),
@@ -89,6 +90,8 @@ async function executeProbe(
     }
     case 'fixture:account-qa-owner':
       return exists(prisma.account.findFirst({ where: { username: 'qa-owner', adminLevel: 'OWNER', status: 'ENABLED' }, select: { id: true } }), 'owner-account')
+    case 'fixture:audit-qa-fixture-v1':
+      return exists(prisma.auditEvent.findFirst({ where: { action: 'qa.fixture.seeded', targetType: 'qa_fixture', targetId: 'qa-fixture-v1' }, select: { id: true } }), 'safe-audit-event')
     case 'fixture:person-qa-owner-0001':
       return exists(prisma.person.findFirst({ where: { studentId: 'qa-owner-0001', status: 'FORMAL_MEMBER' }, select: { id: true } }), 'owner-person')
     case 'fixture:account-qa-center-admin':
