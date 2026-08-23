@@ -2,8 +2,9 @@ import 'reflect-metadata'
 import { createHash } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.factory'
+import { PrismaService } from '../src/prisma/prisma.service'
 import { resetDatabase } from './helpers/database'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 
@@ -217,9 +218,24 @@ describe('resources HTTP API', () => {
       method: 'GET', url: '/api/v1/admin/resources', headers: { cookie: memberHeaders.cookie },
     })).statusCode).toBe(403)
 
+    const listQuerySpy = vi.spyOn(app.get(PrismaService).resource, 'findMany')
     const alphaList = await app.inject({
       method: 'GET', url: '/api/v1/admin/resources', headers: { cookie: alphaHeaders.cookie },
     })
+    const listQuery = listQuerySpy.mock.calls.at(-1)?.[0]
+    listQuerySpy.mockRestore()
+    expect(listQuery).not.toHaveProperty('include')
+    expect(listQuery).toEqual(expect.objectContaining({
+      select: expect.objectContaining({
+        workingVersion: {
+          select: {
+            revisionNumber: true, versionLabel: true, access: true,
+            availability: true, attachmentId: true,
+          },
+        },
+      }),
+    }))
+    expect((listQuery as { select: Record<string, unknown> }).select).not.toHaveProperty('offlineReason')
     expect(alphaList.statusCode, alphaList.body).toBe(200)
     expect(alphaList.json()).toMatchObject({ page: 1, pageSize: 20, total: 2 })
     expect(alphaList.json().items.map((item: { id: string }) => item.id).sort()).toEqual(
@@ -238,10 +254,23 @@ describe('resources HTTP API', () => {
       expect(summary).not.toHaveProperty(forbiddenField)
     }
 
+    const detailQuerySpy = vi.spyOn(app.get(PrismaService).resource, 'findUnique')
     const detail = await app.inject({
       method: 'GET', url: `/api/v1/admin/resources/${alphaArticle.json().id}`,
       headers: { cookie: alphaHeaders.cookie },
     })
+    const detailQuery = detailQuerySpy.mock.calls.at(-1)?.[0]
+    detailQuerySpy.mockRestore()
+    expect(detailQuery).not.toHaveProperty('include')
+    expect(detailQuery).toEqual(expect.objectContaining({
+      select: expect.objectContaining({
+        offlineReason: true,
+        workingVersion: { select: expect.objectContaining({ content: true }) },
+      }),
+    }))
+    expect((detailQuery as {
+      select: { workingVersion: { select: Record<string, unknown> } }
+    }).select.workingVersion.select).not.toHaveProperty('publicSnapshot')
     expect(detail.statusCode, detail.body).toBe(200)
     expect(detail.json()).toMatchObject({
       id: alphaArticle.json().id, content: 'Alpha working content', offlineAt: null, offlineReason: null,
@@ -308,8 +337,12 @@ describe('resources HTTP API', () => {
       type: 'array', items: { $ref: '#/components/schemas/AdminResourceSummaryResponseDto' },
     })
     expect(document.paths['/api/v1/admin/resources'].get.parameters).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ maximum: 100 }) }),
+      expect.objectContaining({ name: 'page', schema: expect.objectContaining({ type: 'integer' }) }),
+      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ type: 'integer', maximum: 100 }) }),
       expect.objectContaining({ name: 'access', schema: expect.objectContaining({ enum: ['public', 'member'] }) }),
     ]))
+    for (const field of ['page', 'pageSize', 'total']) {
+      expect(document.components.schemas.AdminResourceListResponseDto.properties[field].type).toBe('integer')
+    }
   })
 })

@@ -9,13 +9,13 @@ export const adminResourceAccess = ['public', 'member'] as const
 export const adminResourceAvailability = ['available', 'unavailable'] as const
 
 export class ListAdminResourcesDto {
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @ApiPropertyOptional({ type: 'integer', default: 1, minimum: 1 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
   page: number = 1
 
-  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ type: 'integer', default: 20, minimum: 1, maximum: 100 })
   @Type(() => Number)
   @IsInt()
   @Min(1)

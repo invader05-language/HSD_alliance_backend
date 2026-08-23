@@ -6,13 +6,13 @@ import { contentKinds } from './create-content.dto'
 export const adminContentStatuses = ['draft', 'review', 'pending_publication', 'published', 'offline'] as const
 
 export class ListAdminContentDto {
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @ApiPropertyOptional({ type: 'integer', default: 1, minimum: 1 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
   page: number = 1
 
-  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ type: 'integer', default: 20, minimum: 1, maximum: 100 })
   @Type(() => Number)
   @IsInt()
   @Min(1)

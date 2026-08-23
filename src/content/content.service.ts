@@ -34,6 +34,52 @@ const prismaKind: Record<ContentKindInput, ContentKind> = {
   notice: ContentKind.NOTICE,
 }
 
+const adminContentSummarySelect = {
+  id: true,
+  publicId: true,
+  centerId: true,
+  slug: true,
+  kind: true,
+  status: true,
+  version: true,
+  createdByAccountId: true,
+  createdAt: true,
+  updatedAt: true,
+  publishedAt: true,
+  offlineAt: true,
+  workingRevision: { select: { revisionNumber: true, title: true, summary: true } },
+} satisfies Prisma.ContentDocumentSelect
+
+const adminContentDetailSelect = {
+  id: true,
+  publicId: true,
+  centerId: true,
+  slug: true,
+  kind: true,
+  status: true,
+  version: true,
+  createdByAccountId: true,
+  rejectionReason: true,
+  publishedAt: true,
+  offlineAt: true,
+  offlineReason: true,
+  createdAt: true,
+  updatedAt: true,
+  workingRevision: {
+    select: {
+      revisionNumber: true,
+      title: true,
+      summary: true,
+      tag: true,
+      internalTarget: true,
+      expiresAt: true,
+      blocks: true,
+      internalNote: true,
+    },
+  },
+  publishedRevision: { select: { revisionNumber: true } },
+} satisfies Prisma.ContentDocumentSelect
+
 export { RECRUITMENT_AUTOMATION_ACTOR_ID } from './content.constants'
 
 @Injectable()
@@ -167,7 +213,7 @@ export class ContentService {
       const total = await tx.contentDocument.count({ where })
       const documents = await tx.contentDocument.findMany({
         where,
-        include: { workingRevision: true },
+        select: adminContentSummarySelect,
         orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
@@ -188,7 +234,7 @@ export class ContentService {
   async adminDetail(actorId: string, documentId: string) {
     return this.prisma.$transaction(async (tx) => {
       const access = await this.requireActor(tx, actorId, false)
-      const document = await this.findWorking(tx, documentId, access)
+      const document = await this.findAdminDetail(tx, documentId, access)
       return this.adminResponse(tx, document)
     })
   }
@@ -361,6 +407,15 @@ export class ContentService {
     if (!document?.workingRevision) throw this.notFound()
     if (access) this.assertDocumentScope(access, document.centerId)
     return document as typeof document & { workingRevision: ContentRevision }
+  }
+
+  private async findAdminDetail(tx: Prisma.TransactionClient, documentId: string, access: ContentAccess) {
+    const document = await tx.contentDocument.findUnique({
+      where: { id: documentId }, select: adminContentDetailSelect,
+    })
+    if (!document?.workingRevision) throw this.notFound()
+    this.assertDocumentScope(access, document.centerId)
+    return document
   }
 
   private mergeRevision(

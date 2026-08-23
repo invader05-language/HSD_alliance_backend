@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.factory'
+import { PrismaService } from '../src/prisma/prisma.service'
 import { resetDatabase } from './helpers/database'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { OBJECT_STORAGE_PORT, type ObjectStoragePort } from '../src/storage/object-storage.port'
@@ -24,6 +25,49 @@ const nestedKeys = (value: unknown): string[] => {
   if (Array.isArray(value)) return value.flatMap(nestedKeys)
   if (!value || typeof value !== 'object') return []
   return Object.entries(value).flatMap(([key, child]) => [key, ...nestedKeys(child)])
+}
+const forbiddenUploadKey = /(?:checksum|objectkey|storageuploadid|safeobjectkey|thumbnailobjectkey|upload|url|headers|token|secret|password|cookie)/i
+const openApiSchemaPropertyKeys = (document: Record<string, unknown>, rootSchema: unknown): string[] => {
+  const keys: string[] = []
+  const seenRefs = new Set<string>()
+  const asRecord = (value: unknown): Record<string, unknown> | null => (
+    value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+  )
+  const resolveRef = (ref: string): unknown => {
+    let value: unknown = document
+    for (const rawSegment of ref.slice(2).split('/')) {
+      const record = asRecord(value)
+      if (!record) return undefined
+      const segment = rawSegment.replaceAll('~1', '/').replaceAll('~0', '~')
+      value = record[segment]
+    }
+    return value
+  }
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    const schema = asRecord(value)
+    if (!schema) return
+    if (typeof schema.$ref === 'string') {
+      if (seenRefs.has(schema.$ref)) return
+      seenRefs.add(schema.$ref)
+      visit(resolveRef(schema.$ref))
+    }
+    const properties = asRecord(schema.properties)
+    if (properties) {
+      for (const [key, child] of Object.entries(properties)) {
+        keys.push(key)
+        visit(child)
+      }
+    }
+    visit(schema.items)
+    visit(schema.additionalProperties)
+    for (const keyword of ['allOf', 'oneOf', 'anyOf'] as const) visit(schema[keyword])
+  }
+  visit(rootSchema)
+  return keys
 }
 
 describe('owned direct upload HTTP API', () => {
@@ -318,9 +362,15 @@ describe('owned direct upload HTTP API', () => {
       method: 'GET', url: '/api/v1/admin/uploads', headers: { cookie: memberHeaders.cookie },
     })).statusCode).toBe(403)
 
+    const listQuerySpy = vi.spyOn(app.get(PrismaService).upload, 'findMany')
     const adminList = await app.inject({
       method: 'GET', url: '/api/v1/admin/uploads', headers: { cookie: alphaHeaders.cookie },
     })
+    const listQuery = listQuerySpy.mock.calls.at(-1)?.[0]
+    listQuerySpy.mockRestore()
+    expect(listQuery).not.toHaveProperty('include')
+    expect(listQuery).toEqual(expect.objectContaining({ select: expect.any(Object) }))
+    expect(nestedKeys((listQuery as { select: unknown }).select).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
     expect(adminList.statusCode, adminList.body).toBe(200)
     expect(adminList.json()).toMatchObject({ page: 1, pageSize: 20, total: 1 })
     expect(adminList.json().items).toEqual([expect.objectContaining({
@@ -332,10 +382,16 @@ describe('owned direct upload HTTP API', () => {
       createdAt: tiedCreatedAt.toISOString(), updatedAt: tiedCreatedAt.toISOString(),
     })])
 
+    const detailQuerySpy = vi.spyOn(app.get(PrismaService).upload, 'findUnique')
     const detail = await app.inject({
       method: 'GET', url: `/api/v1/admin/uploads/${ownIntent.json().id}`,
       headers: { cookie: alphaHeaders.cookie },
     })
+    const detailQuery = detailQuerySpy.mock.calls.at(-1)?.[0]
+    detailQuerySpy.mockRestore()
+    expect(detailQuery).not.toHaveProperty('include')
+    expect(detailQuery).toEqual(expect.objectContaining({ select: expect.any(Object) }))
+    expect(nestedKeys((detailQuery as { select: unknown }).select).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
     expect(detail.statusCode, detail.body).toBe(200)
     expect(detail.json()).toEqual(adminList.json().items[0])
 
@@ -370,11 +426,8 @@ describe('owned direct upload HTTP API', () => {
     })
     expect(deniedCenterFilter.statusCode, deniedCenterFilter.body).toBe(403)
 
-    const forbiddenKeys = new Set([
-      'checksumSha256', 'objectKey', 'storageUploadId', 'safeObjectKey', 'thumbnailObjectKey', 'upload', 'url', 'headers',
-    ])
     for (const projection of [adminList.json(), detail.json(), ownerPage.json()]) {
-      expect(nestedKeys(projection).filter((key) => forbiddenKeys.has(key))).toEqual([])
+      expect(nestedKeys(projection).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
     }
 
     for (const query of [
@@ -401,17 +454,34 @@ describe('owned direct upload HTTP API', () => {
       expect(document.components.schemas.UploadResponseDto.properties[field]).toBeUndefined()
     }
     expect(document.components.schemas.UploadResponseDto.properties.upload).toBeUndefined()
+    const uploadGetSchemas = [
+      document.paths['/api/v1/admin/uploads'].get.responses['200'].content['application/json'].schema,
+      document.paths['/api/v1/admin/uploads/{uploadId}'].get.responses['200'].content['application/json'].schema,
+    ]
+    for (const schema of uploadGetSchemas) {
+      expect(openApiSchemaPropertyKeys(document, schema).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
+    }
     expect(document.paths['/api/v1/admin/uploads/intents'].post.responses['201'].content['application/json'].schema)
       .toEqual({ $ref: '#/components/schemas/UploadIntentResponseDto' })
     expect(document.components.schemas.UploadIntentResponseDto.required).toContain('upload')
+    expect(document.components.schemas.UploadIntentResponseDto.properties.upload)
+      .toEqual({ $ref: '#/components/schemas/UploadDestinationDto' })
+    expect(document.components.schemas.UploadDestinationDto.required)
+      .toEqual(expect.arrayContaining(['url', 'headers']))
+    expect(document.components.schemas.UploadDestinationDto.properties.url).toEqual(expect.objectContaining({ type: 'string' }))
+    expect(document.components.schemas.UploadDestinationDto.properties.headers).toEqual(expect.objectContaining({ type: 'object' }))
     expect(document.components.schemas.UploadListResponseDto.properties.items).toEqual({
       type: 'array', items: { $ref: '#/components/schemas/UploadResponseDto' },
     })
     expect(document.paths['/api/v1/admin/uploads'].get.parameters).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ maximum: 100 }) }),
+      expect.objectContaining({ name: 'page', schema: expect.objectContaining({ type: 'integer' }) }),
+      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ type: 'integer', maximum: 100 }) }),
       expect.objectContaining({ name: 'status', schema: expect.objectContaining({
         enum: ['uploading', 'processing', 'ready', 'failed', 'expired'],
       }) }),
     ]))
+    for (const field of ['page', 'pageSize', 'total']) {
+      expect(document.components.schemas.UploadListResponseDto.properties[field].type).toBe('integer')
+    }
   })
 })

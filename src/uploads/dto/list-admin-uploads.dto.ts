@@ -6,13 +6,13 @@ import { uploadKinds } from './upload.dto'
 export const uploadStatuses = ['uploading', 'processing', 'ready', 'failed', 'expired'] as const
 
 export class ListAdminUploadsDto {
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @ApiPropertyOptional({ type: 'integer', default: 1, minimum: 1 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
   page: number = 1
 
-  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ type: 'integer', default: 20, minimum: 1, maximum: 100 })
   @Type(() => Number)
   @IsInt()
   @Min(1)

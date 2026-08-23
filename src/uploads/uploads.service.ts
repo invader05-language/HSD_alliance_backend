@@ -12,10 +12,48 @@ import type { ListAdminUploadsDto } from './dto/list-admin-uploads.dto'
 interface Actor { id: string; requestId: string }
 const limits = { image: 10 * 1024 * 1024, video: 200 * 1024 * 1024 } as const
 const mimeByKind = { image: ['image/jpeg', 'image/png', 'image/webp'], video: ['video/mp4', 'video/webm'] } as const
-const uploadProjectionInclude = {
-  createdBy: { select: { id: true, username: true, person: { select: { name: true } } } },
-} satisfies Prisma.UploadInclude
-type UploadProjection = Prisma.UploadGetPayload<{ include: typeof uploadProjectionInclude }>
+const uploadActorSelect = {
+  id: true,
+  username: true,
+  person: { select: { name: true } },
+} satisfies Prisma.AccountSelect
+
+const uploadMetadataSelect = {
+  id: true,
+  centerId: true,
+  createdByAccountId: true,
+  fileName: true,
+  declaredMimeType: true,
+  declaredByteSize: true,
+  kind: true,
+  status: true,
+  version: true,
+  expiresAt: true,
+  failureCode: true,
+  completedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  createdBy: { select: uploadActorSelect },
+} satisfies Prisma.UploadSelect
+
+const uploadCompletionSelect = {
+  id: true,
+  centerId: true,
+  createdByAccountId: true,
+  declaredMimeType: true,
+  declaredByteSize: true,
+  checksumSha256: true,
+  kind: true,
+  status: true,
+  version: true,
+  objectKey: true,
+  storageUploadId: true,
+  expiresAt: true,
+} satisfies Prisma.UploadSelect
+
+type UploadMetadataProjection = Prisma.UploadGetPayload<{ select: typeof uploadMetadataSelect }>
+type UploadCompletionProjection = Prisma.UploadGetPayload<{ select: typeof uploadCompletionSelect }>
+type UploadAccessActor = { adminLevel: AdminLevel; adminCenterId: string | null }
 
 @Injectable()
 export class UploadsService {
@@ -50,7 +88,7 @@ export class UploadsService {
           checksumSha256: input.checksumSha256, kind: input.kind === 'image' ? MediaKind.IMAGE : MediaKind.VIDEO,
           objectKey: intent.objectKey, storageUploadId: intent.storageUploadId, expiresAt,
         },
-        include: uploadProjectionInclude,
+        select: uploadMetadataSelect,
       })
       await this.audit.record(tx, {
         actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'upload.intent.created',
@@ -64,7 +102,7 @@ export class UploadsService {
   }
 
   async complete(actor: Actor, uploadId: string, input: CompleteUploadDto) {
-    const upload = await this.visibleUpload(actor.id, uploadId)
+    const upload = await this.visibleUploadForCompletion(actor.id, uploadId)
     if (upload.version !== input.expectedVersion) throw this.versionConflict()
     if (upload.status !== UploadStatus.UPLOADING) throw new DomainError('UPLOAD_INVALID_STATE', 'Upload cannot be completed', 422)
     if (upload.expiresAt <= new Date()) {
@@ -99,7 +137,9 @@ export class UploadsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const current = await tx.upload.findUniqueOrThrow({ where: { id: upload.id } })
+      const current = await tx.upload.findUniqueOrThrow({
+        where: { id: upload.id }, select: { version: true, status: true },
+      })
       if (current.version !== upload.version || current.status !== UploadStatus.PROCESSING) throw this.versionConflict()
       await tx.mediaAsset.create({
         data: {
@@ -112,7 +152,7 @@ export class UploadsService {
       const saved = await tx.upload.update({
         where: { id: upload.id },
         data: { status: UploadStatus.READY, version: { increment: 1 }, completedAt: new Date(), failureCode: null },
-        include: uploadProjectionInclude,
+        select: uploadMetadataSelect,
       })
       await this.audit.record(tx, {
         actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'upload.completed',
@@ -125,7 +165,7 @@ export class UploadsService {
   }
 
   async get(actorId: string, uploadId: string) {
-    return this.response(await this.visibleUpload(actorId, uploadId))
+    return this.response(await this.visibleUploadMetadata(actorId, uploadId))
   }
 
   async list(actorId: string, query: ListAdminUploadsDto) {
@@ -145,7 +185,7 @@ export class UploadsService {
       this.prisma.upload.count({ where }),
       this.prisma.upload.findMany({
         where,
-        include: uploadProjectionInclude,
+        select: uploadMetadataSelect,
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
@@ -155,14 +195,14 @@ export class UploadsService {
   }
 
   async privatePreview(actorId: string, uploadId: string) {
-    const upload = await this.visibleUpload(actorId, uploadId)
+    const upload = await this.visibleUploadMetadata(actorId, uploadId)
     if (upload.status !== UploadStatus.READY) throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
     const asset = await this.prisma.mediaAsset.findUnique({ where: { uploadId: upload.id } })
     if (!asset || asset.status !== 'READY') throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
     return this.storage.readObject(asset.safeObjectKey)
   }
 
-  private assertIntegrity(upload: Awaited<ReturnType<UploadsService['visibleUpload']>>, stored: StoredObjectResult) {
+  private assertIntegrity(upload: UploadCompletionProjection, stored: StoredObjectResult) {
     if (stored.detectedMimeType !== upload.declaredMimeType) {
       throw new DomainError('UPLOAD_MIME_MISMATCH', 'Upload content does not match declared MIME type', 422)
     }
@@ -171,13 +211,37 @@ export class UploadsService {
     }
   }
 
-  private async visibleUpload(actorId: string, uploadId: string) {
+  private async liveUploadActor(actorId: string): Promise<UploadAccessActor> {
     const actor = await this.prisma.account.findUnique({ where: { id: actorId }, select: { status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true } })
     if (!actor || actor.status !== AccountStatus.ENABLED || actor.mustChangePassword || actor.adminLevel === AdminLevel.MEMBER) throw this.forbidden()
-    const upload = await this.prisma.upload.findUnique({ where: { id: uploadId }, include: uploadProjectionInclude })
+    return actor
+  }
+
+  private assertVisibleUpload<T extends { centerId: string; createdByAccountId: string }>(
+    actor: UploadAccessActor,
+    actorId: string,
+    upload: T | null,
+  ): asserts upload is T {
     if (!upload || (actor.adminLevel !== AdminLevel.OWNER && (actor.adminCenterId !== upload.centerId || upload.createdByAccountId !== actorId))) {
       throw new DomainError('UPLOAD_NOT_FOUND', 'Upload not found', 404)
     }
+  }
+
+  private async visibleUploadMetadata(actorId: string, uploadId: string) {
+    const actor = await this.liveUploadActor(actorId)
+    const upload = await this.prisma.upload.findUnique({
+      where: { id: uploadId }, select: uploadMetadataSelect,
+    })
+    this.assertVisibleUpload(actor, actorId, upload)
+    return upload
+  }
+
+  private async visibleUploadForCompletion(actorId: string, uploadId: string) {
+    const actor = await this.liveUploadActor(actorId)
+    const upload = await this.prisma.upload.findUnique({
+      where: { id: uploadId }, select: uploadCompletionSelect,
+    })
+    this.assertVisibleUpload(actor, actorId, upload)
     return upload
   }
 
@@ -190,7 +254,7 @@ export class UploadsService {
     if (account.adminLevel !== AdminLevel.OWNER && account.adminCenterId !== centerId) throw this.forbidden()
   }
 
-  private async markFailed(actor: Actor, upload: any, expectedStatus: UploadStatus, status: UploadStatus, failureCode: string) {
+  private async markFailed(actor: Actor, upload: Pick<UploadCompletionProjection, 'id' | 'version'>, expectedStatus: UploadStatus, status: UploadStatus, failureCode: string) {
     return this.prisma.$transaction(async (tx) => {
       const changed = await tx.upload.updateMany({
         where: { id: upload.id, version: upload.version, status: expectedStatus },
@@ -206,7 +270,7 @@ export class UploadsService {
     })
   }
 
-  private response(upload: UploadProjection, destination?: { url: string; headers: Record<string, string> }) {
+  private response(upload: UploadMetadataProjection, destination?: { url: string; headers: Record<string, string> }) {
     return {
       id: upload.id, centerId: upload.centerId,
       createdBy: { id: upload.createdBy.id, username: upload.createdBy.username, displayName: upload.createdBy.person.name },

@@ -486,7 +486,7 @@ describe('content HTTP API', () => {
     }
   })
 
-  it('guards and validates admin content list queries', async () => {
+  it('guards admin content list and detail across every role and validates list queries', async () => {
     const center = await prisma.center.create({ data: { slug: 'content-read-auth', name: '内容读取鉴权中心' } })
     const member = await createLoginAccount(prisma, 'content-read-member', {
       adminLevel: 'MEMBER', studentId: '2026005123',
@@ -497,13 +497,39 @@ describe('content HTTP API', () => {
     const owner = await createLoginAccount(prisma, 'content-read-validation-owner', {
       adminLevel: 'OWNER', studentId: '2026005125',
     })
+    const scopedAdmin = await createLoginAccount(prisma, 'content-read-scoped-admin', {
+      adminLevel: 'ADMIN', adminCenterId: center.id, studentId: '2026005126',
+    })
     const memberHeaders = await login(member.username)
     const unscopedHeaders = await login(unscopedAdmin.username)
     const ownerHeaders = await login(owner.username)
+    const scopedHeaders = await login(scopedAdmin.username)
 
     expect((await app.inject({ method: 'GET', url: '/api/v1/admin/content' })).statusCode).toBe(401)
     expect((await app.inject({ method: 'GET', url: '/api/v1/admin/content', headers: { cookie: memberHeaders.cookie } })).statusCode).toBe(403)
     expect((await app.inject({ method: 'GET', url: '/api/v1/admin/content', headers: { cookie: unscopedHeaders.cookie } })).statusCode).toBe(403)
+
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content', headers: ownerHeaders,
+      payload: {
+        centerId: center.id, kind: 'article', slug: 'content-detail-role-matrix',
+        title: '详情角色矩阵', summary: '详情角色矩阵摘要',
+        blocks: [{ type: 'paragraph', text: '详情角色矩阵正文' }],
+      },
+    })
+    expect(created.statusCode, created.body).toBe(201)
+    const detailUrl = `/api/v1/admin/content/${created.json().id}`
+    const detailRoleMatrix = [
+      { role: 'anonymous', headers: undefined, expected: 401 },
+      { role: 'member', headers: { cookie: memberHeaders.cookie }, expected: 403 },
+      { role: 'unscoped ADMIN', headers: { cookie: unscopedHeaders.cookie }, expected: 403 },
+      { role: 'scoped ADMIN', headers: { cookie: scopedHeaders.cookie }, expected: 200 },
+      { role: 'OWNER', headers: { cookie: ownerHeaders.cookie }, expected: 200 },
+    ]
+    for (const row of detailRoleMatrix) {
+      const response = await app.inject({ method: 'GET', url: detailUrl, headers: row.headers })
+      expect(response.statusCode, `${row.role}: ${response.body}`).toBe(row.expected)
+    }
 
     for (const query of [
       'page=0', 'pageSize=101', `q=${'x'.repeat(101)}`, 'status=unknown', 'kind=video', 'centerId=not-a-uuid',
@@ -549,9 +575,13 @@ describe('content HTTP API', () => {
       type: 'array', items: { $ref: '#/components/schemas/AdminContentSummaryResponseDto' },
     })
     expect(document.paths['/api/v1/admin/content'].get.parameters).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ maximum: 100 }) }),
+      expect.objectContaining({ name: 'page', schema: expect.objectContaining({ type: 'integer' }) }),
+      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ type: 'integer', maximum: 100 }) }),
       expect.objectContaining({ name: 'q', schema: expect.objectContaining({ maxLength: 100 }) }),
     ]))
+    for (const field of ['page', 'pageSize', 'total']) {
+      expect(document.components.schemas.AdminContentListResponseDto.properties[field].type).toBe('integer')
+    }
     expect(document.components.schemas.PublicContentResponseDto.required)
       .toEqual(expect.arrayContaining(['slug', 'kind', 'title', 'summary', 'tag', 'expiresAt', 'blocks', 'publishedAt']))
     expect(document.components.schemas.PublicContentResponseDto.properties.publicId).toBeUndefined()

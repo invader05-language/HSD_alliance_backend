@@ -3939,7 +3939,7 @@
             "schema": {
               "minimum": 1,
               "default": 1,
-              "type": "number"
+              "type": "integer"
             }
           },
           {
@@ -3950,7 +3950,7 @@
               "minimum": 1,
               "maximum": 100,
               "default": 20,
-              "type": "number"
+              "type": "integer"
             }
           },
           {
@@ -6945,7 +6945,7 @@
             "schema": {
               "minimum": 1,
               "default": 1,
-              "type": "number"
+              "type": "integer"
             }
           },
           {
@@ -6956,7 +6956,7 @@
               "minimum": 1,
               "maximum": 100,
               "default": 20,
-              "type": "number"
+              "type": "integer"
             }
           },
           {
@@ -9442,7 +9442,7 @@
             "schema": {
               "minimum": 1,
               "default": 1,
-              "type": "number"
+              "type": "integer"
             }
           },
           {
@@ -9453,7 +9453,7 @@
               "minimum": 1,
               "maximum": 100,
               "default": 20,
-              "type": "number"
+              "type": "integer"
             }
           },
           {
@@ -13258,16 +13258,16 @@
         "type": "object",
         "properties": {
           "page": {
-            "type": "number",
+            "type": "integer",
             "minimum": 1
           },
           "pageSize": {
-            "type": "number",
+            "type": "integer",
             "minimum": 1,
             "maximum": 100
           },
           "total": {
-            "type": "number",
+            "type": "integer",
             "minimum": 0
           },
           "items": {
@@ -15683,16 +15683,16 @@
         "type": "object",
         "properties": {
           "page": {
-            "type": "number",
+            "type": "integer",
             "minimum": 1
           },
           "pageSize": {
-            "type": "number",
+            "type": "integer",
             "minimum": 1,
             "maximum": 100
           },
           "total": {
-            "type": "number",
+            "type": "integer",
             "minimum": 0
           },
           "items": {
@@ -17303,16 +17303,16 @@
         "type": "object",
         "properties": {
           "page": {
-            "type": "number",
+            "type": "integer",
             "minimum": 1
           },
           "pageSize": {
-            "type": "number",
+            "type": "integer",
             "minimum": 1,
             "maximum": 100
           },
           "total": {
-            "type": "number",
+            "type": "integer",
             "minimum": 0
           },
           "items": {

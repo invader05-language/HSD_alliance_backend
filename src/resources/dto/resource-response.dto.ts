@@ -29,9 +29,9 @@ export class AdminResourceSummaryResponseDto {
 }
 
 export class AdminResourceListResponseDto {
-  @ApiProperty({ minimum: 1 }) page!: number
-  @ApiProperty({ minimum: 1, maximum: 100 }) pageSize!: number
-  @ApiProperty({ minimum: 0 }) total!: number
+  @ApiProperty({ type: 'integer', minimum: 1 }) page!: number
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 100 }) pageSize!: number
+  @ApiProperty({ type: 'integer', minimum: 0 }) total!: number
   @ApiProperty({ type: () => [AdminResourceSummaryResponseDto] }) items!: AdminResourceSummaryResponseDto[]
 }
 

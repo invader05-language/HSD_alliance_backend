@@ -4,7 +4,24 @@ import { RECRUITMENT_AUTOMATION_ACTOR_ID } from './content.constants'
 
 export type ContentWithWorkingRevision = ContentDocument & { workingRevision: ContentRevision | null }
 export type ContentWithPublishedRevision = ContentDocument & { publishedRevision: ContentRevision | null }
-export type AdminContentProjection = ContentWithWorkingRevision & { publishedRevision?: ContentRevision | null }
+export interface AdminContentProjection extends Pick<
+  ContentDocument,
+  | 'id' | 'publicId' | 'centerId' | 'slug' | 'kind' | 'status' | 'version' | 'createdByAccountId'
+  | 'rejectionReason' | 'publishedAt' | 'offlineAt' | 'offlineReason' | 'createdAt' | 'updatedAt'
+> {
+  workingRevision: Pick<
+    ContentRevision,
+    'revisionNumber' | 'title' | 'summary' | 'tag' | 'internalTarget' | 'expiresAt' | 'blocks' | 'internalNote'
+  > | null
+  publishedRevision?: Pick<ContentRevision, 'revisionNumber'> | null
+}
+export interface AdminContentSummaryProjection extends Pick<
+  ContentDocument,
+  | 'id' | 'publicId' | 'centerId' | 'slug' | 'kind' | 'status' | 'version' | 'createdByAccountId'
+  | 'createdAt' | 'updatedAt' | 'publishedAt' | 'offlineAt'
+> {
+  workingRevision: Pick<ContentRevision, 'revisionNumber' | 'title' | 'summary'>
+}
 export interface ContentActorRecord { id: string; username: string; person: { name: string } }
 export interface AdminContentActor {
   type: 'account' | 'system'
@@ -91,7 +108,7 @@ export const toAdminContent = (document: AdminContentProjection, createdBy: Admi
 })
 
 export const toAdminContentSummary = (
-  document: ContentDocument & { workingRevision: ContentRevision },
+  document: AdminContentSummaryProjection,
   createdBy: AdminContentActor,
 ) => ({
   id: document.id,

@@ -10,11 +10,57 @@ import type { ListAdminResourcesDto } from './dto/list-admin-resources.dto'
 
 interface Actor { id: string; requestId: string }
 
-const adminResourceInclude = {
+const resourceActorSelect = {
+  id: true,
+  username: true,
+  person: { select: { name: true } },
+} satisfies Prisma.AccountSelect
+
+const adminResourceSummarySelect = {
+  id: true,
+  centerId: true,
+  slug: true,
+  title: true,
+  summary: true,
+  kind: true,
+  format: true,
+  status: true,
+  version: true,
+  publishedAt: true,
+  offlineAt: true,
+  createdAt: true,
+  updatedAt: true,
+  workingVersion: {
+    select: {
+      revisionNumber: true,
+      versionLabel: true,
+      access: true,
+      availability: true,
+      attachmentId: true,
+    },
+  },
+  createdBy: { select: resourceActorSelect },
+} satisfies Prisma.ResourceSelect
+
+const adminResourceDetailSelect = {
+  ...adminResourceSummarySelect,
+  offlineReason: true,
+  workingVersion: {
+    select: {
+      ...adminResourceSummarySelect.workingVersion.select,
+      content: true,
+    },
+  },
+} satisfies Prisma.ResourceSelect
+
+const adminResourceMutationInclude = {
   workingVersion: true,
-  createdBy: { select: { id: true, username: true, person: { select: { name: true } } } },
+  createdBy: { select: resourceActorSelect },
 } satisfies Prisma.ResourceInclude
-type AdminResource = Prisma.ResourceGetPayload<{ include: typeof adminResourceInclude }>
+type AdminResourceSummary = Prisma.ResourceGetPayload<{ select: typeof adminResourceSummarySelect }>
+type AdminResourceDetail = Prisma.ResourceGetPayload<{ select: typeof adminResourceDetailSelect }>
+type AdminResourceMutation = Prisma.ResourceGetPayload<{ include: typeof adminResourceMutationInclude }>
+type AdminResourceSummarySource = AdminResourceSummary | AdminResourceDetail | AdminResourceMutation
 
 @Injectable()
 export class ResourcesService {
@@ -27,7 +73,7 @@ export class ResourcesService {
       this.assertContent(input.kind, input.content)
       const resource = await tx.resource.create({ data: { centerId: input.centerId, slug: input.slug, title: input.title, summary: input.summary, kind: input.kind, format: input.format, createdByAccountId: actor.id } })
       const version = await tx.resourceVersion.create({ data: { resourceId: resource.id, revisionNumber: 1, versionLabel: input.versionLabel, content: input.content, access: input.access, availability: input.availability, createdByAccountId: actor.id } })
-      const changed = await tx.resource.update({ where: { id: resource.id }, data: { workingVersionId: version.id }, include: adminResourceInclude })
+      const changed = await tx.resource.update({ where: { id: resource.id }, data: { workingVersionId: version.id }, include: adminResourceMutationInclude })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'resource.draft.created', targetType: 'Resource', targetId: resource.id, after: { centerId: resource.centerId, slug: resource.slug, version: changed.version }, requestId: actor.requestId })
       return this.adminResponse(changed)
     }))
@@ -66,7 +112,7 @@ export class ResourcesService {
       this.prisma.resource.count({ where }),
       this.prisma.resource.findMany({
         where,
-        include: adminResourceInclude,
+        select: adminResourceSummarySelect,
         orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
@@ -83,7 +129,7 @@ export class ResourcesService {
   async adminDetail(actorId: string, resourceId: string) {
     const actor = await readLiveAdmin(this.prisma, actorId)
     const resource = await this.prisma.resource.findUnique({
-      where: { id: resourceId }, include: adminResourceInclude,
+      where: { id: resourceId }, select: adminResourceDetailSelect,
     })
     if (!resource?.workingVersion) throw this.notFound()
     requireLiveAdminScope(actor, resource.centerId, () => this.scopeError())
@@ -132,7 +178,7 @@ export class ResourcesService {
       const attachment = resource.kind === ResourceKind.ARTICLE ? null : await this.media.validateResourceAttachment(tx, resource.centerId, resourceId, resource.workingVersion.attachmentId, true)
       const snapshot = this.publicResponse(resource, resource.workingVersion, attachment)
       await tx.resourceVersion.update({ where: { id: resource.workingVersion.id }, data: { publicSnapshot: snapshot as Prisma.InputJsonValue } })
-      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'PUBLISHED', publishedVersionId: resource.workingVersion.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: adminResourceInclude })
+      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'PUBLISHED', publishedVersionId: resource.workingVersion.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: adminResourceMutationInclude })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'resource.published', targetType: 'Resource', targetId: resourceId, before: { version: resource.version }, after: { version: changed.version, versionLabel: resource.workingVersion.versionLabel }, requestId: actor.requestId })
       return this.adminResponse(changed)
     })
@@ -148,7 +194,7 @@ export class ResourcesService {
       if (resource.version !== input.expectedVersion) throw this.versionConflict()
       if (resource.status !== 'PUBLISHED') throw new DomainError('RESOURCE_NOT_PUBLISHED', 'Resource is not published', 409)
       const reason = input.reason.trim()
-      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'OFFLINE', offlineAt: new Date(), offlineReason: reason, version: { increment: 1 } }, include: adminResourceInclude })
+      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'OFFLINE', offlineAt: new Date(), offlineReason: reason, version: { increment: 1 } }, include: adminResourceMutationInclude })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'resource.offline', targetType: 'Resource', targetId: resourceId, reason, before: { version: resource.version }, after: { version: changed.version }, requestId: actor.requestId })
       return this.adminResponse(changed)
     })
@@ -192,7 +238,7 @@ export class ResourcesService {
   private withMemberVariant(response: any, slug: string, versionLabel: string, hasVariant: boolean) { const { variant: _variant, ...safeResponse } = response; return { ...safeResponse, ...(hasVariant ? { variant: { url: `/api/v1/public/resources/${slug}/versions/${versionLabel}/variant` } } : {}) } }
   private publicSummary(resource: any, version: any) { return { slug: resource.slug, title: resource.title, summary: resource.summary, kind: resource.kind.toLowerCase(), format: resource.format.toLowerCase(), versionLabel: version.versionLabel, access: version.access.toLowerCase() } }
   private safeVariant(attachment: any) { return { url: `/api/v1/public/media/${attachment.asset.publicToken}`, ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/public/media/${attachment.asset.publicToken}/thumbnail` } : {}) } }
-  private adminSummary(resource: AdminResource) {
+  private adminSummary(resource: AdminResourceSummarySource) {
     const version = resource.workingVersion
     if (!version) throw this.notFound()
     return {
@@ -206,7 +252,7 @@ export class ResourcesService {
       publishedAt: resource.publishedAt?.toISOString() ?? null, offlineAt: resource.offlineAt?.toISOString() ?? null,
     }
   }
-  private adminResponse(resource: AdminResource) {
+  private adminResponse(resource: AdminResourceDetail | AdminResourceMutation) {
     const version = resource.workingVersion
     if (!version) throw this.notFound()
     return {
