@@ -1,0 +1,1176 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { Prisma, PrismaClient } from '@prisma/client'
+import { PasswordService } from '../auth/password.service'
+
+export interface QaSeedEnvironment extends Record<string, string | undefined> {
+  QA_SEED_CONFIRMED?: string
+}
+
+export interface QaSeedDatabase {
+  $queryRawUnsafe<T = unknown>(query: string): Promise<T>
+  $transaction<T>(operation: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T>
+}
+
+export interface QaSeedSummary {
+  fixtureVersion: 1
+  centers: number
+  people: number
+  recruitmentBatches: number
+  contentDocuments: number
+  publishedEntities: number
+  mediaAssets: number
+}
+
+const QA_SUMMARY: QaSeedSummary = {
+  fixtureVersion: 1,
+  centers: 4,
+  people: 8,
+  recruitmentBatches: 3,
+  contentDocuments: 2,
+  publishedEntities: 6,
+  mediaAssets: 5,
+}
+
+const FIXED = {
+  past: new Date('2026-06-01T00:00:00.000Z'),
+  published: new Date('2026-08-01T00:00:00.000Z'),
+  openStart: new Date('2026-01-01T00:00:00.000Z'),
+  openEnd: new Date('2027-12-31T23:59:59.000Z'),
+  expired: new Date('2027-12-31T23:59:59.000Z'),
+} as const
+
+export async function runQaSeed(
+  prisma: QaSeedDatabase,
+  environment: QaSeedEnvironment = process.env,
+): Promise<QaSeedSummary> {
+  if (environment.QA_SEED_CONFIRMED !== 'true') {
+    throw new Error('QA_SEED_CONFIRMED=true is required before QA data may be written')
+  }
+
+  const databaseRows = await prisma.$queryRawUnsafe<Array<{ database: string }>>(
+    'SELECT current_database() AS database',
+  )
+  if (databaseRows[0]?.database !== 'hsd_test') {
+    throw new Error(`QA seed is restricted to hsd_test; current database is ${databaseRows[0]?.database ?? 'unknown'}`)
+  }
+
+  const schemaRows = await prisma.$queryRawUnsafe<Array<{
+    migrationTable: string | null
+    requiredTable: string | null
+  }>>(`
+    SELECT
+      to_regclass('public._prisma_migrations')::text AS "migrationTable",
+      to_regclass('public.help_documents')::text AS "requiredTable"
+  `)
+  if (!schemaRows[0]?.migrationTable || !schemaRows[0]?.requiredTable) {
+    throw new Error('QA seed requires the complete Prisma migration history and current application schema')
+  }
+  const unfinished = await prisma.$queryRawUnsafe<Array<{ migrationName: string }>>(`
+    SELECT migration_name AS "migrationName"
+    FROM _prisma_migrations
+    WHERE finished_at IS NULL AND rolled_back_at IS NULL
+    LIMIT 1
+  `)
+  if (unfinished.length > 0) {
+    throw new Error(`QA seed refuses an unfinished migration: ${unfinished[0].migrationName}`)
+  }
+
+  return prisma.$transaction(async (transaction) => {
+    await seedFixtureGraph(transaction)
+    return { ...QA_SUMMARY }
+  })
+}
+
+async function seedFixtureGraph(tx: Prisma.TransactionClient): Promise<void> {
+  const centers = await seedCenters(tx)
+  const people = await seedPeople(tx)
+  const passwordHash = await new PasswordService().hash(randomBytes(32).toString('hex'))
+  const accounts = await seedAccounts(tx, people, centers.baize.id, passwordHash)
+  const memberships = await seedMemberships(tx, people, centers)
+  await seedIdentityRelations(tx, people, accounts, centers, memberships)
+  await seedRecruitment(tx, people, accounts, centers, memberships)
+
+  const content = await seedContentShells(tx, accounts.owner.id, centers.baize.id)
+  const project = await seedProjectShell(tx, accounts.owner.id, centers.baize.id)
+  const activity = await seedActivityShell(tx, accounts.owner.id, centers.media.id)
+  const gallery = await seedGalleryShell(tx, accounts.owner.id, centers.planning.id)
+  const resource = await seedResourceShell(tx, accounts.owner.id, centers.talent.id)
+
+  const media = await seedMedia(tx, accounts.owner.id, {
+    contentId: content.news.id,
+    projectId: project.id,
+    activityId: activity.id,
+    galleryId: gallery.id,
+    resourceId: resource.id,
+  }, centers)
+
+  const contentRevisions = await seedContentRevisions(tx, content, accounts.owner.id, media.content.asset.id)
+  const projectRevision = await seedProjectRevision(tx, project.id, accounts.owner.id, people.core.id, media.project)
+  const activityRevision = await seedActivityRevision(tx, activity.id, accounts.owner.id, media.activity)
+  const galleryRevision = await seedGalleryRevision(tx, gallery.id, accounts.owner.id, media.gallery)
+  const resourceVersion = await seedResourceVersion(tx, resource.id, accounts.owner.id, media.resource.attachment.id)
+  await seedActivityRegistration(tx, activity.id, accounts.member.id)
+  await seedHelp(tx, accounts.owner.id)
+  await seedHonorsGrowthAndRecycle(tx, people, accounts, centers)
+  await seedImportAndOutbox(tx, accounts.owner.id, content.news.id, media.gallery.attachment.id)
+  await seedPortal(tx, accounts.owner.id, {
+    flashId: content.flash.id,
+    newsId: content.news.id,
+    projectId: project.id,
+    activityId: activity.id,
+    galleryId: gallery.id,
+    resourceId: resource.id,
+    mediaAssetId: media.content.asset.id,
+  })
+  await seedProjectPosition(tx, people.core.id, project.id, accounts.owner.id)
+
+  void contentRevisions
+  void projectRevision
+  void activityRevision
+  void galleryRevision
+  void resourceVersion
+}
+
+async function seedCenters(tx: Prisma.TransactionClient) {
+  const definitions = {
+    baize: ['qa-baize-development', 'QA 白泽开发中心'],
+    media: ['qa-new-media', 'QA 新媒体中心'],
+    planning: ['qa-tuowei-planning', 'QA 拓维策划中心'],
+    talent: ['qa-talent-development', 'QA 人才发展中心'],
+  } as const
+  const result = {} as Record<keyof typeof definitions, { id: string; slug: string; name: string }>
+  for (const [key, [slug, name]] of Object.entries(definitions) as Array<[
+    keyof typeof definitions,
+    readonly [string, string],
+  ]>) {
+    const existing = await tx.center.findUnique({ where: { slug } })
+    if (existing) assertEqual(`center ${slug} name`, existing.name, name)
+    result[key] = await tx.center.upsert({
+      where: { slug },
+      update: { name, active: true },
+      create: { slug, name, active: true },
+    })
+  }
+  return result
+}
+
+async function seedPeople(tx: Prisma.TransactionClient) {
+  const definitions = {
+    owner: ['qa-owner-0001', 'QA 负责人', 'FORMAL_MEMBER'],
+    admin: ['qa-admin-0001', 'QA 管理员', 'FORMAL_MEMBER'],
+    centerAdmin: ['qa-center-admin-0001', 'QA 中心管理员', 'FORMAL_MEMBER'],
+    member: ['qa-member-0001', 'QA 正式成员', 'FORMAL_MEMBER'],
+    preparatory: ['qa-preparatory-0001', 'QA 预备成员', 'PREPARATORY'],
+    core: ['qa-core-0001', 'QA 公开核心成员', 'FORMAL_MEMBER'],
+    admitted: ['qa-applicant-admitted-0001', 'QA 录取成员', 'FORMAL_MEMBER'],
+    rejected: ['qa-applicant-rejected-0001', 'QA 未录取申请人', 'NOT_ADMITTED'],
+  } as const
+  const result = {} as Record<keyof typeof definitions, { id: string; studentId: string }>
+  for (const [key, [studentId, name, status]] of Object.entries(definitions) as Array<[
+    keyof typeof definitions,
+    readonly [string, string, Prisma.PersonCreateInput['status']],
+  ]>) {
+    result[key] = await tx.person.upsert({
+      where: { studentId },
+      update: {
+        name,
+        grade: '2026',
+        className: 'QA 合成数据班',
+        contact: `${studentId}@invalid.example`,
+        bio: '仅用于 hsd_test 页面与接口验证的合成资料。',
+        publicProfileEnabled: key === 'core' || key === 'admitted',
+        baizeDirection: key === 'core' ? 'BACKEND_ARCHITECTURE' : null,
+        status,
+      },
+      create: {
+        studentId,
+        name,
+        grade: '2026',
+        className: 'QA 合成数据班',
+        contact: `${studentId}@invalid.example`,
+        bio: '仅用于 hsd_test 页面与接口验证的合成资料。',
+        publicProfileEnabled: key === 'core' || key === 'admitted',
+        baizeDirection: key === 'core' ? 'BACKEND_ARCHITECTURE' : null,
+        status,
+      },
+    })
+  }
+  return result
+}
+
+async function seedAccounts(
+  tx: Prisma.TransactionClient,
+  people: Awaited<ReturnType<typeof seedPeople>>,
+  adminCenterId: string,
+  passwordHash: string,
+) {
+  const definitions = {
+    owner: ['qa-owner', people.owner.id, 'OWNER', null],
+    admin: ['qa-admin', people.admin.id, 'ADMIN', null],
+    centerAdmin: ['qa-center-admin', people.centerAdmin.id, 'ADMIN', adminCenterId],
+    member: ['qa-member', people.member.id, 'MEMBER', null],
+    core: ['qa-core-member', people.core.id, 'MEMBER', null],
+  } as const
+  const result = {} as Record<keyof typeof definitions, { id: string; username: string }>
+  for (const [key, [username, personId, adminLevel, scopedCenterId]] of Object.entries(definitions) as Array<[
+    keyof typeof definitions,
+    readonly [string, string, Prisma.AccountCreateInput['adminLevel'], string | null],
+  ]>) {
+    const existing = await tx.account.findUnique({ where: { username } })
+    if (existing) assertEqual(`account ${username} person`, existing.personId, personId)
+    result[key] = await tx.account.upsert({
+      where: { username },
+      update: { status: 'ENABLED', adminLevel, adminCenterId: scopedCenterId, mustChangePassword: true },
+      create: {
+        username,
+        personId,
+        passwordHash,
+        status: 'ENABLED',
+        adminLevel,
+        adminCenterId: scopedCenterId,
+        mustChangePassword: true,
+      },
+    })
+  }
+  return result
+}
+
+async function seedMemberships(
+  tx: Prisma.TransactionClient,
+  people: Awaited<ReturnType<typeof seedPeople>>,
+  centers: Awaited<ReturnType<typeof seedCenters>>,
+) {
+  const definitions = {
+    owner: [people.owner.id, centers.baize.id, 'CORE', 'DIRECT_ENTRY'],
+    admin: [people.admin.id, centers.media.id, 'REGULAR', 'DIRECT_ENTRY'],
+    centerAdmin: [people.centerAdmin.id, centers.baize.id, 'CORE', 'DIRECT_ENTRY'],
+    member: [people.member.id, centers.planning.id, 'REGULAR', 'DIRECT_ENTRY'],
+    core: [people.core.id, centers.baize.id, 'CORE', 'DIRECT_ENTRY'],
+    admitted: [people.admitted.id, centers.talent.id, 'REGULAR', 'ADJUSTMENT'],
+  } as const
+  const result = {} as Record<keyof typeof definitions, { id: string; personId: string; centerId: string }>
+  for (const [key, [personId, centerId, duty, source]] of Object.entries(definitions) as Array<[
+    keyof typeof definitions,
+    readonly [string, string, Prisma.CenterMembershipCreateInput['duty'], Prisma.CenterMembershipCreateInput['source']],
+  ]>) {
+    const existing = await tx.centerMembership.findUnique({ where: { personId } })
+    if (existing) assertEqual(`membership ${personId} center`, existing.centerId, centerId)
+    result[key] = await tx.centerMembership.upsert({
+      where: { personId },
+      update: { duty, source, endedAt: null },
+      create: { personId, centerId, duty, source, joinedAt: FIXED.past },
+    })
+  }
+  return result
+}
+
+async function seedIdentityRelations(
+  tx: Prisma.TransactionClient,
+  people: Awaited<ReturnType<typeof seedPeople>>,
+  accounts: Awaited<ReturnType<typeof seedAccounts>>,
+  centers: Awaited<ReturnType<typeof seedCenters>>,
+  memberships: Awaited<ReturnType<typeof seedMemberships>>,
+) {
+  await tx.coreMemberRelation.upsert({
+    where: { personId: people.core.id },
+    update: { roleTitle: 'QA 核心成员', sortOrder: 10, retiredAt: null },
+    create: { personId: people.core.id, roleTitle: 'QA 核心成员', sortOrder: 10, createdByAccountId: accounts.owner.id },
+  })
+  const leadership = await tx.centerLeadership.findUnique({ where: { centerId: centers.baize.id } })
+  if (leadership) assertEqual('QA center leadership person', leadership.personId, people.centerAdmin.id)
+  await tx.centerLeadership.upsert({
+    where: { centerId: centers.baize.id },
+    update: {},
+    create: { centerId: centers.baize.id, personId: people.centerAdmin.id, appointedByAccountId: accounts.owner.id },
+  })
+  await upsertPosition(tx, 'qa-alliance-owner', {
+    personId: people.owner.id,
+    type: 'ALLIANCE_OWNER',
+    centerId: null,
+    projectId: null,
+    appointedByAccountId: accounts.owner.id,
+  })
+  await upsertPosition(tx, 'qa-baize-minister', {
+    personId: people.centerAdmin.id,
+    type: 'CENTER_MINISTER',
+    centerId: centers.baize.id,
+    projectId: null,
+    appointedByAccountId: accounts.owner.id,
+  })
+  await tx.publicMemberProjection.upsert({
+    where: { personId: people.core.id },
+    update: { membershipId: memberships.core.id, centerId: centers.baize.id, publishedAt: FIXED.published },
+    create: {
+      personId: people.core.id,
+      membershipId: memberships.core.id,
+      centerId: centers.baize.id,
+      publishedAt: FIXED.published,
+    },
+  })
+  await tx.auditEvent.upsert({
+    where: { id: qaUuid('audit-seed') },
+    update: { after: { marker: 'qa-seed-v1' } },
+    create: {
+      id: qaUuid('audit-seed'),
+      actorAccountId: accounts.owner.id,
+      actorType: 'ACCOUNT',
+      action: 'qa.fixture.seeded',
+      targetType: 'qa_fixture',
+      targetId: 'qa-fixture-v1',
+      after: { marker: 'qa-seed-v1' },
+      reason: 'Synthetic QA coverage fixture',
+      requestId: 'qa-seed-request-v1',
+      createdAt: FIXED.published,
+    },
+  })
+}
+
+async function seedRecruitment(
+  tx: Prisma.TransactionClient,
+  people: Awaited<ReturnType<typeof seedPeople>>,
+  accounts: Awaited<ReturnType<typeof seedAccounts>>,
+  centers: Awaited<ReturnType<typeof seedCenters>>,
+  memberships: Awaited<ReturnType<typeof seedMemberships>>,
+) {
+  const openBatch = await upsertBatch(tx, 'open', {
+    name: 'qa-open-recruitment',
+    startAt: FIXED.openStart,
+    endAt: FIXED.openEnd,
+    lifecycleStatus: 'PUBLISHED',
+    manualOverride: 'NONE',
+    publishedAt: FIXED.published,
+    actualOpenedAt: FIXED.published,
+  })
+  await upsertBatch(tx, 'paused', {
+    name: 'qa-paused-recruitment',
+    startAt: new Date('2024-01-01T00:00:00.000Z'),
+    endAt: new Date('2024-02-01T00:00:00.000Z'),
+    lifecycleStatus: 'PUBLISHED',
+    manualOverride: 'PAUSED',
+    publishedAt: FIXED.published,
+  })
+  await upsertBatch(tx, 'closed', {
+    name: 'qa-closed-recruitment',
+    startAt: new Date('2025-01-01T00:00:00.000Z'),
+    endAt: new Date('2025-02-01T00:00:00.000Z'),
+    lifecycleStatus: 'CLOSED',
+    manualOverride: 'FORCE_CLOSED',
+    publishedAt: new Date('2025-01-01T00:00:00.000Z'),
+    closedAt: new Date('2025-02-01T00:00:00.000Z'),
+  })
+
+  for (const center of Object.values(centers)) {
+    await tx.recruitmentBatchOpenCenter.upsert({
+      where: { batchId_centerId: { batchId: openBatch.id, centerId: center.id } },
+      update: {},
+      create: { batchId: openBatch.id, centerId: center.id },
+    })
+  }
+  await tx.recruitmentBatchResponsibleAccount.upsert({
+    where: { batchId_accountId: { batchId: openBatch.id, accountId: accounts.centerAdmin.id } },
+    update: {},
+    create: { batchId: openBatch.id, accountId: accounts.centerAdmin.id },
+  })
+
+  const admittedApplication = await upsertApplication(tx, openBatch, people.admitted.id, 'admitted', true)
+  const rejectedApplication = await upsertApplication(tx, openBatch, people.rejected.id, 'rejected', false)
+  const centerOrder = [centers.baize, centers.media, centers.talent] as const
+  const ranks = ['FIRST', 'SECOND', 'THIRD'] as const
+  for (let index = 0; index < ranks.length; index += 1) {
+    await tx.recruitmentApplicationPreference.upsert({
+      where: { applicationId_rank: { applicationId: admittedApplication.id, rank: ranks[index] } },
+      update: { centerId: centerOrder[index].id, centerSnapshot: centerSnapshot(centerOrder[index]) },
+      create: {
+        applicationId: admittedApplication.id,
+        rank: ranks[index],
+        centerId: centerOrder[index].id,
+        centerSnapshot: centerSnapshot(centerOrder[index]),
+      },
+    })
+  }
+  await tx.recruitmentApplicationPreference.upsert({
+    where: { applicationId_rank: { applicationId: rejectedApplication.id, rank: 'FIRST' } },
+    update: { centerId: centers.planning.id, centerSnapshot: centerSnapshot(centers.planning) },
+    create: {
+      applicationId: rejectedApplication.id,
+      rank: 'FIRST',
+      centerId: centers.planning.id,
+      centerSnapshot: centerSnapshot(centers.planning),
+    },
+  })
+  await tx.recruitmentAssessmentBatch.upsert({
+    where: { batchId: openBatch.id },
+    update: { currentRound: 2, status: 'PUBLISHED', publishedAt: FIXED.published },
+    create: { batchId: openBatch.id, currentRound: 2, status: 'PUBLISHED', publishedAt: FIXED.published },
+  })
+  await upsertRound(tx, openBatch.id, admittedApplication.id, 1, 'PASSED', accounts.admin.id)
+  await upsertRound(tx, openBatch.id, admittedApplication.id, 2, 'PASSED', accounts.admin.id)
+  await upsertRound(tx, openBatch.id, rejectedApplication.id, 1, 'FAILED', accounts.admin.id)
+  await tx.recruitmentAdjustmentProposal.upsert({
+    where: { applicationId: admittedApplication.id },
+    update: { targetCenterId: centers.talent.id, suggestedByAccountId: accounts.admin.id },
+    create: {
+      batchId: openBatch.id,
+      applicationId: admittedApplication.id,
+      targetCenterId: centers.talent.id,
+      suggestedByAccountId: accounts.admin.id,
+    },
+  })
+  await tx.recruitmentAdjustmentDecision.upsert({
+    where: { applicationId: admittedApplication.id },
+    update: { decision: 'ADMITTED', targetCenterId: centers.talent.id, decidedByAccountId: accounts.admin.id },
+    create: {
+      batchId: openBatch.id,
+      applicationId: admittedApplication.id,
+      decision: 'ADMITTED',
+      targetCenterId: centers.talent.id,
+      decidedByAccountId: accounts.admin.id,
+    },
+  })
+  const admittedResult = await tx.recruitmentFinalResult.upsert({
+    where: { applicationId: admittedApplication.id },
+    update: {
+      decision: 'ADMITTED',
+      finalCenterId: centers.talent.id,
+      admissionSource: 'ADJUSTMENT',
+      publishedAt: FIXED.published,
+    },
+    create: {
+      batchId: openBatch.id,
+      applicationId: admittedApplication.id,
+      personId: people.admitted.id,
+      decision: 'ADMITTED',
+      finalCenterId: centers.talent.id,
+      admissionSource: 'ADJUSTMENT',
+      publishedAt: FIXED.published,
+    },
+  })
+  await tx.recruitmentFinalResult.upsert({
+    where: { applicationId: rejectedApplication.id },
+    update: { decision: 'NOT_ADMITTED', finalCenterId: null, admissionSource: null, publishedAt: FIXED.published },
+    create: {
+      batchId: openBatch.id,
+      applicationId: rejectedApplication.id,
+      personId: people.rejected.id,
+      decision: 'NOT_ADMITTED',
+      publishedAt: FIXED.published,
+    },
+  })
+  await tx.publicMemberProjection.upsert({
+    where: { personId: people.admitted.id },
+    update: {
+      membershipId: memberships.admitted.id,
+      recruitmentFinalResultId: admittedResult.id,
+      centerId: centers.talent.id,
+      publishedAt: FIXED.published,
+    },
+    create: {
+      personId: people.admitted.id,
+      membershipId: memberships.admitted.id,
+      recruitmentFinalResultId: admittedResult.id,
+      centerId: centers.talent.id,
+      publishedAt: FIXED.published,
+    },
+  })
+}
+
+async function upsertBatch(tx: Prisma.TransactionClient, key: string, data: Prisma.RecruitmentBatchUncheckedCreateInput) {
+  const id = qaUuid(`recruitment-batch-${key}`)
+  return tx.recruitmentBatch.upsert({ where: { id }, update: data, create: { id, ...data } })
+}
+
+async function upsertApplication(
+  tx: Prisma.TransactionClient,
+  batch: { id: string; name: string; version: number },
+  personId: string,
+  key: string,
+  acceptsAdjustment: boolean,
+) {
+  const id = qaUuid(`recruitment-application-${key}`)
+  const data = {
+    batchId: batch.id,
+    personId,
+    contact: `qa-${key}@invalid.example`,
+    acceptsAdjustment,
+    status: 'COMPLETED' as const,
+    batchNameSnapshot: batch.name,
+    batchVersionAtSubmission: batch.version,
+    applicantProfileSnapshot: { marker: `qa-${key}`, synthetic: true },
+    centerConfigurationSnapshot: { marker: 'qa-four-centers', synthetic: true },
+    completedAt: FIXED.published,
+  }
+  const existing = await tx.recruitmentApplication.findUnique({ where: { id } })
+  if (existing) {
+    assertEqual(`application ${key} batch`, existing.batchId, batch.id)
+    assertEqual(`application ${key} person`, existing.personId, personId)
+  }
+  return tx.recruitmentApplication.upsert({ where: { id }, update: data, create: { id, ...data } })
+}
+
+async function upsertRound(
+  tx: Prisma.TransactionClient,
+  batchId: string,
+  applicationId: string,
+  round: number,
+  outcome: 'PASSED' | 'FAILED',
+  accountId: string,
+) {
+  return tx.recruitmentRoundResult.upsert({
+    where: { applicationId_round: { applicationId, round } },
+    update: { outcome, internalNote: 'QA synthetic assessment', enteredByAccountId: accountId },
+    create: { batchId, applicationId, round, outcome, internalNote: 'QA synthetic assessment', enteredByAccountId: accountId },
+  })
+}
+
+async function seedContentShells(tx: Prisma.TransactionClient, accountId: string, centerId: string) {
+  return {
+    flash: await upsertContentShell(tx, 'qa-home-flash', 'FLASH', accountId, null),
+    news: await upsertContentShell(tx, 'qa-home-news', 'ARTICLE', accountId, centerId),
+  }
+}
+
+async function upsertContentShell(
+  tx: Prisma.TransactionClient,
+  slug: string,
+  kind: 'FLASH' | 'ARTICLE',
+  accountId: string,
+  centerId: string | null,
+) {
+  const existing = await tx.contentDocument.findUnique({ where: { slug } })
+  if (existing) assertEqual(`content ${slug} center`, existing.centerId, centerId)
+  return tx.contentDocument.upsert({
+    where: { slug },
+    update: { kind, status: 'PUBLISHED', publishedAt: FIXED.published, publishedByAccountId: accountId },
+    create: {
+      slug,
+      kind,
+      centerId,
+      status: 'PUBLISHED',
+      createdByAccountId: accountId,
+      approvedAt: FIXED.published,
+      approvedByAccountId: accountId,
+      publishedAt: FIXED.published,
+      publishedByAccountId: accountId,
+    },
+  })
+}
+
+async function seedContentRevisions(
+  tx: Prisma.TransactionClient,
+  content: Awaited<ReturnType<typeof seedContentShells>>,
+  accountId: string,
+  mediaAssetId: string,
+) {
+  const flash = await upsertContentRevision(tx, content.flash.id, accountId, {
+    title: 'QA 首页快讯',
+    summary: '合成快讯摘要',
+    blocks: [{ type: 'paragraph', text: 'QA synthetic flash content' }],
+  })
+  const news = await upsertContentRevision(tx, content.news.id, accountId, {
+    title: 'QA 首页新闻',
+    summary: '合成新闻摘要',
+    blocks: [{ type: 'paragraph', text: 'QA synthetic news content' }],
+  })
+  await tx.contentDocument.update({ where: { id: content.flash.id }, data: { workingRevisionId: flash.id, publishedRevisionId: flash.id } })
+  await tx.contentDocument.update({ where: { id: content.news.id }, data: { workingRevisionId: news.id, publishedRevisionId: news.id } })
+  await tx.contentPublishedMediaReference.upsert({
+    where: { revisionId_assetId: { revisionId: news.id, assetId: mediaAssetId } },
+    update: {},
+    create: { revisionId: news.id, assetId: mediaAssetId },
+  })
+  return { flash, news }
+}
+
+async function upsertContentRevision(
+  tx: Prisma.TransactionClient,
+  documentId: string,
+  accountId: string,
+  data: { title: string; summary: string; blocks: Prisma.InputJsonValue },
+) {
+  return tx.contentRevision.upsert({
+    where: { documentId_revisionNumber: { documentId, revisionNumber: 1 } },
+    update: { ...data, publishedBlocks: data.blocks },
+    create: { documentId, revisionNumber: 1, ...data, publishedBlocks: data.blocks, createdByAccountId: accountId },
+  })
+}
+
+async function seedProjectShell(tx: Prisma.TransactionClient, accountId: string, centerId: string) {
+  return upsertPublicationShell(tx.project, 'qa-public-project', centerId, accountId)
+}
+
+async function seedActivityShell(tx: Prisma.TransactionClient, accountId: string, centerId: string) {
+  const activity = await upsertPublicationShell(tx.activity, 'qa-public-activity', centerId, accountId)
+  return tx.activity.update({ where: { id: activity.id }, data: { registrationOpen: true } })
+}
+
+async function seedGalleryShell(tx: Prisma.TransactionClient, accountId: string, centerId: string) {
+  return upsertPublicationShell(tx.gallery, 'qa-public-gallery', centerId, accountId)
+}
+
+async function seedResourceShell(tx: Prisma.TransactionClient, accountId: string, centerId: string) {
+  const existing = await tx.resource.findUnique({ where: { slug: 'qa-member-resource' } })
+  if (existing) assertEqual('resource center', existing.centerId, centerId)
+  return tx.resource.upsert({
+    where: { slug: 'qa-member-resource' },
+    update: {
+      title: 'QA 成员资源',
+      summary: '合成的受限下载资源',
+      kind: 'PDF',
+      format: 'PDF',
+      status: 'PUBLISHED',
+      publishedAt: FIXED.published,
+    },
+    create: {
+      slug: 'qa-member-resource',
+      centerId,
+      title: 'QA 成员资源',
+      summary: '合成的受限下载资源',
+      kind: 'PDF',
+      format: 'PDF',
+      status: 'PUBLISHED',
+      createdByAccountId: accountId,
+      publishedAt: FIXED.published,
+    },
+  })
+}
+
+type PublicationDelegate = {
+  findUnique(args: { where: { slug: string } }): Promise<{ id: string; centerId: string } | null>
+  upsert(args: unknown): Promise<{ id: string; centerId: string }>
+}
+
+async function upsertPublicationShell(
+  delegate: PublicationDelegate,
+  slug: string,
+  centerId: string,
+  accountId: string,
+) {
+  const existing = await delegate.findUnique({ where: { slug } })
+  if (existing) assertEqual(`${slug} center`, existing.centerId, centerId)
+  return delegate.upsert({
+    where: { slug },
+    update: { status: 'PUBLISHED', publishedAt: FIXED.published },
+    create: { slug, centerId, status: 'PUBLISHED', createdByAccountId: accountId, publishedAt: FIXED.published },
+  })
+}
+
+async function seedMedia(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  owners: { contentId: string; projectId: string; activityId: string; galleryId: string; resourceId: string },
+  centers: Awaited<ReturnType<typeof seedCenters>>,
+) {
+  return {
+    content: await upsertMedia(tx, 'content-image', accountId, centers.baize.id, 'IMAGE', 'CONTENT', owners.contentId, 'VISUAL'),
+    project: await upsertMedia(tx, 'project-image', accountId, centers.baize.id, 'IMAGE', 'PROJECT', owners.projectId, 'COVER'),
+    activity: await upsertMedia(tx, 'activity-video', accountId, centers.media.id, 'VIDEO', 'ACTIVITY', owners.activityId, 'DETAIL'),
+    gallery: await upsertMedia(tx, 'gallery-image', accountId, centers.planning.id, 'IMAGE', 'GALLERY', owners.galleryId, 'COVER'),
+    resource: await upsertMedia(tx, 'resource-file-preview', accountId, centers.talent.id, 'IMAGE', 'RESOURCE', owners.resourceId, 'DETAIL'),
+  }
+}
+
+async function upsertMedia(
+  tx: Prisma.TransactionClient,
+  key: string,
+  accountId: string,
+  centerId: string,
+  kind: 'IMAGE' | 'VIDEO',
+  ownerType: 'CONTENT' | 'PROJECT' | 'ACTIVITY' | 'GALLERY' | 'RESOURCE',
+  ownerId: string,
+  role: 'COVER' | 'DETAIL' | 'VISUAL',
+) {
+  const objectKey = `qa-seed/${key}.bin`
+  const checksum = createHash('sha256').update(`qa-synthetic-${key}`).digest('hex')
+  const upload = await tx.upload.upsert({
+    where: { objectKey },
+    update: { status: 'READY', completedAt: FIXED.published },
+    create: {
+      centerId,
+      createdByAccountId: accountId,
+      fileName: `qa-${key}.${kind === 'IMAGE' ? 'png' : 'mp4'}`,
+      declaredMimeType: kind === 'IMAGE' ? 'image/png' : 'video/mp4',
+      declaredByteSize: 1024,
+      checksumSha256: checksum,
+      kind,
+      status: 'READY',
+      objectKey,
+      storageUploadId: `qa-storage-upload-${key}`,
+      expiresAt: FIXED.expired,
+      completedAt: FIXED.published,
+    },
+  })
+  const existingAsset = await tx.mediaAsset.findUnique({ where: { uploadId: upload.id } })
+  if (existingAsset) assertEqual(`media ${key} center`, existingAsset.centerId, centerId)
+  const asset = await tx.mediaAsset.upsert({
+    where: { uploadId: upload.id },
+    update: { status: 'READY' },
+    create: {
+      uploadId: upload.id,
+      centerId,
+      kind,
+      mimeType: kind === 'IMAGE' ? 'image/png' : 'video/mp4',
+      byteSize: 1024,
+      checksumSha256: checksum,
+      objectKey,
+      safeObjectKey: `qa-seed/safe/${key}.bin`,
+      thumbnailObjectKey: `qa-seed/thumb/${key}.jpg`,
+      status: 'READY',
+    },
+  })
+  const existingAttachment = await tx.mediaAttachment.findUnique({ where: { uploadId: upload.id } })
+  if (existingAttachment) {
+    assertEqual(`attachment ${key} asset`, existingAttachment.assetId, asset.id)
+    assertEqual(`attachment ${key} owner`, existingAttachment.ownerId, ownerId)
+  }
+  const attachment = await tx.mediaAttachment.upsert({
+    where: { uploadId: upload.id },
+    update: {
+      title: `QA ${key}`,
+      caption: 'Synthetic QA media metadata; binary object is not seeded.',
+      alt: `QA ${key}`,
+      status: 'READY',
+    },
+    create: {
+      uploadId: upload.id,
+      assetId: asset.id,
+      centerId,
+      ownerType,
+      ownerId,
+      role,
+      kind,
+      title: `QA ${key}`,
+      caption: 'Synthetic QA media metadata; binary object is not seeded.',
+      alt: `QA ${key}`,
+      aspect: kind === 'VIDEO' ? 'WIDE' : 'LANDSCAPE',
+      sortOrder: 0,
+      status: 'READY',
+    },
+  })
+  return { upload, asset, attachment }
+}
+
+async function seedProjectRevision(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+  accountId: string,
+  memberId: string,
+  media: Awaited<ReturnType<typeof upsertMedia>>,
+) {
+  const revision = await tx.projectRevision.upsert({
+    where: { projectId_revisionNumber: { projectId, revisionNumber: 1 } },
+    update: {
+      title: 'QA 公开项目',
+      description: '合成项目详情',
+      coverAttachmentId: media.attachment.id,
+      detailAttachmentIds: [],
+      publicSnapshot: { synthetic: true, slug: 'qa-public-project' },
+    },
+    create: {
+      projectId,
+      revisionNumber: 1,
+      title: 'QA 公开项目',
+      category: 'AI_APPLICATION',
+      year: '2026',
+      description: '合成项目详情',
+      achievement: '用于 QA 路由与关系验证',
+      projectStage: '已发布',
+      challenge: '稳定覆盖公开读取',
+      solution: '确定性 fixture graph',
+      coverAttachmentId: media.attachment.id,
+      detailAttachmentIds: [],
+      publicSnapshot: { synthetic: true, slug: 'qa-public-project' },
+      createdByAccountId: accountId,
+    },
+  })
+  await tx.projectRevisionMember.upsert({
+    where: { revisionId_personId: { revisionId: revision.id, personId: memberId } },
+    update: { sortOrder: 0 },
+    create: { revisionId: revision.id, personId: memberId, sortOrder: 0 },
+  })
+  await tx.projectPublishedMediaReference.upsert({
+    where: { revisionId_assetId: { revisionId: revision.id, assetId: media.asset.id } },
+    update: {},
+    create: { revisionId: revision.id, assetId: media.asset.id },
+  })
+  await tx.project.update({ where: { id: projectId }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
+  return revision
+}
+
+async function seedActivityRevision(
+  tx: Prisma.TransactionClient,
+  activityId: string,
+  accountId: string,
+  media: Awaited<ReturnType<typeof upsertMedia>>,
+) {
+  const revision = await tx.activityRevision.upsert({
+    where: { activityId_revisionNumber: { activityId, revisionNumber: 1 } },
+    update: { title: 'QA 公开活动', detailAttachmentIds: [media.attachment.id] },
+    create: {
+      activityId,
+      revisionNumber: 1,
+      title: 'QA 公开活动',
+      type: 'QA synthetic event',
+      date: '2026-09-01',
+      time: '19:00',
+      location: 'QA 合成会场',
+      summary: '合成活动摘要',
+      content: '合成活动内容',
+      agenda: [{ time: '19:00', item: 'QA 验证' }],
+      registrationEndAt: new Date('2027-01-01T00:00:00.000Z'),
+      detailAttachmentIds: [media.attachment.id],
+      publicSnapshot: { synthetic: true, slug: 'qa-public-activity' },
+      createdByAccountId: accountId,
+    },
+  })
+  await tx.activityPublishedMediaReference.upsert({
+    where: { revisionId_assetId: { revisionId: revision.id, assetId: media.asset.id } },
+    update: {},
+    create: { revisionId: revision.id, assetId: media.asset.id },
+  })
+  await tx.activity.update({ where: { id: activityId }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
+  return revision
+}
+
+async function seedGalleryRevision(
+  tx: Prisma.TransactionClient,
+  galleryId: string,
+  accountId: string,
+  media: Awaited<ReturnType<typeof upsertMedia>>,
+) {
+  const revision = await tx.galleryRevision.upsert({
+    where: { galleryId_revisionNumber: { galleryId, revisionNumber: 1 } },
+    update: { title: 'QA 公开图库', coverAttachmentId: media.attachment.id, detailAttachmentIds: [] },
+    create: {
+      galleryId,
+      revisionNumber: 1,
+      title: 'QA 公开图库',
+      category: 'event_documentary',
+      year: '2026',
+      description: '合成图库详情',
+      team: 'QA 团队',
+      coverAttachmentId: media.attachment.id,
+      detailAttachmentIds: [],
+      publicSnapshot: { synthetic: true, slug: 'qa-public-gallery' },
+      createdByAccountId: accountId,
+    },
+  })
+  await tx.galleryPublishedMediaReference.upsert({
+    where: { revisionId_assetId: { revisionId: revision.id, assetId: media.asset.id } },
+    update: {},
+    create: { revisionId: revision.id, assetId: media.asset.id },
+  })
+  await tx.gallery.update({ where: { id: galleryId }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
+  return revision
+}
+
+async function seedResourceVersion(
+  tx: Prisma.TransactionClient,
+  resourceId: string,
+  accountId: string,
+  attachmentId: string,
+) {
+  const version = await tx.resourceVersion.upsert({
+    where: { resourceId_revisionNumber: { resourceId, revisionNumber: 1 } },
+    update: { content: 'QA restricted synthetic resource', access: 'MEMBER', availability: 'AVAILABLE', attachmentId },
+    create: {
+      resourceId,
+      revisionNumber: 1,
+      versionLabel: 'qa-v1',
+      content: 'QA restricted synthetic resource',
+      access: 'MEMBER',
+      availability: 'AVAILABLE',
+      attachmentId,
+      publicSnapshot: { synthetic: true, access: 'MEMBER' },
+      createdByAccountId: accountId,
+    },
+  })
+  await tx.resource.update({ where: { id: resourceId }, data: { workingVersionId: version.id, publishedVersionId: version.id } })
+  return version
+}
+
+async function seedActivityRegistration(tx: Prisma.TransactionClient, activityId: string, accountId: string) {
+  await tx.activityRegistration.upsert({
+    where: { activityId_accountId: { activityId, accountId } },
+    update: { status: 'REGISTERED', cancelledAt: null },
+    create: { activityId, accountId, status: 'REGISTERED' },
+  })
+}
+
+async function seedHelp(tx: Prisma.TransactionClient, accountId: string) {
+  const document = await tx.helpDocument.upsert({
+    where: { slug: 'qa-getting-started' },
+    update: { status: 'PUBLISHED', publishedAt: FIXED.published },
+    create: {
+      slug: 'qa-getting-started',
+      status: 'PUBLISHED',
+      createdByAccountId: accountId,
+      publishedAt: FIXED.published,
+    },
+  })
+  const revision = await tx.helpRevision.upsert({
+    where: { documentId_revisionNumber: { documentId: document.id, revisionNumber: 1 } },
+    update: { title: 'QA 帮助', summary: '合成帮助摘要', body: 'QA synthetic help body.' },
+    create: {
+      documentId: document.id,
+      revisionNumber: 1,
+      title: 'QA 帮助',
+      summary: '合成帮助摘要',
+      body: 'QA synthetic help body.',
+      createdByAccountId: accountId,
+    },
+  })
+  await tx.helpDocument.update({ where: { id: document.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
+}
+
+async function seedHonorsGrowthAndRecycle(
+  tx: Prisma.TransactionClient,
+  people: Awaited<ReturnType<typeof seedPeople>>,
+  accounts: Awaited<ReturnType<typeof seedAccounts>>,
+  centers: Awaited<ReturnType<typeof seedCenters>>,
+) {
+  await tx.honor.upsert({
+    where: { publicId: 'qa-approved-honor' },
+    update: { status: 'APPROVED', publicConsent: true, deletedAt: null },
+    create: {
+      publicId: 'qa-approved-honor',
+      personId: people.core.id,
+      centerId: centers.baize.id,
+      title: 'QA 已批准荣誉',
+      type: 'SYNTHETIC',
+      description: '仅用于 hsd_test 验证。',
+      awardedAt: new Date('2026-05-01T00:00:00.000Z'),
+      awardedDatePrecision: 'MONTH',
+      proofReference: 'qa-proof-reference',
+      publicConsent: true,
+      status: 'APPROVED',
+      reviewedByAccountId: accounts.admin.id,
+      reviewedAt: FIXED.published,
+    },
+  })
+  await tx.honor.upsert({
+    where: { publicId: 'qa-recycled-honor' },
+    update: { deletedAt: FIXED.published, deletedByAccountId: accounts.admin.id },
+    create: {
+      publicId: 'qa-recycled-honor',
+      personId: people.member.id,
+      centerId: centers.planning.id,
+      title: 'QA 回收站荣誉',
+      type: 'SYNTHETIC',
+      description: '仅用于软删除页面验证。',
+      awardedAt: new Date('2025-01-01T00:00:00.000Z'),
+      awardedDatePrecision: 'YEAR',
+      proofReference: 'qa-recycle-proof-reference',
+      publicConsent: false,
+      status: 'APPROVED',
+      reviewedByAccountId: accounts.admin.id,
+      reviewedAt: FIXED.published,
+      deletedAt: FIXED.published,
+      deletedByAccountId: accounts.admin.id,
+    },
+  })
+  await tx.growthRecord.upsert({
+    where: { id: qaUuid('growth-record') },
+    update: { reflection: 'QA synthetic growth reflection.' },
+    create: {
+      id: qaUuid('growth-record'),
+      personId: people.member.id,
+      title: 'QA 成长记录',
+      category: 'SYNTHETIC',
+      reflection: 'QA synthetic growth reflection.',
+      occurredOn: new Date('2026-04-01T00:00:00.000Z'),
+    },
+  })
+}
+
+async function seedImportAndOutbox(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  contentDocumentId: string,
+  attachmentId: string,
+) {
+  const batch = await tx.mediaImportBatch.upsert({
+    where: { batchKey: 'qa-media-import-v1' },
+    update: { status: 'COMPLETED', itemCount: 1, completedCount: 1, failedCount: 0, completedAt: FIXED.published },
+    create: {
+      batchKey: 'qa-media-import-v1',
+      manifestSha256: createHash('sha256').update('qa-media-import-v1').digest('hex'),
+      status: 'COMPLETED',
+      createdByAccountId: accountId,
+      itemCount: 1,
+      completedCount: 1,
+      failedCount: 0,
+      startedAt: FIXED.past,
+      completedAt: FIXED.published,
+    },
+  })
+  await tx.mediaImportItem.upsert({
+    where: { stableKey: 'qa-media-import-item-v1' },
+    update: { batchId: batch.id, attachmentId, status: 'PUBLISHED', attemptCount: 1 },
+    create: {
+      batchId: batch.id,
+      stableKey: 'qa-media-import-item-v1',
+      module: 'gallery',
+      directory: 'qa-synthetic',
+      role: 'cover',
+      sourcePath: 'qa-synthetic/gallery-cover.png',
+      sourceSha256: createHash('sha256').update('qa-gallery-cover').digest('hex'),
+      contentStableKey: 'qa-public-gallery',
+      attachmentId,
+      status: 'PUBLISHED',
+      attemptCount: 1,
+    },
+  })
+  const event = await tx.outboxEvent.upsert({
+    where: {
+      sourceDomain_sourceId_eventType_sourceVersion: {
+        sourceDomain: 'qa-content',
+        sourceId: 'qa-home-news',
+        eventType: 'qa.content.published',
+        sourceVersion: 1,
+      },
+    },
+    update: { payload: { synthetic: true, slug: 'qa-home-news' }, processedAt: FIXED.published, lastError: null },
+    create: {
+      sourceDomain: 'qa-content',
+      sourceId: 'qa-home-news',
+      eventType: 'qa.content.published',
+      sourceVersion: 1,
+      payload: { synthetic: true, slug: 'qa-home-news' },
+      processedAt: FIXED.published,
+      requestId: 'qa-outbox-request-v1',
+    },
+  })
+  await tx.automationReceipt.upsert({
+    where: { eventId: event.id },
+    update: { handler: 'qa-fixture-handler', outcome: 'CREATED', contentDocumentId, diagnostic: 'synthetic' },
+    create: {
+      eventId: event.id,
+      handler: 'qa-fixture-handler',
+      outcome: 'CREATED',
+      contentDocumentId,
+      diagnostic: 'synthetic',
+      processedAt: FIXED.published,
+    },
+  })
+}
+
+async function seedPortal(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  sources: {
+    flashId: string
+    newsId: string
+    projectId: string
+    activityId: string
+    galleryId: string
+    resourceId: string
+    mediaAssetId: string
+  },
+) {
+  const revisionId = qaUuid('portal-configuration-revision')
+  const existingDocument = await tx.portalConfigurationDocument.findUnique({ where: { key: 'global' } })
+  if (existingDocument?.workingRevisionId && existingDocument.workingRevisionId !== revisionId) {
+    throw new Error('QA relationship conflict for global portal working revision; refusing to replace non-QA configuration')
+  }
+  const document = await tx.portalConfigurationDocument.upsert({
+    where: { key: 'global' },
+    update: {},
+    create: { key: 'global' },
+  })
+  const existingRevision = await tx.portalConfigurationRevision.findUnique({ where: { id: revisionId } })
+  if (existingRevision) assertEqual('portal revision document', existingRevision.documentId, document.key)
+  const revision = await tx.portalConfigurationRevision.upsert({
+    where: { id: revisionId },
+    update: { visuals: { synthetic: true }, publishedVisuals: { synthetic: true } },
+    create: {
+      id: revisionId,
+      documentId: document.key,
+      revisionNumber: 9001,
+      createdByAccountId: accountId,
+      visuals: { synthetic: true },
+      publishedVisuals: { synthetic: true },
+    },
+  })
+  const entries = [
+    ['FLASH', 'FLASH', sources.flashId],
+    ['NEWS', 'ARTICLE', sources.newsId],
+    ['PROJECTS', 'PROJECT', sources.projectId],
+    ['ACTIVITIES', 'ACTIVITY', sources.activityId],
+    ['GALLERY', 'GALLERY', sources.galleryId],
+    ['RESOURCES', 'RESOURCE', sources.resourceId],
+  ] as const
+  for (const [slot, entityType, sourceId] of entries) {
+    await tx.portalConfigurationEntry.upsert({
+      where: { revisionId_slot_position: { revisionId: revision.id, slot, position: 1 } },
+      update: { entityType, sourceId },
+      create: { revisionId: revision.id, slot, position: 1, entityType, sourceId },
+    })
+  }
+  await tx.portalConfigurationDocument.update({ where: { key: document.key }, data: { workingRevisionId: revision.id } })
+  const existingPublication = await tx.portalPublication.findUnique({ where: { key: 'global' } })
+  if (existingPublication) assertEqual('portal publication revision', existingPublication.revisionId, revision.id)
+  await tx.portalPublication.upsert({
+    where: { key: 'global' },
+    update: { revisionId: revision.id, publishedByAccountId: accountId, publishedAt: FIXED.published },
+    create: { key: 'global', revisionId: revision.id, publishedByAccountId: accountId, publishedAt: FIXED.published },
+  })
+  await tx.portalPublishedMediaReference.upsert({
+    where: { revisionId_assetId: { revisionId: revision.id, assetId: sources.mediaAssetId } },
+    update: {},
+    create: { revisionId: revision.id, assetId: sources.mediaAssetId },
+  })
+}
+
+async function seedProjectPosition(tx: Prisma.TransactionClient, personId: string, projectId: string, accountId: string) {
+  await upsertPosition(tx, 'qa-project-lead', {
+    personId,
+    type: 'PROJECT_LEAD',
+    centerId: null,
+    projectId,
+    appointedByAccountId: accountId,
+  })
+}
+
+async function upsertPosition(
+  tx: Prisma.TransactionClient,
+  key: string,
+  data: {
+    personId: string
+    type: 'ALLIANCE_OWNER' | 'CENTER_MINISTER' | 'PROJECT_LEAD'
+    centerId: string | null
+    projectId: string | null
+    appointedByAccountId: string
+  },
+) {
+  const id = qaUuid(`organization-position-${key}`)
+  const existing = await tx.organizationPosition.findUnique({ where: { id } })
+  if (existing) {
+    assertEqual(`position ${key} person`, existing.personId, data.personId)
+    assertEqual(`position ${key} center`, existing.centerId, data.centerId)
+    assertEqual(`position ${key} project`, existing.projectId, data.projectId)
+  }
+  return tx.organizationPosition.upsert({
+    where: { id },
+    update: { reason: 'QA synthetic position', revokedAt: null, revokedByAccountId: null },
+    create: { id, ...data, reason: 'QA synthetic position', appointedAt: FIXED.past },
+  })
+}
+
+function centerSnapshot(center: { id: string; slug: string; name: string }) {
+  return { id: center.id, slug: center.slug, name: center.name, synthetic: true }
+}
+
+function qaUuid(key: string): string {
+  const hex = createHash('sha256').update(`hsd-qa-seed-v1:${key}`).digest('hex').slice(0, 32).split('')
+  hex[12] = '4'
+  hex[16] = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16)
+  return `${hex.slice(0, 8).join('')}-${hex.slice(8, 12).join('')}-${hex.slice(12, 16).join('')}-${hex.slice(16, 20).join('')}-${hex.slice(20).join('')}`
+}
+
+function assertEqual(label: string, actual: unknown, expected: unknown): void {
+  if (actual !== expected) {
+    throw new Error(`QA relationship conflict for ${label}; refusing to modify the existing record`)
+  }
+}
+
+export type QaSeedPrismaClient = PrismaClient
