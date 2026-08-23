@@ -1,22 +1,22 @@
 # QA data coverage
 
-The QA seed is an additive, deterministic fixture graph for full-system page and API checks. It is separate from `db:seed`; run it with `pnpm run db:seed:qa` only after setting `QA_SEED_CONFIRMED=true` and targeting the PostgreSQL database named exactly `hsd_test`.
+The QA seed is an additive, deterministic fixture graph for full-system page and API checks. It is separate from `db:seed`; run it with `pnpm run db:seed:qa` only after setting the exact opt-in `ALLOW_TEST_SEED=true` and targeting the PostgreSQL database named exactly `hsd_test`.
 
 ## Safety boundary
 
-- The command refuses missing confirmation, any database other than `hsd_test`, a missing current schema, or an unfinished Prisma migration before starting a write transaction.
+- The command refuses any opt-in other than the exact string `ALLOW_TEST_SEED=true`, any database other than `hsd_test`, or any missing, extra, unfinished, rolled-back, or checksum-drifted local Prisma migration before starting a write transaction.
 - All writes happen in one transaction. A conflicting immutable relationship on an existing QA-owned record aborts and rolls back the complete run.
 - The seed never uses `deleteMany`, reset, DROP, truncate, or an empty-database assumption. It incrementally upserts only stable QA slugs, usernames, business markers, composite keys under QA parents, or deterministic UUIDs owned by this fixture.
-- Existing non-QA records are neither deleted nor enumerated for modification. Re-running the command produces the same relationship graph.
+- Existing non-QA records are neither deleted nor enumerated for modification. A non-QA recruitment window overlap or a portal singleton without complete QA ownership proof aborts the transaction.
 - Every person and content value is synthetic. Accounts use stable QA usernames, but their initial password material is randomly generated, hashed, and never printed; use the normal administrative reset flow if interactive login is required. Sessions, cookies, CSRF values, and public token literals are not seeded.
 
 ## Stable QA markers
 
-The principal markers are `qa-owner`, `qa-admin`, `qa-center-admin`, `qa-member`, the four `qa-*-development`/center slugs, `qa-open-recruitment`, `qa-home-flash`, `qa-home-news`, `qa-public-project`, `qa-public-activity`, `qa-public-gallery`, `qa-member-resource`, and `qa-getting-started`. Database-generated public tokens remain opaque: tests discover them from routed records and must never assume a fixed literal. Portal documents/publications are schema-constrained singletons named `global`; the seed therefore owns a deterministic QA revision under that singleton and refuses to replace any different existing working or published revision.
+The principal markers are `qa-owner`, `qa-admin`, `qa-center-admin`, `qa-member`, the four `qa-*-development`/center slugs, `qa-open-recruitment`, `qa-home-flash`, `qa-home-news`, `qa-public-project`, `qa-public-activity`, `qa-public-gallery`, `qa-public-resource`, `qa-member-resource`, and `qa-getting-started`. Database-generated public tokens remain opaque: tests discover them from routed records and must never assume a fixed literal. Portal documents/publications are schema-constrained singletons named `global`; the seed locks the document and proves QA ownership from both revision creators, the publisher, and every QA source before creating a new versioned revision and claiming it with compare-and-swap.
 
 ## Module manifest
 
-`src/prisma/qa-coverage.ts` is the authoritative manifest. Its validator derives local Nest module imports from `src/app.module.ts`; a new business or support module without an explicit manifest entry fails validation.
+`src/prisma/qa-coverage.ts` is the authoritative manifest. Its TypeScript-AST validator derives only local bindings actually used by the `AppModule` imports array; a new business or support module without an explicit manifest entry fails validation. Every entry includes a unique stable fixture or behavior probe ID in addition to its human-readable evidence.
 
 Fixture-backed modules cover authentication identities, members, admin scope, organization positions, homepage derivations, recruitment and assessments, four centers, imports, content, portal slots/publication, dashboard source data, outbox receipts, media, uploads, projects, activities, registrations, galleries, resources, honors, growth, help, and recycle-bin soft deletion.
 
@@ -28,4 +28,4 @@ The metadata deliberately points at synthetic `qa-seed/` object keys without cre
 
 ## Verification
 
-Run `pnpm run test:qa-seed` for the disposable-PostgreSQL integration test. It executes the seed twice, compares stable summaries, and verifies relationship-rich reads for a public project and a center-scoped administrator rather than relying only on table row counts. The normal `pnpm test`, `pnpm run db:verify:fresh`, and `pnpm run build` gates remain required.
+Run `pnpm run test:qa-seed` for the disposable-PostgreSQL integration test. It preserves pre-existing non-QA sentinels, exercises real project/activity/gallery/resource/portal/media service reads, and verifies immutable-conflict and portal-ownership rollback plus versioned portal CAS. The normal `pnpm test`, `pnpm run db:verify:fresh`, and `pnpm run build` gates remain required.
