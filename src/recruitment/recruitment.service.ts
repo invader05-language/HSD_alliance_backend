@@ -136,12 +136,10 @@ export class RecruitmentService {
 
   async getMyApplication(actor: RecruitmentActor, batchId: string, now = new Date()) {
     await this.assertReadableApplicant(actor)
-    const batch = await this.prisma.recruitmentBatch.findUnique({ where: { id: batchId } })
-    if (!batch) {
-      throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
-    }
+    const batch = await this.findApplicationBatch(this.prisma, batchId)
+    const internalBatchId = batch.id
     const application = await this.prisma.recruitmentApplication.findUnique({
-      where: { batchId_personId: { batchId, personId: actor.personId } },
+      where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
       include: applicationInclude,
     })
     return { application: application ? this.toMyApplication(application, now) : null }
@@ -220,9 +218,10 @@ export class RecruitmentService {
       await this.lockBatchConfiguration(tx)
       const person = await this.assertLiveApplicant(tx, actor)
       const batch = await this.lockApplicationBatch(tx, batchId)
-      await this.lockOwnApplication(tx, batchId, actor.personId)
+      const internalBatchId = batch.id
+      await this.lockOwnApplication(tx, internalBatchId, actor.personId)
       const application = await tx.recruitmentApplication.findUnique({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         include: applicationInclude,
       })
       if (!application) {
@@ -237,7 +236,7 @@ export class RecruitmentService {
       const prepared = await this.prepareApplicationInput(tx, batch, person, input)
       const wasWithdrawn = application.status === 'WITHDRAWN'
       const updated = await tx.recruitmentApplication.update({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         data: {
           contact: input.contact,
           baizeDirection: input.baizeDirection ?? null,
@@ -283,9 +282,10 @@ export class RecruitmentService {
       await this.lockBatchConfiguration(tx)
       await this.assertLiveApplicant(tx, actor)
       const batch = await this.lockApplicationBatch(tx, batchId)
-      await this.lockOwnApplication(tx, batchId, actor.personId)
+      const internalBatchId = batch.id
+      await this.lockOwnApplication(tx, internalBatchId, actor.personId)
       const application = await tx.recruitmentApplication.findUnique({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         include: applicationInclude,
       })
       if (!application) {
@@ -301,7 +301,7 @@ export class RecruitmentService {
       this.assertApplicationVersion(application.version, input.expectedVersion)
 
       const updated = await tx.recruitmentApplication.update({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         data: {
           status: 'WITHDRAWN',
           withdrawnAt: now,
@@ -654,18 +654,26 @@ export class RecruitmentService {
     tx: Prisma.TransactionClient,
     batchId: string,
   ): Promise<ApplicationBatchAggregate> {
-    const identifier = batchId.trim()
-    const batchIdentity = UUID_PATTERN.test(identifier)
-      ? await tx.recruitmentBatch.findUnique({ where: { id: identifier }, select: { id: true } })
-      : await tx.recruitmentBatch.findUnique({ where: { publicToken: identifier }, select: { id: true } })
-    if (!batchIdentity) {
-      throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
-    }
+    const batchIdentity = await this.findApplicationBatch(tx, batchId)
     await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchIdentity.id}::uuid FOR UPDATE`
     const batch = await tx.recruitmentBatch.findUnique({
       where: { id: batchIdentity.id },
       include: applicationBatchInclude,
     })
+    if (!batch) {
+      throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
+    }
+    return batch
+  }
+
+  private async findApplicationBatch(
+    writer: BatchWriter,
+    batchId: string,
+  ): Promise<{ id: string }> {
+    const identifier = batchId.trim()
+    const batch = UUID_PATTERN.test(identifier)
+      ? await writer.recruitmentBatch.findUnique({ where: { id: identifier }, select: { id: true } })
+      : await writer.recruitmentBatch.findUnique({ where: { publicToken: identifier }, select: { id: true } })
     if (!batch) {
       throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
     }

@@ -42,7 +42,7 @@ export class RecruitmentMemberController {
   @ApiOkResponse({ type: MyRecruitmentApplicationEnvelopeDto })
   myApplication(
     @CurrentAccount() account: AuthenticatedAccount,
-    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Param('batchId') batchId: string,
     @Req() request: FastifyRequest,
   ) {
     return this.recruitment.getMyApplication(this.actor(account, request), batchId, new Date())
@@ -67,7 +67,7 @@ export class RecruitmentMemberController {
   @ApiOkResponse({ type: MyRecruitmentApplicationResponseDto })
   update(
     @CurrentAccount() account: AuthenticatedAccount,
-    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Param('batchId') batchId: string,
     @Param('applicationId', ParseUUIDPipe) applicationId: string,
     @Body() input: UpdateApplicationDto,
     @Req() request: FastifyRequest,
@@ -88,7 +88,7 @@ export class RecruitmentMemberController {
   @ApiOkResponse({ type: MyRecruitmentApplicationResponseDto })
   withdraw(
     @CurrentAccount() account: AuthenticatedAccount,
-    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Param('batchId') batchId: string,
     @Param('applicationId', ParseUUIDPipe) applicationId: string,
     @Body() input: WithdrawApplicationDto,
     @Req() request: FastifyRequest,

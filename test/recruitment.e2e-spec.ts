@@ -1133,6 +1133,55 @@ describe('recruitment batch administration', () => {
     ])
   })
 
+  it('uses the public batch token for the complete member application lifecycle', async () => {
+    const context = await seedApplicationContext()
+    const discovery = await app.inject({ method: 'GET', url: '/api/v1/recruitment/current' })
+    const publicBatchToken = discovery.json().batch.id as string
+
+    const submitted = await submitApplication(
+      context.memberHeaders,
+      publicBatchToken,
+      applicationPayload(context.centers.media.id),
+    )
+    const read = await app.inject({
+      method: 'GET',
+      url: `/api/v1/recruitment/batches/${publicBatchToken}/my-application`,
+      headers: { cookie: context.memberHeaders.cookie },
+    })
+    const edited = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/recruitment/batches/${publicBatchToken}/applications/${submitted.json().id}`,
+      headers: { ...context.memberHeaders, 'x-request-id': 'public-token-application-edit' },
+      payload: {
+        expectedVersion: 1,
+        ...applicationPayload(context.centers.planning.id),
+      },
+    })
+    const withdrawn = await app.inject({
+      method: 'POST',
+      url: `/api/v1/recruitment/batches/${publicBatchToken}/applications/${submitted.json().id}/withdraw`,
+      headers: { ...context.memberHeaders, 'x-request-id': 'public-token-application-withdraw' },
+      payload: { expectedVersion: 2 },
+    })
+    const afterWithdraw = await app.inject({
+      method: 'GET',
+      url: `/api/v1/recruitment/batches/${publicBatchToken}/my-application`,
+      headers: { cookie: context.memberHeaders.cookie },
+    })
+
+    expect(submitted.statusCode, submitted.body).toBe(201)
+    expect(read.statusCode, read.body).toBe(200)
+    expect(read.json()).toMatchObject({ application: { id: submitted.json().id, status: 'SUBMITTED', version: 1 } })
+    expect(edited.statusCode, edited.body).toBe(200)
+    expect(edited.json()).toMatchObject({ id: submitted.json().id, status: 'SUBMITTED', version: 2 })
+    expect(withdrawn.statusCode, withdrawn.body).toBe(200)
+    expect(withdrawn.json()).toMatchObject({ id: submitted.json().id, status: 'WITHDRAWN', version: 3 })
+    expect(afterWithdraw.statusCode, afterWithdraw.body).toBe(200)
+    expect(afterWithdraw.json()).toMatchObject({
+      application: { id: submitted.json().id, status: 'WITHDRAWN', version: 3 },
+    })
+  })
+
   it('binds submission to the same deterministic current batch returned by discovery', async () => {
     const context = await seedApplicationContext()
     const corruptedSecondOpen = await prisma.recruitmentBatch.create({
