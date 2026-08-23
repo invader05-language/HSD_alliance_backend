@@ -203,6 +203,33 @@ describe.skipIf(!testDatabaseUrl).sequential('QA fixture graph integration', () 
       const first = await runQaSeed(prisma, environment)
       const firstIdentitySnapshot = await qaIdentitySnapshot(prisma)
       const firstGraphSnapshot = await qaFullGraphSnapshot(prisma)
+      expect(firstGraphSnapshot.coreMemberRelations).toHaveLength(1)
+      expect(firstGraphSnapshot.centerLeaderships).toHaveLength(1)
+      expect(firstGraphSnapshot.organizationPositions).toHaveLength(3)
+      expect(firstGraphSnapshot.publicMemberProjections).toHaveLength(2)
+      expect(firstGraphSnapshot.auditEvents).toHaveLength(1)
+      expect(firstGraphSnapshot.recruitmentAssessments).toHaveLength(1)
+      expect(firstGraphSnapshot.adjustmentProposals).toHaveLength(1)
+      expect(firstGraphSnapshot.adjustmentDecisions).toHaveLength(1)
+      expect(firstGraphSnapshot.finalResults).toHaveLength(2)
+      expect(firstGraphSnapshot.contentMediaReferences).toHaveLength(1)
+      expect(firstGraphSnapshot.adjustmentProposals[0].batchId)
+        .toBe(firstGraphSnapshot.recruitmentAssessments[0].batchId)
+      expect(firstGraphSnapshot.adjustmentDecisions[0].applicationId)
+        .toBe(firstGraphSnapshot.adjustmentProposals[0].applicationId)
+      expect(firstGraphSnapshot.finalResults.map((result) => result.applicationId))
+        .toContain(firstGraphSnapshot.adjustmentDecisions[0].applicationId)
+      const coreMember = await prisma.coreMemberRelation.findFirstOrThrow({
+        where: { person: { studentId: 'qa-core-0001' } },
+      })
+      let driftedGraphSnapshot: Awaited<ReturnType<typeof qaFullGraphSnapshot>>
+      await prisma.coreMemberRelation.update({ where: { id: coreMember.id }, data: { sortOrder: 11 } })
+      try {
+        driftedGraphSnapshot = await qaFullGraphSnapshot(prisma)
+      } finally {
+        await prisma.coreMemberRelation.update({ where: { id: coreMember.id }, data: { sortOrder: coreMember.sortOrder } })
+      }
+      expect(driftedGraphSnapshot).not.toEqual(firstGraphSnapshot)
       const second = await runQaSeed(prisma, environment)
       const secondIdentitySnapshot = await qaIdentitySnapshot(prisma)
       const secondGraphSnapshot = await qaFullGraphSnapshot(prisma)
@@ -574,8 +601,10 @@ async function qaIdentitySnapshot(prisma: PrismaClient) {
 
 async function qaFullGraphSnapshot(prisma: PrismaClient) {
   const [
-    identity, accounts, memberships, batches, content, projects, activities, galleries, resources,
-    media, imports, outbox, help, growth, portalDocument, portalPublication, portalRevisions,
+    identity, accounts, memberships, coreMemberRelations, centerLeaderships, organizationPositions,
+    publicMemberProjections, auditEvents, batches, recruitmentAssessments, adjustmentProposals,
+    adjustmentDecisions, finalResults, content, contentMediaReferences, projects, activities, galleries,
+    resources, media, imports, outbox, help, growth, portalDocument, portalPublication, portalRevisions,
   ] = await Promise.all([
     qaIdentitySnapshot(prisma),
     prisma.account.findMany({
@@ -587,6 +616,46 @@ async function qaFullGraphSnapshot(prisma: PrismaClient) {
       where: { person: { studentId: { startsWith: 'qa-' } } },
       select: { id: true, personId: true, centerId: true, duty: true, source: true, endedAt: true },
       orderBy: { personId: 'asc' },
+    }),
+    prisma.coreMemberRelation.findMany({
+      where: { person: { studentId: { startsWith: 'qa-' } } },
+      select: {
+        id: true, personId: true, roleTitle: true, sortOrder: true, version: true,
+        retiredAt: true, createdByAccountId: true,
+      },
+      orderBy: { personId: 'asc' },
+    }),
+    prisma.centerLeadership.findMany({
+      where: { center: { slug: { startsWith: 'qa-' } } },
+      select: { id: true, centerId: true, personId: true, appointedByAccountId: true },
+      orderBy: { centerId: 'asc' },
+    }),
+    prisma.organizationPosition.findMany({
+      where: {
+        person: { studentId: { startsWith: 'qa-' } },
+        appointedBy: { username: 'qa-owner' },
+      },
+      select: {
+        id: true, personId: true, type: true, centerId: true, projectId: true, version: true,
+        appointedByAccountId: true, revokedByAccountId: true, revokedAt: true, reason: true,
+      },
+      orderBy: { id: 'asc' },
+    }),
+    prisma.publicMemberProjection.findMany({
+      where: { person: { studentId: { startsWith: 'qa-' } } },
+      select: {
+        id: true, publicId: true, publicToken: true, personId: true, membershipId: true,
+        recruitmentFinalResultId: true, centerId: true, publishedAt: true,
+      },
+      orderBy: { personId: 'asc' },
+    }),
+    prisma.auditEvent.findMany({
+      where: { requestId: 'qa-seed-request-v1', targetId: 'qa-fixture-v1' },
+      select: {
+        id: true, actorAccountId: true, actorType: true, action: true, targetType: true,
+        targetId: true, before: true, after: true, reason: true, requestId: true,
+      },
+      orderBy: { id: 'asc' },
     }),
     prisma.recruitmentBatch.findMany({
       where: { name: { startsWith: 'qa-' } },
@@ -605,6 +674,35 @@ async function qaFullGraphSnapshot(prisma: PrismaClient) {
       },
       orderBy: { name: 'asc' },
     }),
+    prisma.recruitmentAssessmentBatch.findMany({
+      where: { batch: { name: { startsWith: 'qa-' } } },
+      select: { batchId: true, currentRound: true, status: true, version: true, publishedAt: true },
+      orderBy: { batchId: 'asc' },
+    }),
+    prisma.recruitmentAdjustmentProposal.findMany({
+      where: { application: { batch: { name: { startsWith: 'qa-' } } } },
+      select: {
+        id: true, batchId: true, applicationId: true, targetCenterId: true,
+        suggestedByAccountId: true,
+      },
+      orderBy: { id: 'asc' },
+    }),
+    prisma.recruitmentAdjustmentDecision.findMany({
+      where: { application: { batch: { name: { startsWith: 'qa-' } } } },
+      select: {
+        id: true, batchId: true, applicationId: true, decision: true,
+        targetCenterId: true, decidedByAccountId: true,
+      },
+      orderBy: { id: 'asc' },
+    }),
+    prisma.recruitmentFinalResult.findMany({
+      where: { application: { batch: { name: { startsWith: 'qa-' } } } },
+      select: {
+        id: true, batchId: true, applicationId: true, personId: true, decision: true,
+        finalCenterId: true, admissionSource: true, publishedAt: true,
+      },
+      orderBy: { applicationId: 'asc' },
+    }),
     prisma.contentDocument.findMany({
       where: { slug: { startsWith: 'qa-' } },
       select: {
@@ -612,6 +710,11 @@ async function qaFullGraphSnapshot(prisma: PrismaClient) {
         revisions: { select: { id: true, revisionNumber: true, createdByAccountId: true }, orderBy: { revisionNumber: 'asc' } },
       },
       orderBy: { slug: 'asc' },
+    }),
+    prisma.contentPublishedMediaReference.findMany({
+      where: { revision: { document: { slug: { startsWith: 'qa-' } } } },
+      select: { revisionId: true, assetId: true },
+      orderBy: [{ revisionId: 'asc' }, { assetId: 'asc' }],
     }),
     prisma.project.findMany({
       where: { slug: { startsWith: 'qa-' } },
@@ -695,8 +798,10 @@ async function qaFullGraphSnapshot(prisma: PrismaClient) {
     }),
   ])
   return {
-    identity, accounts, memberships, batches, content, projects, activities, galleries, resources,
-    media, imports, outbox, help, growth, portalDocument, portalPublication, portalRevisions,
+    identity, accounts, memberships, coreMemberRelations, centerLeaderships, organizationPositions,
+    publicMemberProjections, auditEvents, batches, recruitmentAssessments, adjustmentProposals,
+    adjustmentDecisions, finalResults, content, contentMediaReferences, projects, activities, galleries,
+    resources, media, imports, outbox, help, growth, portalDocument, portalPublication, portalRevisions,
   }
 }
 
