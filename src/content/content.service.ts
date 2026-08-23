@@ -4,11 +4,13 @@ import { AuditService } from '../audit/audit.service'
 import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
 import { MediaService } from '../media/media.service'
-import { toAdminContent, toPublicContent } from './content.mapper'
+import { RECRUITMENT_AUTOMATION_ACTOR_ID } from './content.constants'
+import { toAdminContent, toAdminContentActor, toAdminContentSummary, toPublicContent } from './content.mapper'
 import type { ContentCommandDto, PublishContentDto } from './dto/content-command.dto'
 import type { ContentKindInput, CreateContentDto } from './dto/create-content.dto'
 import type { ReasonedContentCommandDto } from './dto/content-command.dto'
 import type { UpdateContentDto } from './dto/update-content.dto'
+import type { ListAdminContentDto } from './dto/list-admin-content.dto'
 
 interface MutationActor { id: string; requestId: string }
 interface SystemContentDraftActor extends MutationActor {
@@ -32,7 +34,7 @@ const prismaKind: Record<ContentKindInput, ContentKind> = {
   notice: ContentKind.NOTICE,
 }
 
-export const RECRUITMENT_AUTOMATION_ACTOR_ID = '00000000-0000-4000-8000-000000000054'
+export { RECRUITMENT_AUTOMATION_ACTOR_ID } from './content.constants'
 
 @Injectable()
 export class ContentService {
@@ -106,10 +108,10 @@ export class ContentService {
       const saved = await tx.contentDocument.update({
         where: { id: document.id },
         data: { workingRevisionId: revision.id },
-        include: { workingRevision: true },
+        include: { workingRevision: true, publishedRevision: true },
       })
       await this.recordMutation(tx, actor, 'content.draft.updated', document, document.workingRevision, saved, revision)
-      return toAdminContent(saved)
+      return this.adminResponse(tx, saved)
     })
   }
 
@@ -144,12 +146,55 @@ export class ContentService {
     }, input.reason.trim())
   }
 
-  async preview(actorId: string, documentId: string) {
+  async listAdminContent(actorId: string, query: ListAdminContentDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const access = await this.requireActor(tx, actorId, false)
+      if (!access.owner && query.centerId && query.centerId !== access.centerId) throw this.permissionRequired()
+      const q = query.q?.trim()
+      const where: Prisma.ContentDocumentWhereInput = {
+        workingRevisionId: { not: null },
+        centerId: access.owner ? query.centerId : access.centerId,
+        ...(query.status ? { status: query.status.toUpperCase() as ContentStatus } : {}),
+        ...(query.kind ? { kind: prismaKind[query.kind] } : {}),
+        ...(q ? {
+          OR: [
+            { slug: { contains: q, mode: 'insensitive' } },
+            { workingRevision: { is: { title: { contains: q, mode: 'insensitive' } } } },
+            { workingRevision: { is: { summary: { contains: q, mode: 'insensitive' } } } },
+          ],
+        } : {}),
+      }
+      const total = await tx.contentDocument.count({ where })
+      const documents = await tx.contentDocument.findMany({
+        where,
+        include: { workingRevision: true },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      })
+      const actors = await this.contentActors(tx, documents.map((document) => document.createdByAccountId))
+      return {
+        page: query.page,
+        pageSize: query.pageSize,
+        total,
+        items: documents.flatMap((document) => document.workingRevision ? [toAdminContentSummary(
+          { ...document, workingRevision: document.workingRevision },
+          toAdminContentActor(document.createdByAccountId, actors.get(document.createdByAccountId)),
+        )] : []),
+      }
+    })
+  }
+
+  async adminDetail(actorId: string, documentId: string) {
     return this.prisma.$transaction(async (tx) => {
       const access = await this.requireActor(tx, actorId, false)
       const document = await this.findWorking(tx, documentId, access)
-      return toAdminContent(document)
+      return this.adminResponse(tx, document)
     })
+  }
+
+  preview(actorId: string, documentId: string) {
+    return this.adminDetail(actorId, documentId)
   }
 
   publishContent(actor: MutationActor, documentId: string, input: PublishContentDto, now = new Date()) {
@@ -194,7 +239,7 @@ export class ContentService {
       })
       if (updated.count !== 1) throw this.versionConflict()
       const saved = await tx.contentDocument.findUniqueOrThrow({
-        where: { id: document.id }, include: { workingRevision: true },
+        where: { id: document.id }, include: { workingRevision: true, publishedRevision: true },
       })
       await this.audit.record(tx, {
         actorAccountId: actor.id,
@@ -206,7 +251,7 @@ export class ContentService {
         after: this.auditSnapshot(saved, saved.workingRevision!),
         requestId: actor.requestId,
       })
-      return toAdminContent(saved)
+      return this.adminResponse(tx, saved)
     })
   }
 
@@ -267,10 +312,10 @@ export class ContentService {
       })
       if (updated.count !== 1) throw this.versionConflict()
       const saved = await tx.contentDocument.findUniqueOrThrow({
-        where: { id: document.id }, include: { workingRevision: true },
+        where: { id: document.id }, include: { workingRevision: true, publishedRevision: true },
       })
       await this.recordMutation(tx, actor, action, document, document.workingRevision, saved, saved.workingRevision!, reason)
-      return toAdminContent(saved)
+      return this.adminResponse(tx, saved)
     })
   }
 
@@ -295,7 +340,7 @@ export class ContentService {
     const saved = await tx.contentDocument.update({
       where: { id: document.id },
       data: { workingRevisionId: revision.id },
-      include: { workingRevision: true },
+      include: { workingRevision: true, publishedRevision: true },
     })
     await this.audit.record(tx, {
       ...(actorType === 'ACCOUNT' ? { actorAccountId: actor.id } : {}),
@@ -306,12 +351,12 @@ export class ContentService {
       after: this.auditSnapshot(saved, revision),
       requestId: actor.requestId,
     })
-    return toAdminContent(saved)
+    return this.adminResponse(tx, saved)
   }
 
   private async findWorking(tx: Prisma.TransactionClient, documentId: string, access?: ContentAccess) {
     const document = await tx.contentDocument.findUnique({
-      where: { id: documentId }, include: { workingRevision: true },
+      where: { id: documentId }, include: { workingRevision: true, publishedRevision: true },
     })
     if (!document?.workingRevision) throw this.notFound()
     if (access) this.assertDocumentScope(access, document.centerId)
@@ -355,6 +400,24 @@ export class ContentService {
       throw this.permissionRequired()
     }
     return { owner: isOwner, centerId: account?.adminCenterId ?? null }
+  }
+
+  private async contentActors(tx: Prisma.TransactionClient, accountIds: string[]) {
+    const uniqueIds = [...new Set(accountIds.filter((id) => id !== RECRUITMENT_AUTOMATION_ACTOR_ID))]
+    if (uniqueIds.length === 0) return new Map()
+    const accounts = await tx.account.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, username: true, person: { select: { name: true } } },
+    })
+    return new Map(accounts.map((account) => [account.id, account]))
+  }
+
+  private async adminResponse(tx: Prisma.TransactionClient, document: Parameters<typeof toAdminContent>[0]) {
+    const actors = await this.contentActors(tx, [document.createdByAccountId])
+    return toAdminContent(
+      document,
+      toAdminContentActor(document.createdByAccountId, actors.get(document.createdByAccountId)),
+    )
   }
 
   private assertCreateScope(access: ContentAccess, centerId: string) {

@@ -1,8 +1,17 @@
 import type { ContentDocument, ContentRevision } from '@prisma/client'
 import { posix } from 'node:path'
+import { RECRUITMENT_AUTOMATION_ACTOR_ID } from './content.constants'
 
 export type ContentWithWorkingRevision = ContentDocument & { workingRevision: ContentRevision | null }
 export type ContentWithPublishedRevision = ContentDocument & { publishedRevision: ContentRevision | null }
+export type AdminContentProjection = ContentWithWorkingRevision & { publishedRevision?: ContentRevision | null }
+export interface ContentActorRecord { id: string; username: string; person: { name: string } }
+export interface AdminContentActor {
+  type: 'account' | 'system'
+  accountId: string | null
+  username: string | null
+  displayName: string
+}
 
 const safeOwnedMediaUrl = (value: string) => /^\/api\/v1\/public\/media\/[A-Za-z0-9_-]+(?:\/thumbnail)?$/.test(value)
 
@@ -44,7 +53,16 @@ export const legacyPublishedBlocks = (blocks: unknown): unknown[] => {
   })
 }
 
-export const toAdminContent = (document: ContentWithWorkingRevision) => ({
+export const toAdminContentActor = (accountId: string, account?: ContentActorRecord): AdminContentActor => {
+  if (accountId === RECRUITMENT_AUTOMATION_ACTOR_ID || !account) {
+    return { type: 'system', accountId: null, username: null, displayName: 'System' }
+  }
+  return {
+    type: 'account', accountId: account.id, username: account.username, displayName: account.person.name,
+  }
+}
+
+export const toAdminContent = (document: AdminContentProjection, createdBy: AdminContentActor) => ({
   id: document.id,
   publicId: document.publicId,
   centerId: document.centerId,
@@ -52,6 +70,9 @@ export const toAdminContent = (document: ContentWithWorkingRevision) => ({
   kind: document.kind.toLowerCase(),
   status: document.status.toLowerCase(),
   version: document.version,
+  createdBy,
+  createdAt: document.createdAt.toISOString(),
+  updatedAt: document.updatedAt.toISOString(),
   workingRevision: document.workingRevision && {
     revisionNumber: document.workingRevision.revisionNumber,
     title: document.workingRevision.title,
@@ -62,11 +83,32 @@ export const toAdminContent = (document: ContentWithWorkingRevision) => ({
     blocks: document.workingRevision.blocks,
     internalNote: document.workingRevision.internalNote,
   },
-  publishedRevisionNumber: null,
+  publishedRevisionNumber: document.publishedRevision?.revisionNumber ?? null,
   rejectionReason: document.rejectionReason,
   publishedAt: document.publishedAt?.toISOString() ?? null,
   offlineAt: document.offlineAt?.toISOString() ?? null,
   offlineReason: document.offlineReason,
+})
+
+export const toAdminContentSummary = (
+  document: ContentDocument & { workingRevision: ContentRevision },
+  createdBy: AdminContentActor,
+) => ({
+  id: document.id,
+  publicId: document.publicId,
+  centerId: document.centerId,
+  slug: document.slug,
+  kind: document.kind.toLowerCase(),
+  status: document.status.toLowerCase(),
+  version: document.version,
+  workingRevisionNumber: document.workingRevision.revisionNumber,
+  title: document.workingRevision.title,
+  summary: document.workingRevision.summary,
+  createdBy,
+  createdAt: document.createdAt.toISOString(),
+  updatedAt: document.updatedAt.toISOString(),
+  publishedAt: document.publishedAt?.toISOString() ?? null,
+  offlineAt: document.offlineAt?.toISOString() ?? null,
 })
 
 export const toPublicContent = (document: ContentWithPublishedRevision) => {

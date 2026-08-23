@@ -4,6 +4,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.factory'
 import { AuditService } from '../src/audit/audit.service'
+import { RECRUITMENT_AUTOMATION_ACTOR_ID } from '../src/content/content.service'
 import { resetDatabase } from './helpers/database'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 
@@ -357,11 +358,171 @@ describe('content HTTP API', () => {
     expect(await prisma.auditEvent.count({ where: { action: 'content.draft.updated' } })).toBe(1)
   })
 
+  it('lists and reads scoped admin content with stable pagination and layered fields without CSRF', async () => {
+    const alpha = await prisma.center.create({ data: { slug: 'content-read-alpha', name: '内容读取甲中心' } })
+    const beta = await prisma.center.create({ data: { slug: 'content-read-beta', name: '内容读取乙中心' } })
+    const alphaAdmin = await createLoginAccount(prisma, 'content-read-alpha-admin', {
+      adminLevel: 'ADMIN', adminCenterId: alpha.id, studentId: '2026005120',
+    })
+    const betaAdmin = await createLoginAccount(prisma, 'content-read-beta-admin', {
+      adminLevel: 'ADMIN', adminCenterId: beta.id, studentId: '2026005121',
+    })
+    const owner = await createLoginAccount(prisma, 'content-read-owner', {
+      adminLevel: 'OWNER', studentId: '2026005122',
+    })
+    const alphaHeaders = await login(alphaAdmin.username)
+    const betaHeaders = await login(betaAdmin.username)
+    const ownerHeaders = await login(owner.username)
+
+    const alphaPublished = await createAndPublish(ownerHeaders, {
+      centerId: alpha.id, kind: 'article', slug: 'alpha-published-article', title: '甲中心正式文章',
+      summary: '甲中心可检索摘要', blocks: [{ type: 'paragraph', text: '授权管理正文' }],
+      internalNote: '仅详情可见的内部备注',
+    })
+    const betaDraft = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content', headers: betaHeaders,
+      payload: {
+        centerId: beta.id, kind: 'notice', slug: 'beta-draft-notice', title: '乙中心草稿公告',
+        summary: '乙中心摘要', blocks: [{ type: 'paragraph', text: '乙中心正文' }],
+      },
+    })
+    expect(betaDraft.statusCode, betaDraft.body).toBe(201)
+
+    const systemDocument = await prisma.contentDocument.create({
+      data: {
+        centerId: null, slug: 'system-global-flash', kind: 'FLASH',
+        createdByAccountId: RECRUITMENT_AUTOMATION_ACTOR_ID,
+      },
+    })
+    const systemRevision = await prisma.contentRevision.create({
+      data: {
+        documentId: systemDocument.id, revisionNumber: 1, title: '系统全局快讯', tag: '系统',
+        internalTarget: '/internal/system', blocks: [], internalNote: '系统内部说明',
+        createdByAccountId: RECRUITMENT_AUTOMATION_ACTOR_ID,
+      },
+    })
+    await prisma.contentDocument.update({
+      where: { id: systemDocument.id }, data: { workingRevisionId: systemRevision.id },
+    })
+    const tiedUpdatedAt = new Date('2035-01-02T03:04:05.000Z')
+    await prisma.contentDocument.updateMany({ data: { updatedAt: tiedUpdatedAt } })
+
+    const alphaList = await app.inject({
+      method: 'GET', url: '/api/v1/admin/content', headers: { cookie: alphaHeaders.cookie },
+    })
+    expect(alphaList.statusCode, alphaList.body).toBe(200)
+    expect(alphaList.json()).toMatchObject({ page: 1, pageSize: 20, total: 1 })
+    expect(alphaList.json().items).toEqual([expect.objectContaining({
+      id: alphaPublished.contentId, centerId: alpha.id, slug: 'alpha-published-article',
+      kind: 'article', status: 'published', version: alphaPublished.published.version,
+      workingRevisionNumber: 1, title: '甲中心正式文章', summary: '甲中心可检索摘要',
+      createdBy: {
+        type: 'account', accountId: owner.id, username: owner.username, displayName: owner.person.name,
+      },
+      createdAt: expect.any(String), updatedAt: tiedUpdatedAt.toISOString(), publishedAt: expect.any(String), offlineAt: null,
+    })])
+    expect(alphaList.json().items[0]).not.toHaveProperty('workingRevision')
+    expect(alphaList.json().items[0]).not.toHaveProperty('blocks')
+    expect(alphaList.json().items[0]).not.toHaveProperty('internalNote')
+
+    const alphaDetail = await app.inject({
+      method: 'GET', url: `/api/v1/admin/content/${alphaPublished.contentId}`,
+      headers: { cookie: alphaHeaders.cookie },
+    })
+    expect(alphaDetail.statusCode, alphaDetail.body).toBe(200)
+    expect(alphaDetail.json()).toMatchObject({
+      id: alphaPublished.contentId, version: alphaPublished.published.version,
+      publishedRevisionNumber: 1,
+      createdBy: {
+        type: 'account', accountId: owner.id, username: owner.username, displayName: owner.person.name,
+      },
+      createdAt: expect.any(String), updatedAt: tiedUpdatedAt.toISOString(),
+      workingRevision: {
+        revisionNumber: 1, blocks: [{ type: 'paragraph', text: '授权管理正文' }],
+        internalNote: '仅详情可见的内部备注',
+      },
+    })
+
+    const ownerList = await app.inject({
+      method: 'GET', url: '/api/v1/admin/content?page=1&pageSize=2', headers: { cookie: ownerHeaders.cookie },
+    })
+    expect(ownerList.statusCode, ownerList.body).toBe(200)
+    expect(ownerList.json()).toMatchObject({ page: 1, pageSize: 2, total: 3 })
+    expect(ownerList.json().items.map((item: { id: string }) => item.id)).toEqual(
+      [alphaPublished.contentId, betaDraft.json().id, systemDocument.id].sort().slice(0, 2),
+    )
+    const ownerSecondPage = await app.inject({
+      method: 'GET', url: '/api/v1/admin/content?page=2&pageSize=2', headers: { cookie: ownerHeaders.cookie },
+    })
+    expect(ownerSecondPage.statusCode).toBe(200)
+    expect(ownerSecondPage.json().items).toHaveLength(1)
+
+    const systemFilter = await app.inject({
+      method: 'GET', url: '/api/v1/admin/content?q=global&status=draft&kind=flash',
+      headers: { cookie: ownerHeaders.cookie },
+    })
+    expect(systemFilter.statusCode, systemFilter.body).toBe(200)
+    expect(systemFilter.json().items).toEqual([expect.objectContaining({
+      id: systemDocument.id,
+      createdBy: { type: 'system', accountId: null, username: null, displayName: 'System' },
+    })])
+    const centerFilter = await app.inject({
+      method: 'GET', url: `/api/v1/admin/content?centerId=${beta.id}`,
+      headers: { cookie: ownerHeaders.cookie },
+    })
+    expect(centerFilter.statusCode).toBe(200)
+    expect(centerFilter.json().items.map((item: { id: string }) => item.id)).toEqual([betaDraft.json().id])
+    expect((await app.inject({
+      method: 'GET', url: '/api/v1/admin/content?page=999', headers: { cookie: ownerHeaders.cookie },
+    })).json()).toMatchObject({ total: 3, items: [] })
+
+    for (const denied of [
+      await app.inject({ method: 'GET', url: `/api/v1/admin/content?centerId=${beta.id}`, headers: { cookie: alphaHeaders.cookie } }),
+      await app.inject({ method: 'GET', url: `/api/v1/admin/content/${betaDraft.json().id}`, headers: { cookie: alphaHeaders.cookie } }),
+      await app.inject({ method: 'GET', url: `/api/v1/admin/content/${systemDocument.id}`, headers: { cookie: alphaHeaders.cookie } }),
+    ]) {
+      expect(denied.statusCode, denied.body).toBe(403)
+      expect(denied.json().code).toBe('PORTAL_CONTENT_PERMISSION_REQUIRED')
+    }
+  })
+
+  it('guards and validates admin content list queries', async () => {
+    const center = await prisma.center.create({ data: { slug: 'content-read-auth', name: '内容读取鉴权中心' } })
+    const member = await createLoginAccount(prisma, 'content-read-member', {
+      adminLevel: 'MEMBER', studentId: '2026005123',
+    })
+    const unscopedAdmin = await createLoginAccount(prisma, 'content-read-unscoped-admin', {
+      adminLevel: 'ADMIN', studentId: '2026005124',
+    })
+    const owner = await createLoginAccount(prisma, 'content-read-validation-owner', {
+      adminLevel: 'OWNER', studentId: '2026005125',
+    })
+    const memberHeaders = await login(member.username)
+    const unscopedHeaders = await login(unscopedAdmin.username)
+    const ownerHeaders = await login(owner.username)
+
+    expect((await app.inject({ method: 'GET', url: '/api/v1/admin/content' })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/admin/content', headers: { cookie: memberHeaders.cookie } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/admin/content', headers: { cookie: unscopedHeaders.cookie } })).statusCode).toBe(403)
+
+    for (const query of [
+      'page=0', 'pageSize=101', `q=${'x'.repeat(101)}`, 'status=unknown', 'kind=video', 'centerId=not-a-uuid',
+    ]) {
+      const response = await app.inject({
+        method: 'GET', url: `/api/v1/admin/content?${query}`, headers: { cookie: ownerHeaders.cookie },
+      })
+      expect(response.statusCode, `${query}: ${response.body}`).toBe(400)
+    }
+    expect(center.id).toEqual(expect.any(String))
+  })
+
   it('publishes typed OpenAPI schemas for every content success response', async () => {
     const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json()
     const responses = [
+      ['get', '/api/v1/admin/content', '200', 'AdminContentListResponseDto'],
       ['post', '/api/v1/admin/content', '201', 'AdminContentResponseDto'],
       ['patch', '/api/v1/admin/content/{contentId}', '200', 'AdminContentResponseDto'],
+      ['get', '/api/v1/admin/content/{contentId}', '200', 'AdminContentResponseDto'],
       ['get', '/api/v1/admin/content/{contentId}/preview', '200', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/submit-review', '200', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/return-draft', '200', 'AdminContentResponseDto'],
@@ -377,7 +538,20 @@ describe('content HTTP API', () => {
         .toEqual({ $ref: `#/components/schemas/${schema}` })
     }
     expect(document.components.schemas.AdminContentResponseDto.required)
-      .toEqual(expect.arrayContaining(['id', 'centerId', 'slug', 'kind', 'status', 'version', 'workingRevision']))
+      .toEqual(expect.arrayContaining([
+        'id', 'centerId', 'slug', 'kind', 'status', 'version', 'workingRevision',
+        'createdBy', 'createdAt', 'updatedAt', 'publishedRevisionNumber',
+      ]))
+    expect(document.components.schemas.AdminContentSummaryResponseDto.required)
+      .toEqual(expect.arrayContaining(['workingRevisionNumber', 'title', 'summary', 'createdBy']))
+    expect(document.components.schemas.AdminContentSummaryResponseDto.properties.workingRevision).toBeUndefined()
+    expect(document.components.schemas.AdminContentListResponseDto.properties.items).toEqual({
+      type: 'array', items: { $ref: '#/components/schemas/AdminContentSummaryResponseDto' },
+    })
+    expect(document.paths['/api/v1/admin/content'].get.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ maximum: 100 }) }),
+      expect.objectContaining({ name: 'q', schema: expect.objectContaining({ maxLength: 100 }) }),
+    ]))
     expect(document.components.schemas.PublicContentResponseDto.required)
       .toEqual(expect.arrayContaining(['slug', 'kind', 'title', 'summary', 'tag', 'expiresAt', 'blocks', 'publishedAt']))
     expect(document.components.schemas.PublicContentResponseDto.properties.publicId).toBeUndefined()

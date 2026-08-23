@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer'
-import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { ApiHideProperty, ApiProperty } from '@nestjs/swagger'
 import { IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateNested } from 'class-validator'
 
 export const uploadKinds = ['image', 'video'] as const
@@ -32,15 +32,38 @@ export class UploadDestinationDto {
   @ApiProperty({ type: 'object', additionalProperties: { type: 'string' } }) headers!: Record<string, string>
 }
 
+export class UploadActorResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty() username!: string
+  @ApiProperty() displayName!: string
+}
+
 export class UploadResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ format: 'uuid' }) centerId!: string
+  @ApiProperty({ type: () => UploadActorResponseDto }) createdBy!: UploadActorResponseDto
+  @ApiProperty() fileName!: string
+  @ApiProperty() mimeType!: string
+  @ApiProperty({ minimum: 1 }) byteSize!: number
   @ApiProperty({ enum: uploadKinds }) kind!: typeof uploadKinds[number]
   @ApiProperty({ enum: ['uploading', 'processing', 'ready', 'failed', 'expired'] }) status!: string
   @ApiProperty({ minimum: 1 }) version!: number
   @ApiProperty({ format: 'date-time' }) expiresAt!: string
-  @ApiProperty({ type: () => UploadDestinationDto, required: false }) upload?: UploadDestinationDto
-  @ApiPropertyOptional({ type: String, nullable: true }) failureCode?: string | null
+  @ApiProperty({ type: String, nullable: true }) failureCode!: string | null
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) completedAt!: string | null
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+  @ApiProperty({ format: 'date-time' }) updatedAt!: string
 }
 
-export const UPLOAD_RESPONSE_MODELS = [UploadDestinationDto, UploadResponseDto] as const
+export class UploadIntentResponseDto extends UploadResponseDto {
+  @ApiProperty({ type: () => UploadDestinationDto }) upload!: UploadDestinationDto
+}
+
+export class UploadListResponseDto {
+  @ApiProperty({ minimum: 1 }) page!: number
+  @ApiProperty({ minimum: 1, maximum: 100 }) pageSize!: number
+  @ApiProperty({ minimum: 0 }) total!: number
+  @ApiProperty({ type: () => [UploadResponseDto] }) items!: UploadResponseDto[]
+}
+
+export const UPLOAD_RESPONSE_MODELS = [UploadDestinationDto, UploadActorResponseDto, UploadResponseDto, UploadIntentResponseDto, UploadListResponseDto] as const

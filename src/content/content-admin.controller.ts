@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common'
 import { ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
 import type { FastifyRequest } from 'fastify'
 import { CurrentAccount, RequireAdmin } from '../auth/decorators/current-account'
@@ -9,7 +9,8 @@ import { ContentService } from './content.service'
 import { ContentCommandDto, PublishContentDto, ReasonedContentCommandDto } from './dto/content-command.dto'
 import { CreateContentDto } from './dto/create-content.dto'
 import { UpdateContentDto } from './dto/update-content.dto'
-import { AdminContentResponseDto } from './dto/content-response.dto'
+import { AdminContentListResponseDto, AdminContentResponseDto } from './dto/content-response.dto'
+import { ListAdminContentDto } from './dto/list-admin-content.dto'
 
 @ApiTags('Content administration')
 @ApiCookieAuth('sessionCookie')
@@ -18,6 +19,20 @@ import { AdminContentResponseDto } from './dto/content-response.dto'
 @UseGuards(SessionGuard, AdminGuard)
 export class ContentAdminController {
   constructor(private readonly content: ContentService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List content visible to the live administrator scope' })
+  @ApiOkResponse({ type: AdminContentListResponseDto })
+  list(@CurrentAccount() actor: AuthenticatedAccount, @Query() query: ListAdminContentDto) {
+    return this.content.listAdminContent(actor.id, query)
+  }
+
+  @Get(':contentId')
+  @ApiOperation({ summary: 'Read an editable content detail in the live administrator scope' })
+  @ApiOkResponse({ type: AdminContentResponseDto })
+  detail(@CurrentAccount() actor: AuthenticatedAccount, @Param('contentId', ParseUUIDPipe) contentId: string) {
+    return this.content.adminDetail(actor.id, contentId)
+  }
 
   @Post()
   @ApiHeader({ name: 'X-CSRF-Token', required: true })

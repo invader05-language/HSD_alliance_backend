@@ -1,15 +1,21 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { AccountStatus, AdminLevel, MediaKind, Prisma, UploadStatus } from '@prisma/client'
 import { AuditService } from '../audit/audit.service'
+import { readLiveAdmin } from '../auth/live-admin'
 import { DomainError } from '../common/errors/domain-error'
 import { MEDIA_SCANNER_PORT, type MediaScannerPort } from '../media/media-scanner.port'
 import { PrismaService } from '../prisma/prisma.service'
 import { OBJECT_STORAGE_PORT, type ObjectStoragePort, type StoredObjectResult } from '../storage/object-storage.port'
 import type { CompleteUploadDto, CreateUploadIntentDto } from './dto/upload.dto'
+import type { ListAdminUploadsDto } from './dto/list-admin-uploads.dto'
 
 interface Actor { id: string; requestId: string }
 const limits = { image: 10 * 1024 * 1024, video: 200 * 1024 * 1024 } as const
 const mimeByKind = { image: ['image/jpeg', 'image/png', 'image/webp'], video: ['video/mp4', 'video/webm'] } as const
+const uploadProjectionInclude = {
+  createdBy: { select: { id: true, username: true, person: { select: { name: true } } } },
+} satisfies Prisma.UploadInclude
+type UploadProjection = Prisma.UploadGetPayload<{ include: typeof uploadProjectionInclude }>
 
 @Injectable()
 export class UploadsService {
@@ -44,6 +50,7 @@ export class UploadsService {
           checksumSha256: input.checksumSha256, kind: input.kind === 'image' ? MediaKind.IMAGE : MediaKind.VIDEO,
           objectKey: intent.objectKey, storageUploadId: intent.storageUploadId, expiresAt,
         },
+        include: uploadProjectionInclude,
       })
       await this.audit.record(tx, {
         actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'upload.intent.created',
@@ -105,6 +112,7 @@ export class UploadsService {
       const saved = await tx.upload.update({
         where: { id: upload.id },
         data: { status: UploadStatus.READY, version: { increment: 1 }, completedAt: new Date(), failureCode: null },
+        include: uploadProjectionInclude,
       })
       await this.audit.record(tx, {
         actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'upload.completed',
@@ -118,6 +126,32 @@ export class UploadsService {
 
   async get(actorId: string, uploadId: string) {
     return this.response(await this.visibleUpload(actorId, uploadId))
+  }
+
+  async list(actorId: string, query: ListAdminUploadsDto) {
+    const actor = await readLiveAdmin(this.prisma, actorId)
+    if (actor.adminLevel !== AdminLevel.OWNER && query.centerId && query.centerId !== actor.adminCenterId) {
+      throw this.forbidden()
+    }
+    const q = query.q?.trim()
+    const where: Prisma.UploadWhereInput = {
+      centerId: actor.adminLevel === AdminLevel.OWNER ? query.centerId : actor.adminCenterId!,
+      ...(actor.adminLevel === AdminLevel.OWNER ? {} : { createdByAccountId: actorId }),
+      ...(query.status ? { status: query.status.toUpperCase() as UploadStatus } : {}),
+      ...(query.kind ? { kind: query.kind.toUpperCase() as MediaKind } : {}),
+      ...(q ? { fileName: { contains: q, mode: 'insensitive' } } : {}),
+    }
+    const [total, uploads] = await this.prisma.$transaction([
+      this.prisma.upload.count({ where }),
+      this.prisma.upload.findMany({
+        where,
+        include: uploadProjectionInclude,
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+    ])
+    return { page: query.page, pageSize: query.pageSize, total, items: uploads.map((upload) => this.response(upload)) }
   }
 
   async privatePreview(actorId: string, uploadId: string) {
@@ -140,7 +174,7 @@ export class UploadsService {
   private async visibleUpload(actorId: string, uploadId: string) {
     const actor = await this.prisma.account.findUnique({ where: { id: actorId }, select: { status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true } })
     if (!actor || actor.status !== AccountStatus.ENABLED || actor.mustChangePassword || actor.adminLevel === AdminLevel.MEMBER) throw this.forbidden()
-    const upload = await this.prisma.upload.findUnique({ where: { id: uploadId } })
+    const upload = await this.prisma.upload.findUnique({ where: { id: uploadId }, include: uploadProjectionInclude })
     if (!upload || (actor.adminLevel !== AdminLevel.OWNER && (actor.adminCenterId !== upload.centerId || upload.createdByAccountId !== actorId))) {
       throw new DomainError('UPLOAD_NOT_FOUND', 'Upload not found', 404)
     }
@@ -172,10 +206,15 @@ export class UploadsService {
     })
   }
 
-  private response(upload: any, destination?: { url: string; headers: Record<string, string> }) {
+  private response(upload: UploadProjection, destination?: { url: string; headers: Record<string, string> }) {
     return {
-      id: upload.id, centerId: upload.centerId, kind: upload.kind.toLowerCase(), status: upload.status.toLowerCase(),
-      version: upload.version, expiresAt: upload.expiresAt.toISOString(), failureCode: upload.failureCode ?? null,
+      id: upload.id, centerId: upload.centerId,
+      createdBy: { id: upload.createdBy.id, username: upload.createdBy.username, displayName: upload.createdBy.person.name },
+      fileName: upload.fileName, mimeType: upload.declaredMimeType, byteSize: upload.declaredByteSize,
+      kind: upload.kind.toLowerCase(), status: upload.status.toLowerCase(), version: upload.version,
+      expiresAt: upload.expiresAt.toISOString(), failureCode: upload.failureCode ?? null,
+      completedAt: upload.completedAt?.toISOString() ?? null,
+      createdAt: upload.createdAt.toISOString(), updatedAt: upload.updatedAt.toISOString(),
       ...(destination ? { upload: destination } : {}),
     }
   }

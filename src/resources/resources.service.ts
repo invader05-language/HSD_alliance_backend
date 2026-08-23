@@ -1,13 +1,20 @@
 import { Injectable } from '@nestjs/common'
-import { AdminLevel, Prisma, ResourceAccess, ResourceAvailability, ResourceKind } from '@prisma/client'
+import { AdminLevel, Prisma, PublicationStatus, ResourceAccess, ResourceAvailability, ResourceFormat, ResourceKind } from '@prisma/client'
 import { AuditService } from '../audit/audit.service'
-import { requireLiveAdmin, requireLiveAdminScope } from '../auth/live-admin'
+import { readLiveAdmin, requireLiveAdmin, requireLiveAdminScope } from '../auth/live-admin'
 import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
 import { MediaService } from '../media/media.service'
 import type { CreateResourceDto, CreateResourceVersionDto, ResourceCommandDto, ResourceOfflineDto } from './dto/resource.dto'
+import type { ListAdminResourcesDto } from './dto/list-admin-resources.dto'
 
 interface Actor { id: string; requestId: string }
+
+const adminResourceInclude = {
+  workingVersion: true,
+  createdBy: { select: { id: true, username: true, person: { select: { name: true } } } },
+} satisfies Prisma.ResourceInclude
+type AdminResource = Prisma.ResourceGetPayload<{ include: typeof adminResourceInclude }>
 
 @Injectable()
 export class ResourcesService {
@@ -20,10 +27,67 @@ export class ResourcesService {
       this.assertContent(input.kind, input.content)
       const resource = await tx.resource.create({ data: { centerId: input.centerId, slug: input.slug, title: input.title, summary: input.summary, kind: input.kind, format: input.format, createdByAccountId: actor.id } })
       const version = await tx.resourceVersion.create({ data: { resourceId: resource.id, revisionNumber: 1, versionLabel: input.versionLabel, content: input.content, access: input.access, availability: input.availability, createdByAccountId: actor.id } })
-      const changed = await tx.resource.update({ where: { id: resource.id }, data: { workingVersionId: version.id }, include: { workingVersion: true } })
+      const changed = await tx.resource.update({ where: { id: resource.id }, data: { workingVersionId: version.id }, include: adminResourceInclude })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'resource.draft.created', targetType: 'Resource', targetId: resource.id, after: { centerId: resource.centerId, slug: resource.slug, version: changed.version }, requestId: actor.requestId })
       return this.adminResponse(changed)
     }))
+  }
+
+  async listAdminResources(actorId: string, query: ListAdminResourcesDto) {
+    const actor = await readLiveAdmin(this.prisma, actorId)
+    if (actor.adminLevel !== AdminLevel.OWNER && query.centerId && query.centerId !== actor.adminCenterId) {
+      throw this.scopeError()
+    }
+    const q = query.q?.trim()
+    const where: Prisma.ResourceWhereInput = {
+      workingVersionId: { not: null },
+      centerId: actor.adminLevel === AdminLevel.OWNER ? query.centerId : actor.adminCenterId!,
+      ...(query.status ? { status: query.status.toUpperCase() as PublicationStatus } : {}),
+      ...(query.kind ? { kind: query.kind.toUpperCase() as ResourceKind } : {}),
+      ...(query.format ? { format: query.format.toUpperCase() as ResourceFormat } : {}),
+      ...(query.access ? { workingVersion: { is: { access: query.access.toUpperCase() as ResourceAccess } } } : {}),
+      ...(query.availability ? {
+        workingVersion: {
+          is: {
+            ...(query.access ? { access: query.access.toUpperCase() as ResourceAccess } : {}),
+            availability: query.availability.toUpperCase() as ResourceAvailability,
+          },
+        },
+      } : {}),
+      ...(q ? {
+        OR: [
+          { slug: { contains: q, mode: 'insensitive' } },
+          { title: { contains: q, mode: 'insensitive' } },
+          { summary: { contains: q, mode: 'insensitive' } },
+        ],
+      } : {}),
+    }
+    const [total, resources] = await this.prisma.$transaction([
+      this.prisma.resource.count({ where }),
+      this.prisma.resource.findMany({
+        where,
+        include: adminResourceInclude,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+    ])
+    return {
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+      items: resources.map((resource) => this.adminSummary(resource)),
+    }
+  }
+
+  async adminDetail(actorId: string, resourceId: string) {
+    const actor = await readLiveAdmin(this.prisma, actorId)
+    const resource = await this.prisma.resource.findUnique({
+      where: { id: resourceId }, include: adminResourceInclude,
+    })
+    if (!resource?.workingVersion) throw this.notFound()
+    requireLiveAdminScope(actor, resource.centerId, () => this.scopeError())
+    return this.adminResponse(resource)
   }
 
   appendVersion(actor: Actor, resourceId: string, input: CreateResourceVersionDto) {
@@ -68,7 +132,7 @@ export class ResourcesService {
       const attachment = resource.kind === ResourceKind.ARTICLE ? null : await this.media.validateResourceAttachment(tx, resource.centerId, resourceId, resource.workingVersion.attachmentId, true)
       const snapshot = this.publicResponse(resource, resource.workingVersion, attachment)
       await tx.resourceVersion.update({ where: { id: resource.workingVersion.id }, data: { publicSnapshot: snapshot as Prisma.InputJsonValue } })
-      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'PUBLISHED', publishedVersionId: resource.workingVersion.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: { workingVersion: true } })
+      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'PUBLISHED', publishedVersionId: resource.workingVersion.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: adminResourceInclude })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'resource.published', targetType: 'Resource', targetId: resourceId, before: { version: resource.version }, after: { version: changed.version, versionLabel: resource.workingVersion.versionLabel }, requestId: actor.requestId })
       return this.adminResponse(changed)
     })
@@ -84,7 +148,7 @@ export class ResourcesService {
       if (resource.version !== input.expectedVersion) throw this.versionConflict()
       if (resource.status !== 'PUBLISHED') throw new DomainError('RESOURCE_NOT_PUBLISHED', 'Resource is not published', 409)
       const reason = input.reason.trim()
-      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'OFFLINE', offlineAt: new Date(), offlineReason: reason, version: { increment: 1 } }, include: { workingVersion: true } })
+      const changed = await tx.resource.update({ where: { id: resourceId }, data: { status: 'OFFLINE', offlineAt: new Date(), offlineReason: reason, version: { increment: 1 } }, include: adminResourceInclude })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'resource.offline', targetType: 'Resource', targetId: resourceId, reason, before: { version: resource.version }, after: { version: changed.version }, requestId: actor.requestId })
       return this.adminResponse(changed)
     })
@@ -128,7 +192,28 @@ export class ResourcesService {
   private withMemberVariant(response: any, slug: string, versionLabel: string, hasVariant: boolean) { const { variant: _variant, ...safeResponse } = response; return { ...safeResponse, ...(hasVariant ? { variant: { url: `/api/v1/public/resources/${slug}/versions/${versionLabel}/variant` } } : {}) } }
   private publicSummary(resource: any, version: any) { return { slug: resource.slug, title: resource.title, summary: resource.summary, kind: resource.kind.toLowerCase(), format: resource.format.toLowerCase(), versionLabel: version.versionLabel, access: version.access.toLowerCase() } }
   private safeVariant(attachment: any) { return { url: `/api/v1/public/media/${attachment.asset.publicToken}`, ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/public/media/${attachment.asset.publicToken}/thumbnail` } : {}) } }
-  private adminResponse(resource: any) { const version = resource.workingVersion; return { id: resource.id, centerId: resource.centerId, slug: resource.slug, status: resource.status.toLowerCase(), version: resource.version, publishedAt: resource.publishedAt?.toISOString() ?? null, title: resource.title, summary: resource.summary, kind: resource.kind.toLowerCase(), format: resource.format.toLowerCase(), versionLabel: version.versionLabel, access: version.access.toLowerCase(), availability: version.availability.toLowerCase(), content: version.content, attachmentId: version.attachmentId, revisionNumber: version.revisionNumber } }
+  private adminSummary(resource: AdminResource) {
+    const version = resource.workingVersion
+    if (!version) throw this.notFound()
+    return {
+      id: resource.id, centerId: resource.centerId, slug: resource.slug, title: resource.title,
+      summary: resource.summary, kind: resource.kind.toLowerCase(), format: resource.format.toLowerCase(),
+      status: resource.status.toLowerCase(), version: resource.version, versionLabel: version.versionLabel,
+      access: version.access.toLowerCase(), availability: version.availability.toLowerCase(),
+      attachmentId: version.attachmentId, revisionNumber: version.revisionNumber,
+      createdBy: { id: resource.createdBy.id, username: resource.createdBy.username, displayName: resource.createdBy.person.name },
+      createdAt: resource.createdAt.toISOString(), updatedAt: resource.updatedAt.toISOString(),
+      publishedAt: resource.publishedAt?.toISOString() ?? null, offlineAt: resource.offlineAt?.toISOString() ?? null,
+    }
+  }
+  private adminResponse(resource: AdminResource) {
+    const version = resource.workingVersion
+    if (!version) throw this.notFound()
+    return {
+      ...this.adminSummary(resource), content: version.content,
+      offlineReason: resource.offlineReason,
+    }
+  }
   private versionResponse(version: any) { return { versionLabel: version.versionLabel, access: version.access.toLowerCase(), availability: version.availability.toLowerCase(), content: version.content, attachmentId: version.attachmentId, revisionNumber: version.revisionNumber, createdAt: version.createdAt.toISOString() } }
   private assertContent(kind: ResourceKind, content: string) { if (kind !== ResourceKind.ARTICLE && content.trim()) throw new DomainError('RESOURCE_FILE_CONTENT_FORBIDDEN', 'Non-article resources must use an owned safe variant instead of arbitrary content', 422) }
   private lock(tx: Prisma.TransactionClient, id: string) { return tx.$queryRaw(Prisma.sql`SELECT "id" FROM "resources" WHERE "id" = ${id}::uuid FOR UPDATE`) }
