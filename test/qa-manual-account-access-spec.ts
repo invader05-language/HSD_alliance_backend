@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { runQaManualAccountAccessCli } from '../src/prisma/qa-manual-account-access-cli'
 import {
   QA_MANUAL_ACCOUNT_ALLOWLIST,
   prepareQaManualAccountAccess,
@@ -44,6 +45,16 @@ const environment = {
 }
 
 describe('qa manual account access preparation', () => {
+  it('requires the runtime password before starting the Nest application context', async () => {
+    const previousPassword = process.env.QA_MANUAL_ACCOUNT_PASSWORD
+    delete process.env.QA_MANUAL_ACCOUNT_PASSWORD
+
+    await expect(runQaManualAccountAccessCli()).rejects.toThrow('QA_MANUAL_ACCOUNT_PASSWORD')
+
+    if (previousPassword === undefined) delete process.env.QA_MANUAL_ACCOUNT_PASSWORD
+    else process.env.QA_MANUAL_ACCOUNT_PASSWORD = previousPassword
+  })
+
   it('rejects production mode before reading or changing any account', async () => {
     const database = createDatabase()
     const auth = createAuth()
