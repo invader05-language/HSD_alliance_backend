@@ -58,6 +58,38 @@ export class ContentWorkingRevisionResponseDto {
   @ApiProperty({ type: String, nullable: true }) internalNote!: string | null
 }
 
+export class AdminContentActorResponseDto {
+  @ApiProperty({ enum: ['account', 'system'] }) type!: 'account' | 'system'
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) accountId!: string | null
+  @ApiProperty({ type: String, nullable: true }) username!: string | null
+  @ApiProperty() displayName!: string
+}
+
+export class AdminContentSummaryResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty({ format: 'uuid' }) publicId!: string
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) centerId!: string | null
+  @ApiProperty() slug!: string
+  @ApiProperty({ enum: contentKinds }) kind!: typeof contentKinds[number]
+  @ApiProperty({ enum: contentStatuses }) status!: typeof contentStatuses[number]
+  @ApiProperty({ minimum: 1 }) version!: number
+  @ApiProperty({ minimum: 1 }) workingRevisionNumber!: number
+  @ApiProperty() title!: string
+  @ApiProperty({ type: String, nullable: true }) summary!: string | null
+  @ApiProperty({ type: () => AdminContentActorResponseDto }) createdBy!: AdminContentActorResponseDto
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+  @ApiProperty({ format: 'date-time' }) updatedAt!: string
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) publishedAt!: string | null
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) offlineAt!: string | null
+}
+
+export class AdminContentListResponseDto {
+  @ApiProperty({ type: 'integer', minimum: 1 }) page!: number
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 100 }) pageSize!: number
+  @ApiProperty({ type: 'integer', minimum: 0 }) total!: number
+  @ApiProperty({ type: () => [AdminContentSummaryResponseDto] }) items!: AdminContentSummaryResponseDto[]
+}
+
 export class AdminContentResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ format: 'uuid' }) publicId!: string
@@ -66,6 +98,9 @@ export class AdminContentResponseDto {
   @ApiProperty({ enum: contentKinds }) kind!: typeof contentKinds[number]
   @ApiProperty({ enum: contentStatuses }) status!: typeof contentStatuses[number]
   @ApiProperty({ minimum: 1 }) version!: number
+  @ApiProperty({ type: () => AdminContentActorResponseDto }) createdBy!: AdminContentActorResponseDto
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+  @ApiProperty({ format: 'date-time' }) updatedAt!: string
   @ApiProperty({ type: () => ContentWorkingRevisionResponseDto, nullable: true })
   workingRevision!: ContentWorkingRevisionResponseDto | null
   @ApiProperty({ type: Number, nullable: true }) publishedRevisionNumber!: number | null
@@ -98,6 +133,9 @@ export const CONTENT_RESPONSE_MODELS = [
   ContentImageBlockResponseDto,
   ContentAttachmentImageBlockResponseDto,
   ContentWorkingRevisionResponseDto,
+  AdminContentActorResponseDto,
+  AdminContentSummaryResponseDto,
+  AdminContentListResponseDto,
   AdminContentResponseDto,
   PublicContentResponseDto,
   PublicContentListResponseDto,

@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.factory'
+import { PrismaService } from '../src/prisma/prisma.service'
 import { resetDatabase } from './helpers/database'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { OBJECT_STORAGE_PORT, type ObjectStoragePort } from '../src/storage/object-storage.port'
@@ -20,6 +21,54 @@ process.env.MEDIA_SCANNER_DRIVER = 'memory'
 const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
 const jpeg = Buffer.from('ffd8ffe000104a4649460001', 'hex')
 const sha256 = (value: Buffer) => createHash('sha256').update(value).digest('hex')
+const nestedKeys = (value: unknown): string[] => {
+  if (Array.isArray(value)) return value.flatMap(nestedKeys)
+  if (!value || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, child]) => [key, ...nestedKeys(child)])
+}
+const forbiddenUploadKey = /(?:checksum|objectkey|storageuploadid|safeobjectkey|thumbnailobjectkey|upload|url|headers|token|secret|password|cookie)/i
+const openApiSchemaPropertyKeys = (document: Record<string, unknown>, rootSchema: unknown): string[] => {
+  const keys: string[] = []
+  const seenRefs = new Set<string>()
+  const asRecord = (value: unknown): Record<string, unknown> | null => (
+    value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+  )
+  const resolveRef = (ref: string): unknown => {
+    let value: unknown = document
+    for (const rawSegment of ref.slice(2).split('/')) {
+      const record = asRecord(value)
+      if (!record) return undefined
+      const segment = rawSegment.replaceAll('~1', '/').replaceAll('~0', '~')
+      value = record[segment]
+    }
+    return value
+  }
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    const schema = asRecord(value)
+    if (!schema) return
+    if (typeof schema.$ref === 'string') {
+      if (seenRefs.has(schema.$ref)) return
+      seenRefs.add(schema.$ref)
+      visit(resolveRef(schema.$ref))
+    }
+    const properties = asRecord(schema.properties)
+    if (properties) {
+      for (const [key, child] of Object.entries(properties)) {
+        keys.push(key)
+        visit(child)
+      }
+    }
+    visit(schema.items)
+    visit(schema.additionalProperties)
+    for (const keyword of ['allOf', 'oneOf', 'anyOf'] as const) visit(schema[keyword])
+  }
+  visit(rootSchema)
+  return keys
+}
 
 describe('owned direct upload HTTP API', () => {
   const prisma = new PrismaClient()
@@ -269,5 +318,170 @@ describe('owned direct upload HTTP API', () => {
     expect(preview.headers['cache-control']).toBe('no-store')
     expect(preview.headers.location).toBeUndefined()
     expect(preview.rawPayload).toEqual(png)
+  })
+
+  it('lists only owned center uploads for admins while owners receive safe global metadata without CSRF', async () => {
+    const alpha = await prisma.center.create({ data: { slug: 'upload-read-alpha', name: '上传读取甲中心' } })
+    const beta = await prisma.center.create({ data: { slug: 'upload-read-beta', name: '上传读取乙中心' } })
+    const alphaAdmin = await createLoginAccount(prisma, 'upload-read-alpha-admin', {
+      adminLevel: 'ADMIN', adminCenterId: alpha.id, studentId: '202608100120',
+    })
+    const alphaPeer = await createLoginAccount(prisma, 'upload-read-alpha-peer', {
+      adminLevel: 'ADMIN', adminCenterId: alpha.id, studentId: '202608100121',
+    })
+    const betaAdmin = await createLoginAccount(prisma, 'upload-read-beta-admin', {
+      adminLevel: 'ADMIN', adminCenterId: beta.id, studentId: '202608100122',
+    })
+    const member = await createLoginAccount(prisma, 'upload-read-member', {
+      adminLevel: 'MEMBER', studentId: '202608100123',
+    })
+    const owner = await createLoginAccount(prisma, 'upload-read-owner', {
+      adminLevel: 'OWNER', studentId: '202608100124',
+    })
+    const alphaHeaders = await login(alphaAdmin.username)
+    const peerHeaders = await login(alphaPeer.username)
+    const betaHeaders = await login(betaAdmin.username)
+    const memberHeaders = await login(member.username)
+    const ownerHeaders = await login(owner.username)
+
+    const ownIntent = await createIntent(alphaHeaders, alpha.id, { fileName: 'alpha-owned-banner.png' })
+    const peerIntent = await createIntent(peerHeaders, alpha.id, {
+      fileName: 'alpha-peer-video.mp4', mimeType: 'video/mp4', kind: 'video',
+    })
+    const betaIntent = await createIntent(betaHeaders, beta.id, { fileName: 'beta-upload.png' })
+    for (const response of [ownIntent, peerIntent, betaIntent]) expect(response.statusCode, response.body).toBe(201)
+    expect(ownIntent.json().upload).toMatchObject({ url: expect.any(String), headers: expect.any(Object) })
+    await prisma.upload.update({
+      where: { id: ownIntent.json().id }, data: { status: 'FAILED', failureCode: 'TEST_SCAN_FAILURE', version: 2 },
+    })
+    const tiedCreatedAt = new Date('2037-03-04T05:06:07.000Z')
+    await prisma.upload.updateMany({ data: { createdAt: tiedCreatedAt, updatedAt: tiedCreatedAt } })
+
+    expect((await app.inject({ method: 'GET', url: '/api/v1/admin/uploads' })).statusCode).toBe(401)
+    expect((await app.inject({
+      method: 'GET', url: '/api/v1/admin/uploads', headers: { cookie: memberHeaders.cookie },
+    })).statusCode).toBe(403)
+
+    const listQuerySpy = vi.spyOn(app.get(PrismaService).upload, 'findMany')
+    const adminList = await app.inject({
+      method: 'GET', url: '/api/v1/admin/uploads', headers: { cookie: alphaHeaders.cookie },
+    })
+    const listQuery = listQuerySpy.mock.calls.at(-1)?.[0]
+    listQuerySpy.mockRestore()
+    expect(listQuery).not.toHaveProperty('include')
+    expect(listQuery).toEqual(expect.objectContaining({ select: expect.any(Object) }))
+    expect(nestedKeys((listQuery as { select: unknown }).select).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
+    expect(adminList.statusCode, adminList.body).toBe(200)
+    expect(adminList.json()).toMatchObject({ page: 1, pageSize: 20, total: 1 })
+    expect(adminList.json().items).toEqual([expect.objectContaining({
+      id: ownIntent.json().id, centerId: alpha.id,
+      createdBy: { id: alphaAdmin.id, username: alphaAdmin.username, displayName: alphaAdmin.person.name },
+      fileName: 'alpha-owned-banner.png', mimeType: 'image/png', byteSize: png.length,
+      kind: 'image', status: 'failed', version: 2, expiresAt: expect.any(String),
+      failureCode: 'TEST_SCAN_FAILURE', completedAt: null,
+      createdAt: tiedCreatedAt.toISOString(), updatedAt: tiedCreatedAt.toISOString(),
+    })])
+
+    const detailQuerySpy = vi.spyOn(app.get(PrismaService).upload, 'findUnique')
+    const detail = await app.inject({
+      method: 'GET', url: `/api/v1/admin/uploads/${ownIntent.json().id}`,
+      headers: { cookie: alphaHeaders.cookie },
+    })
+    const detailQuery = detailQuerySpy.mock.calls.at(-1)?.[0]
+    detailQuerySpy.mockRestore()
+    expect(detailQuery).not.toHaveProperty('include')
+    expect(detailQuery).toEqual(expect.objectContaining({ select: expect.any(Object) }))
+    expect(nestedKeys((detailQuery as { select: unknown }).select).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
+    expect(detail.statusCode, detail.body).toBe(200)
+    expect(detail.json()).toEqual(adminList.json().items[0])
+
+    const ownerFiltered = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/uploads?centerId=${alpha.id}&q=owned&status=failed&kind=image`,
+      headers: { cookie: ownerHeaders.cookie },
+    })
+    expect(ownerFiltered.statusCode, ownerFiltered.body).toBe(200)
+    expect(ownerFiltered.json().items.map((item: { id: string }) => item.id)).toEqual([ownIntent.json().id])
+    const ownerPage = await app.inject({
+      method: 'GET', url: '/api/v1/admin/uploads?page=1&pageSize=2', headers: { cookie: ownerHeaders.cookie },
+    })
+    expect(ownerPage.statusCode, ownerPage.body).toBe(200)
+    expect(ownerPage.json()).toMatchObject({ page: 1, pageSize: 2, total: 3 })
+    expect(ownerPage.json().items.map((item: { id: string }) => item.id)).toEqual(
+      [ownIntent.json().id, peerIntent.json().id, betaIntent.json().id].sort().slice(0, 2),
+    )
+    expect((await app.inject({
+      method: 'GET', url: '/api/v1/admin/uploads?page=999', headers: { cookie: ownerHeaders.cookie },
+    })).json()).toMatchObject({ total: 3, items: [] })
+
+    for (const foreignId of [peerIntent.json().id, betaIntent.json().id]) {
+      const denied = await app.inject({
+        method: 'GET', url: `/api/v1/admin/uploads/${foreignId}`, headers: { cookie: alphaHeaders.cookie },
+      })
+      expect(denied.statusCode, denied.body).toBe(404)
+    }
+    const deniedCenterFilter = await app.inject({
+      method: 'GET', url: `/api/v1/admin/uploads?centerId=${beta.id}`,
+      headers: { cookie: alphaHeaders.cookie },
+    })
+    expect(deniedCenterFilter.statusCode, deniedCenterFilter.body).toBe(403)
+
+    for (const projection of [adminList.json(), detail.json(), ownerPage.json()]) {
+      expect(nestedKeys(projection).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
+    }
+
+    for (const query of [
+      'page=0', 'pageSize=101', `q=${'x'.repeat(101)}`, 'status=review', 'kind=archive', 'centerId=not-a-uuid',
+    ]) {
+      const response = await app.inject({
+        method: 'GET', url: `/api/v1/admin/uploads?${query}`, headers: { cookie: ownerHeaders.cookie },
+      })
+      expect(response.statusCode, `${query}: ${response.body}`).toBe(400)
+    }
+  })
+
+  it('publishes typed OpenAPI schemas for upload queue and safe detail projection', async () => {
+    const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json()
+    expect(document.paths['/api/v1/admin/uploads'].get.responses['200'].content['application/json'].schema)
+      .toEqual({ $ref: '#/components/schemas/UploadListResponseDto' })
+    expect(document.paths['/api/v1/admin/uploads/{uploadId}'].get.responses['200'].content['application/json'].schema)
+      .toEqual({ $ref: '#/components/schemas/UploadResponseDto' })
+    expect(document.components.schemas.UploadResponseDto.required).toEqual(expect.arrayContaining([
+      'id', 'centerId', 'createdBy', 'fileName', 'mimeType', 'byteSize', 'kind', 'status', 'version',
+      'expiresAt', 'failureCode', 'completedAt', 'createdAt', 'updatedAt',
+    ]))
+    for (const field of ['checksumSha256', 'objectKey', 'storageUploadId', 'safeObjectKey', 'thumbnailObjectKey']) {
+      expect(document.components.schemas.UploadResponseDto.properties[field]).toBeUndefined()
+    }
+    expect(document.components.schemas.UploadResponseDto.properties.upload).toBeUndefined()
+    const uploadGetSchemas = [
+      document.paths['/api/v1/admin/uploads'].get.responses['200'].content['application/json'].schema,
+      document.paths['/api/v1/admin/uploads/{uploadId}'].get.responses['200'].content['application/json'].schema,
+    ]
+    for (const schema of uploadGetSchemas) {
+      expect(openApiSchemaPropertyKeys(document, schema).filter((key) => forbiddenUploadKey.test(key))).toEqual([])
+    }
+    expect(document.paths['/api/v1/admin/uploads/intents'].post.responses['201'].content['application/json'].schema)
+      .toEqual({ $ref: '#/components/schemas/UploadIntentResponseDto' })
+    expect(document.components.schemas.UploadIntentResponseDto.required).toContain('upload')
+    expect(document.components.schemas.UploadIntentResponseDto.properties.upload)
+      .toEqual({ $ref: '#/components/schemas/UploadDestinationDto' })
+    expect(document.components.schemas.UploadDestinationDto.required)
+      .toEqual(expect.arrayContaining(['url', 'headers']))
+    expect(document.components.schemas.UploadDestinationDto.properties.url).toEqual(expect.objectContaining({ type: 'string' }))
+    expect(document.components.schemas.UploadDestinationDto.properties.headers).toEqual(expect.objectContaining({ type: 'object' }))
+    expect(document.components.schemas.UploadListResponseDto.properties.items).toEqual({
+      type: 'array', items: { $ref: '#/components/schemas/UploadResponseDto' },
+    })
+    expect(document.paths['/api/v1/admin/uploads'].get.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'page', schema: expect.objectContaining({ type: 'integer' }) }),
+      expect.objectContaining({ name: 'pageSize', schema: expect.objectContaining({ type: 'integer', maximum: 100 }) }),
+      expect.objectContaining({ name: 'status', schema: expect.objectContaining({
+        enum: ['uploading', 'processing', 'ready', 'failed', 'expired'],
+      }) }),
+    ]))
+    for (const field of ['page', 'pageSize', 'total']) {
+      expect(document.components.schemas.UploadListResponseDto.properties[field].type).toBe('integer')
+    }
   })
 })

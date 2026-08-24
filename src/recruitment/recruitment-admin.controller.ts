@@ -17,6 +17,7 @@ import {
 } from '@nestjs/common'
 import {
   ApiCookieAuth,
+  ApiBody,
   ApiCreatedResponse,
   ApiHeader,
   ApiOkResponse,
@@ -35,9 +36,11 @@ import {
   AdminRecruitmentApplicationListDto,
   AdminRecruitmentBatchDto,
   AdminRecruitmentBatchListDto,
+  RecruitmentBatchLifecycleEventListDto,
 } from '../common/openapi/recruitment-response.dto'
 import { CreateRecruitmentBatchDto } from './dto/create-recruitment-batch.dto'
 import { ListRecruitmentApplicationsDto } from './dto/list-recruitment-applications.dto'
+import { ListRecruitmentLifecycleEventsDto } from './dto/list-recruitment-lifecycle-events.dto'
 import { RecruitmentBatchCommandDto, type BatchLifecycleCommand } from './dto/recruitment-batch-command.dto'
 import { UpdateRecruitmentBatchDto } from './dto/update-recruitment-batch.dto'
 import { RecruitmentService } from './recruitment.service'
@@ -121,6 +124,18 @@ export class RecruitmentAdminController {
     @Param('batchId', ParseUUIDPipe) batchId: string,
   ) {
     return this.recruitment.getBatch(actor.id, batchId)
+  }
+
+  @Get(':batchId/lifecycle-events')
+  @AdminBatchRead()
+  @ApiOperation({ summary: 'List the canonical lifecycle history for a recruitment batch' })
+  @ApiOkResponse({ type: RecruitmentBatchLifecycleEventListDto })
+  lifecycleEvents(
+    @CurrentAccount() actor: AuthenticatedAccount,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Query() query: ListRecruitmentLifecycleEventsDto,
+  ) {
+    return this.recruitment.listBatchLifecycleEvents(actor.id, batchId, query)
   }
 
   @Get(':batchId/applications')
@@ -285,6 +300,30 @@ export class RecruitmentAdminController {
     @Req() request: FastifyRequest,
   ) {
     return this.execute(actor, request, batchId, 'reopen', input)
+  }
+
+  @Post(':batchId/archive')
+  @HttpCode(200)
+  @OwnerBatchCommand()
+  @ApiBody({
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['expectedVersion', 'confirmed'],
+      properties: {
+        expectedVersion: { type: 'integer', minimum: 1 },
+        confirmed: { type: 'boolean', enum: [true] },
+        reason: { type: 'string', minLength: 1, maxLength: 500 },
+      },
+    },
+  })
+  archive(
+    @CurrentAccount() actor: AuthenticatedAccount,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Body() input: RecruitmentBatchCommandDto,
+    @Req() request: FastifyRequest,
+  ) {
+    return this.execute(actor, request, batchId, 'archive', input)
   }
 
   private execute(

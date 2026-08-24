@@ -26,6 +26,7 @@ import { HelpModule } from './help/help.module'
 import { RecycleModule } from './recycle/recycle.module'
 import { OrganizationPositionModule } from './organization-positions/organization-position.module'
 import { HomepageModule } from './homepage/homepage.module'
+import { AuditAdminModule } from './audit/audit-admin.module'
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { HomepageModule } from './homepage/homepage.module'
     }),
     PrismaModule,
     AuthModule,
+    AuditAdminModule,
     MembersModule,
     AdminAccessModule,
     OrganizationPositionModule,

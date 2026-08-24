@@ -1,5 +1,11 @@
 import { BaizeDirection } from '@prisma/client'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import {
+  jsonScalarOrArrayOpenApiSchema,
+  type JsonScalar,
+  SafeAuditActorDto,
+} from '../../audit/dto/audit-response.dto'
+import { batchLifecycleActions } from '../../audit/audit.mapper'
 
 const effectiveStatuses = ['draft', 'upcoming', 'open', 'paused', 'closed', 'archived'] as const
 const effectiveStatusReasons = [
@@ -122,6 +128,44 @@ export class AdminRecruitmentBatchListDto {
   @ApiProperty({ type: () => [AdminRecruitmentBatchDto] }) items!: AdminRecruitmentBatchDto[]
 }
 
+export class RecruitmentBatchLifecycleSnapshotDto {
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) name?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) startAt?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) endAt?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) timezone?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) lifecycleStatus?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) manualOverride?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) version?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) openCenterIds?: JsonScalar | JsonScalar[]
+  @ApiPropertyOptional(jsonScalarOrArrayOpenApiSchema) responsibleAccountIds?: JsonScalar | JsonScalar[]
+}
+
+export class RecruitmentBatchLifecycleTargetDto {
+  @ApiProperty({ enum: ['RecruitmentBatch'] }) type!: 'RecruitmentBatch'
+  @ApiProperty() id!: string
+}
+
+export class RecruitmentBatchLifecycleEventDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty({ type: () => SafeAuditActorDto }) actor!: SafeAuditActorDto
+  @ApiProperty({ enum: batchLifecycleActions }) action!: typeof batchLifecycleActions[number]
+  @ApiProperty({ type: () => RecruitmentBatchLifecycleTargetDto }) target!: RecruitmentBatchLifecycleTargetDto
+  @ApiProperty({ type: () => RecruitmentBatchLifecycleSnapshotDto, nullable: true })
+  before!: RecruitmentBatchLifecycleSnapshotDto | null
+  @ApiProperty({ type: () => RecruitmentBatchLifecycleSnapshotDto, nullable: true })
+  after!: RecruitmentBatchLifecycleSnapshotDto | null
+  @ApiProperty({ type: String, nullable: true }) reason!: string | null
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+}
+
+export class RecruitmentBatchLifecycleEventListDto {
+  @ApiProperty({ minimum: 1 }) page!: number
+  @ApiProperty({ minimum: 1, maximum: 100 }) pageSize!: number
+  @ApiProperty({ minimum: 0 }) total!: number
+  @ApiProperty({ type: () => [RecruitmentBatchLifecycleEventDto] })
+  items!: RecruitmentBatchLifecycleEventDto[]
+}
+
 export class RecruitmentApplicantSnapshotDto {
   @ApiProperty() name!: string
   @ApiProperty() studentId!: string
@@ -177,6 +221,10 @@ export const PHASE_TWO_RESPONSE_MODELS = [
   AdminRecruitmentBatchStatusDto,
   AdminRecruitmentBatchDto,
   AdminRecruitmentBatchListDto,
+  RecruitmentBatchLifecycleSnapshotDto,
+  RecruitmentBatchLifecycleTargetDto,
+  RecruitmentBatchLifecycleEventDto,
+  RecruitmentBatchLifecycleEventListDto,
   RecruitmentApplicantSnapshotDto,
   AdminRecruitmentApplicationPreferenceDto,
   AdminRecruitmentApplicationDto,

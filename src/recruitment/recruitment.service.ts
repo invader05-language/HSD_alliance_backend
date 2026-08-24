@@ -6,10 +6,8 @@ import { PrismaService } from '../prisma/prisma.service'
 import { OutboxService } from '../outbox/outbox.service'
 import { CreateRecruitmentBatchDto } from './dto/create-recruitment-batch.dto'
 import { ListRecruitmentApplicationsDto } from './dto/list-recruitment-applications.dto'
-import {
-  type BatchLifecycleCommand,
-  RecruitmentBatchCommandDto,
-} from './dto/recruitment-batch-command.dto'
+import { ListRecruitmentLifecycleEventsDto } from './dto/list-recruitment-lifecycle-events.dto'
+import { RecruitmentBatchCommandDto } from './dto/recruitment-batch-command.dto'
 import { UpdateRecruitmentBatchDto } from './dto/update-recruitment-batch.dto'
 import { SubmitApplicationDto } from './dto/submit-application.dto'
 import { UpdateApplicationDto } from './dto/update-application.dto'
@@ -20,6 +18,7 @@ import {
   assertLifecycleTransition,
   assertOrderedPreferenceRanks,
   getEffectiveRecruitmentBatchStatus,
+  type BatchLifecycleCommand,
   type BatchStatusInput,
 } from './recruitment-status'
 
@@ -94,6 +93,7 @@ const commandAction: Record<BatchLifecycleCommand, string> = {
   resume: 'recruitment.batch.resumed',
   close: 'recruitment.batch.closed',
   reopen: 'recruitment.batch.reopened',
+  archive: 'recruitment.batch.archived',
 }
 
 @Injectable()
@@ -136,12 +136,10 @@ export class RecruitmentService {
 
   async getMyApplication(actor: RecruitmentActor, batchId: string, now = new Date()) {
     await this.assertReadableApplicant(actor)
-    const batch = await this.prisma.recruitmentBatch.findUnique({ where: { id: batchId } })
-    if (!batch) {
-      throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
-    }
+    const batch = await this.findApplicationBatch(this.prisma, batchId)
+    const internalBatchId = batch.id
     const application = await this.prisma.recruitmentApplication.findUnique({
-      where: { batchId_personId: { batchId, personId: actor.personId } },
+      where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
       include: applicationInclude,
     })
     return { application: application ? this.toMyApplication(application, now) : null }
@@ -220,9 +218,10 @@ export class RecruitmentService {
       await this.lockBatchConfiguration(tx)
       const person = await this.assertLiveApplicant(tx, actor)
       const batch = await this.lockApplicationBatch(tx, batchId)
-      await this.lockOwnApplication(tx, batchId, actor.personId)
+      const internalBatchId = batch.id
+      await this.lockOwnApplication(tx, internalBatchId, actor.personId)
       const application = await tx.recruitmentApplication.findUnique({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         include: applicationInclude,
       })
       if (!application) {
@@ -237,7 +236,7 @@ export class RecruitmentService {
       const prepared = await this.prepareApplicationInput(tx, batch, person, input)
       const wasWithdrawn = application.status === 'WITHDRAWN'
       const updated = await tx.recruitmentApplication.update({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         data: {
           contact: input.contact,
           baizeDirection: input.baizeDirection ?? null,
@@ -283,9 +282,10 @@ export class RecruitmentService {
       await this.lockBatchConfiguration(tx)
       await this.assertLiveApplicant(tx, actor)
       const batch = await this.lockApplicationBatch(tx, batchId)
-      await this.lockOwnApplication(tx, batchId, actor.personId)
+      const internalBatchId = batch.id
+      await this.lockOwnApplication(tx, internalBatchId, actor.personId)
       const application = await tx.recruitmentApplication.findUnique({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         include: applicationInclude,
       })
       if (!application) {
@@ -301,7 +301,7 @@ export class RecruitmentService {
       this.assertApplicationVersion(application.version, input.expectedVersion)
 
       const updated = await tx.recruitmentApplication.update({
-        where: { batchId_personId: { batchId, personId: actor.personId } },
+        where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
         data: {
           status: 'WITHDRAWN',
           withdrawnAt: now,
@@ -444,7 +444,7 @@ export class RecruitmentService {
     input: RecruitmentBatchCommandDto,
   ) {
     this.assertRequestId(actor.requestId)
-    if (['open-now', 'close', 'reopen'].includes(command) && input.confirmed !== true) {
+    if (['open-now', 'close', 'reopen', 'archive'].includes(command) && input.confirmed !== true) {
       throw new DomainError('CONFIRMATION_REQUIRED', 'This recruitment batch command requires confirmation', 422)
     }
 
@@ -452,6 +452,9 @@ export class RecruitmentService {
       return await this.prisma.$transaction(async (tx) => {
         await this.lockBatchConfiguration(tx)
         await this.assertLiveOwner(tx, actor.id)
+        if (command === 'archive') {
+          await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
+        }
         const batch = await this.findBatch(tx, batchId)
         this.assertMutableBatch(batch)
         this.assertVersion(batch.version, input.expectedVersion)
@@ -466,6 +469,7 @@ export class RecruitmentService {
             409,
           )
         }
+        if (command === 'archive') await this.assertArchiveReady(tx, batch.id)
 
         const next = this.nextLifecycleState(batch, command, now)
         await this.assertNoProjectedOpenIntervalOverlap(tx, batch.id, next, now)
@@ -479,6 +483,7 @@ export class RecruitmentService {
             publishedAt: next.publishedAt,
             actualOpenedAt: next.actualOpenedAt,
             closedAt: next.closedAt,
+            archivedAt: next.archivedAt,
           },
           include: batchInclude,
         })
@@ -543,6 +548,22 @@ export class RecruitmentService {
     }
     const applicationCount = await this.scopedApplicationCount(this.prisma, actor, batch.id)
     return this.toAdminBatch(batch, applicationCount, new Date())
+  }
+
+  async listBatchLifecycleEvents(
+    accountId: string,
+    batchId: string,
+    query: ListRecruitmentLifecycleEventsDto,
+  ) {
+    await this.readAdminActor(accountId)
+    const batch = await this.prisma.recruitmentBatch.findUnique({
+      where: { id: batchId },
+      select: { id: true },
+    })
+    if (!batch) {
+      throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
+    }
+    return this.audit.listBatchLifecycleEvents(batch.id, query)
   }
 
   async listApplications(
@@ -654,18 +675,26 @@ export class RecruitmentService {
     tx: Prisma.TransactionClient,
     batchId: string,
   ): Promise<ApplicationBatchAggregate> {
-    const identifier = batchId.trim()
-    const batchIdentity = UUID_PATTERN.test(identifier)
-      ? await tx.recruitmentBatch.findUnique({ where: { id: identifier }, select: { id: true } })
-      : await tx.recruitmentBatch.findUnique({ where: { publicToken: identifier }, select: { id: true } })
-    if (!batchIdentity) {
-      throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
-    }
+    const batchIdentity = await this.findApplicationBatch(tx, batchId)
     await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchIdentity.id}::uuid FOR UPDATE`
     const batch = await tx.recruitmentBatch.findUnique({
       where: { id: batchIdentity.id },
       include: applicationBatchInclude,
     })
+    if (!batch) {
+      throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
+    }
+    return batch
+  }
+
+  private async findApplicationBatch(
+    writer: BatchWriter,
+    batchId: string,
+  ): Promise<{ id: string }> {
+    const identifier = batchId.trim()
+    const batch = UUID_PATTERN.test(identifier)
+      ? await writer.recruitmentBatch.findUnique({ where: { id: identifier }, select: { id: true } })
+      : await writer.recruitmentBatch.findUnique({ where: { publicToken: identifier }, select: { id: true } })
     if (!batch) {
       throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
     }
@@ -880,9 +909,9 @@ export class RecruitmentService {
   private async assertLiveOwner(tx: Prisma.TransactionClient, accountId: string): Promise<void> {
     const actor = await tx.account.findUnique({
       where: { id: accountId },
-      select: { status: true, adminLevel: true },
+      select: { status: true, adminLevel: true, mustChangePassword: true },
     })
-    if (!actor || actor.status !== 'ENABLED' || actor.adminLevel !== 'OWNER') {
+    if (!actor || actor.status !== 'ENABLED' || actor.adminLevel !== 'OWNER' || actor.mustChangePassword) {
       throw new DomainError('OWNER_PERMISSION_REQUIRED', 'Owner permission is required', 403)
     }
   }
@@ -1049,6 +1078,7 @@ export class RecruitmentService {
       publishedAt: batch.publishedAt,
       actualOpenedAt: batch.actualOpenedAt,
       closedAt: batch.closedAt,
+      archivedAt: batch.archivedAt,
     }
     switch (command) {
       case 'publish':
@@ -1079,6 +1109,33 @@ export class RecruitmentService {
         next.actualOpenedAt ??= now
         next.closedAt = null
         return next
+      case 'archive':
+        next.lifecycleStatus = 'ARCHIVED'
+        next.manualOverride = 'NONE'
+        next.archivedAt = now
+        return next
+    }
+  }
+
+  private async assertArchiveReady(tx: Prisma.TransactionClient, batchId: string): Promise<void> {
+    const assessment = await tx.recruitmentAssessmentBatch.findUnique({
+      where: { batchId },
+      select: { status: true, publishedAt: true },
+    })
+    if (!assessment || assessment.status !== 'PUBLISHED' || !assessment.publishedAt) {
+      throw new DomainError('BATCH_RESULTS_NOT_PUBLISHED', 'Recruitment batch results have not been published', 409)
+    }
+    const [totalApplications, nonterminalApplications, completedWithoutFinalResult] = await Promise.all([
+      tx.recruitmentApplication.count({ where: { batchId } }),
+      tx.recruitmentApplication.count({
+        where: { batchId, status: { notIn: ['WITHDRAWN', 'COMPLETED'] } },
+      }),
+      tx.recruitmentApplication.count({
+        where: { batchId, status: 'COMPLETED', finalResult: { is: null } },
+      }),
+    ])
+    if (totalApplications === 0 || nonterminalApplications !== 0 || completedWithoutFinalResult !== 0) {
+      throw new DomainError('BATCH_ARCHIVE_NOT_READY', 'Recruitment batch is not ready to archive', 409)
     }
   }
 
