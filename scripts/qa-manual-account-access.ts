@@ -34,7 +34,13 @@ async function main(): Promise<void> {
   }
 }
 
+// Keep the CLI alive while Nest finishes asynchronous application-context
+// initialization. A pending Promise alone does not keep a Node process alive
+// when the configured database has no active socket yet.
+const keepAlive = setInterval(() => undefined, 1_000)
 void main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : 'QA manual account access failed')
   process.exitCode = 1
+}).finally(() => {
+  clearInterval(keepAlive)
 })
