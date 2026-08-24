@@ -22,6 +22,7 @@
     "db:status": "dotenv -e .env -- prisma migrate status",
     "db:seed": "dotenv -e .env -- tsx src/prisma/seed.ts",
     "db:seed:qa": "dotenv -e .env -- tsx scripts/qa-seed.ts",
+    "qa:manual-account-access": "tsx scripts/qa-manual-account-access.ts",
     "owner-activation": "dotenv -e .env -- tsx scripts/alliance-owner-activation.ts",
     "core-member-roster": "dotenv -e .env -- tsx scripts/core-member-roster-sync.ts",
     "member-enrichment": "dotenv -e .env -- tsx scripts/member-profile-enrichment.ts",

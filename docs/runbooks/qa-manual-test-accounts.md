@@ -1,0 +1,56 @@
+# QA manual-test accounts
+
+This runbook prepares synthetic accounts in `hsd_test` for the team’s manual
+pre-release checks. It is not a general password-reset tool and must never be
+run against a production database.
+
+## Account set
+
+The command accepts only the following fixed usernames:
+
+- `qa-owner` — alliance owner
+- `qa-center-admin` — Baize Development Center minister
+- `202699990011` — New Media Center minister
+- `202699990012` — Tuowei Planning Center minister
+- `202699990013` — Talent Development Center minister
+- `qa-core-member` — formal member with the core-member title
+- `qa-member` — formal regular member
+- `202699990001` — preparatory member
+
+Center ministers use the existing scoped administrator permission projection;
+the title is represented by the active organization position. Core member is a
+title/relationship on a normal `MEMBER` account, not a separate login role.
+
+## Safety gates
+
+The utility refuses `NODE_ENV=production`, requires
+`HSD_TEST_ACCOUNT_ACCESS_CONFIRM=hsd_test`, verifies
+`SELECT current_database()` is exactly `hsd_test`, validates the fixed account
+allowlist and expected permission projection, and uses `AuthService` for the
+password change. It revokes all sessions after each change. Passwords are read
+only from `QA_MANUAL_ACCOUNT_PASSWORD` and are never printed or persisted.
+
+Use a hidden prompt in the server terminal; do not place a password in shell
+history, a unit file, a command-line argument, Git, or a log:
+
+```bash
+read -r -s QA_MANUAL_ACCOUNT_PASSWORD
+export QA_MANUAL_ACCOUNT_PASSWORD
+export NODE_ENV=qa
+export HSD_TEST_ACCOUNT_ACCESS_CONFIRM=hsd_test
+export QA_MANUAL_ACCOUNT_USERNAMES=qa-owner,qa-center-admin,qa-core-member,qa-member,202699990001
+pnpm qa:manual-account-access
+unset QA_MANUAL_ACCOUNT_PASSWORD QA_MANUAL_ACCOUNT_USERNAMES HSD_TEST_ACCOUNT_ACCESS_CONFIRM
+```
+
+Run the command for the three newly provisioned minister accounts only after
+their official member-creation and center-appointment API calls have
+completed, or omit `QA_MANUAL_ACCOUNT_USERNAMES` once all eight accounts exist.
+
+## Verification
+
+After the command reports the sanitized username list, verify through the
+normal login flow that each account can sign in and that the session response
+has `mustChangePassword=false`. Verify the account projection and active
+center-minister/core-member/preparatory relationships through the normal API;
+do not inspect or copy password hashes.
