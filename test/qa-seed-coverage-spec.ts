@@ -47,6 +47,7 @@ const EXPECTED_APP_MODULES = [
   'GrowthModule',
   'HelpModule',
   'RecycleModule',
+  'PublicTimelineModule',
   'HealthModule',
 ] as const
 

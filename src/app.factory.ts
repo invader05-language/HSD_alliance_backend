@@ -33,6 +33,7 @@ import { HONOR_RESPONSE_MODELS } from './honors/dto/honor-response.dto'
 import { GROWTH_RECORD_RESPONSE_MODELS } from './growth/dto/growth-record-response.dto'
 import { HELP_RESPONSE_MODELS } from './help/dto/help-response.dto'
 import { PublicHomepageStatsResponseDto } from './homepage/dto/homepage-stats-response.dto'
+import { PUBLIC_TIMELINE_RESPONSE_MODELS } from './timeline/dto/public-timeline.dto'
 
 export async function createApp(): Promise<NestFastifyApplication> {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -100,6 +101,7 @@ export async function createApp(): Promise<NestFastifyApplication> {
       ...GROWTH_RECORD_RESPONSE_MODELS,
       ...HELP_RESPONSE_MODELS,
       PublicHomepageStatsResponseDto,
+      ...PUBLIC_TIMELINE_RESPONSE_MODELS,
     ],
   })
   configurePhaseOneOpenApiContract(document)

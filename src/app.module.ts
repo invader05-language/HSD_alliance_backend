@@ -27,6 +27,7 @@ import { OrganizationPositionModule } from './organization-positions/organizatio
 import { HomepageModule } from './homepage/homepage.module'
 import { AuditAdminModule } from './audit/audit-admin.module'
 import { HelpModule } from './help/help.module'
+import { PublicTimelineModule } from './timeline/public-timeline.module'
 
 @Module({
   imports: [
@@ -60,6 +61,7 @@ import { HelpModule } from './help/help.module'
     GrowthModule,
     RecycleModule,
     HelpModule,
+    PublicTimelineModule,
     HealthModule,
   ],
 })
