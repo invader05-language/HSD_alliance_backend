@@ -39,5 +39,5 @@ export class PublicActivityResponseDto {
   @ApiProperty() available!: boolean
   @ApiProperty() registrationOpen!: boolean
 }
-export class PublicActivityListResponseDto { @ApiProperty({ type: () => [PublicActivityResponseDto] }) items!: PublicActivityResponseDto[] }
+export class PublicActivityListResponseDto { @ApiProperty({ type: () => [PublicActivityResponseDto] }) items!: PublicActivityResponseDto[]; @ApiProperty({ required: false }) page?: number; @ApiProperty({ required: false }) pageSize?: number; @ApiProperty({ required: false }) total?: number }
 export const ACTIVITY_RESPONSE_MODELS = [AdminActivityResponseDto, AdminActivityListResponseDto, PublicActivityResponseDto, PublicActivityListResponseDto] as const

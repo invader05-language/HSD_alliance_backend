@@ -10,8 +10,9 @@ import { SessionGuard } from '../auth/guards/session.guard'
 import { CreateHelpDto, PublishHelpDto, UpdateHelpDraftDto } from './dto/help.dto'
 import { AdminHelpListResponseDto, AdminHelpResponseDto } from './dto/help-response.dto'
 import { HelpService } from './help.service'
+import { HelpRetiredGuard } from './help-retired.guard'
 
-@ApiTags('Help administration') @ApiCookieAuth('sessionCookie') @Controller('admin/help') @RequireAdmin() @UseGuards(SessionGuard, AdminGuard, CapabilityGuard)
+@ApiTags('Help administration') @ApiCookieAuth('sessionCookie') @Controller('admin/help') @RequireAdmin() @UseGuards(HelpRetiredGuard, SessionGuard, AdminGuard, CapabilityGuard)
 export class HelpAdminController {
   constructor(private readonly help: HelpService) {}
   @Get() @RequireCapability('portal.configure') @ApiOkResponse({ type: AdminHelpListResponseDto }) list(@CurrentAccount() actor: AuthenticatedAccount) { return this.help.listAdmin(actor.id) }

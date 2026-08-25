@@ -69,6 +69,9 @@ describe('galleries HTTP API', () => {
     const publicGallery = await app.inject({ method: 'GET', url: '/api/v1/public/galleries/independent-cover' })
     expect(publicGallery.statusCode).toBe(200)
     expect(publicGallery.json()).toMatchObject({ category: 'event_documentary', year: '2025', cover: { title: 'Independent cover' }, details: [{ title: 'Moment 0' }] })
+    const paged = await app.inject({ method: 'GET', url: '/api/v1/public/galleries?page=1&pageSize=1&category=event_documentary' })
+    expect(paged.statusCode).toBe(200)
+    expect(paged.json()).toMatchObject({ page: 1, pageSize: 1, total: 1, items: [expect.objectContaining({ slug: 'independent-cover' })] })
   })
 
   it('returns a gallery draft by id for the authenticated administrator', async () => {

@@ -49,4 +49,7 @@ export class PublicGalleryResponseDto {
 
 export class PublicGalleryListResponseDto {
   @ApiProperty({ type: () => [PublicGalleryResponseDto] }) items!: PublicGalleryResponseDto[]
+  @ApiProperty({ required: false }) page?: number
+  @ApiProperty({ required: false }) pageSize?: number
+  @ApiProperty({ required: false }) total?: number
 }

@@ -7,6 +7,7 @@ import { MediaService } from '../media/media.service'
 import { OutboxService } from '../outbox/outbox.service'
 import { PrismaService } from '../prisma/prisma.service'
 import type { ActivityCommandDto, ActivityOfflineDto, CreateActivityDto, UpdateActivityDto } from './dto/activity.dto'
+import type { ListPublicDto } from '../common/dto/list-public.dto'
 
 interface Actor { id: string; requestId: string }
 
@@ -99,9 +100,20 @@ export class ActivitiesService {
     })
   }
 
-  async publicList() {
-    const rows = await this.prisma.activity.findMany({ where: { status: 'PUBLISHED', publishedRevisionId: { not: null } }, include: { publishedRevision: true }, orderBy: { publishedAt: 'desc' } })
-    return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: row.registrationOpen }] : []) }
+  async publicList(query: ListPublicDto = {}) {
+    const paginated = query.page !== undefined || query.pageSize !== undefined
+    const page = query.page ?? 1
+    const pageSize = query.pageSize ?? 12
+    const where = { status: 'PUBLISHED' as const, publishedRevisionId: { not: null } }
+    if (!paginated) {
+      const rows = await this.prisma.activity.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }] })
+      return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: row.registrationOpen }] : []) }
+    }
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.activity.count({ where }),
+      this.prisma.activity.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
+    ])
+    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: row.registrationOpen }] : []) }
   }
   async listForAdmin(actorId: string) {
     return this.prisma.$transaction(async (tx) => {
