@@ -24,6 +24,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Log in with a managed account' })
   async login(@Body() input: LoginDto, @Req() request: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const session = await this.auth.login(input.account, input.password, requestContext(request), input.rememberMe)
+    reply.header('Cache-Control', 'no-store')
     setSessionCookies(reply, session.sessionToken, session.csrfToken, session.expiresAt)
     return sessionResponse(session)
   }
@@ -39,6 +40,7 @@ export class AuthController {
     @Req() request: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    reply.header('Cache-Control', 'no-store')
     const csrfToken = await this.sessions.refreshCsrfToken(request.authSession!.sessionId, sessionToken(request))
     if (!csrfToken) throw new DomainError('UNAUTHENTICATED', 'Authentication is required', 401)
     setCsrfCookie(reply, csrfToken, request.authSession!.expiresAt)
@@ -66,6 +68,7 @@ export class AuthController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const session = await this.auth.changePassword(account.id, input.newPassword, requestContext(request))
+    reply.header('Cache-Control', 'no-store')
     setSessionCookies(reply, session.sessionToken, session.csrfToken, session.expiresAt)
     return sessionResponse(session)
   }

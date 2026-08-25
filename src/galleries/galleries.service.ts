@@ -6,6 +6,7 @@ import { DomainError } from '../common/errors/domain-error'
 import { MediaService } from '../media/media.service'
 import { PrismaService } from '../prisma/prisma.service'
 import type { CreateGalleryDto, GalleryCommandDto, GalleryOfflineDto, UpdateGalleryDto } from './dto/gallery.dto'
+import type { ListPublicGalleryDto } from '../common/dto/list-public.dto'
 
 interface Actor { id: string; requestId: string }
 
@@ -93,9 +94,24 @@ export class GalleriesService {
     })
   }
 
-  async publicList() {
-    const rows = await this.prisma.gallery.findMany({ where: { status: 'PUBLISHED', publishedRevisionId: { not: null } }, include: { publishedRevision: true }, orderBy: { publishedAt: 'desc' } })
-    return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), available: true }] : []) }
+  async publicList(query: ListPublicGalleryDto = {}) {
+    const paginated = query.page !== undefined || query.pageSize !== undefined || query.category !== undefined
+    const page = query.page ?? 1
+    const pageSize = query.pageSize ?? 12
+    const where = {
+      status: 'PUBLISHED' as const,
+      publishedRevisionId: { not: null },
+      ...(query.category ? { publishedRevision: { is: { category: query.category } } } : {}),
+    }
+    if (!paginated) {
+      const rows = await this.prisma.gallery.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }] })
+      return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), available: true }] : []) }
+    }
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.gallery.count({ where }),
+      this.prisma.gallery.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
+    ])
+    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), available: true }] : []) }
   }
 
   async publicDetail(slug: string) {

@@ -22,11 +22,11 @@ import { GalleriesModule } from './galleries/galleries.module'
 import { ResourcesModule } from './resources/resources.module'
 import { HonorsModule } from './honors/honors.module'
 import { GrowthModule } from './growth/growth.module'
-import { HelpModule } from './help/help.module'
 import { RecycleModule } from './recycle/recycle.module'
 import { OrganizationPositionModule } from './organization-positions/organization-position.module'
 import { HomepageModule } from './homepage/homepage.module'
 import { AuditAdminModule } from './audit/audit-admin.module'
+import { HelpModule } from './help/help.module'
 
 @Module({
   imports: [
@@ -58,8 +58,8 @@ import { AuditAdminModule } from './audit/audit-admin.module'
     ResourcesModule,
     HonorsModule,
     GrowthModule,
-    HelpModule,
     RecycleModule,
+    HelpModule,
     HealthModule,
   ],
 })
