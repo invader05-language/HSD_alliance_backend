@@ -41,6 +41,7 @@ export const QA_COVERAGE_MANIFEST = {
   GrowthModule: fixture('growth-qa-member', 'QA member growth record'),
   HelpModule: fixture('help-qa-getting-started', 'published QA help document and revision'),
   RecycleModule: fixture('recycle-qa-deleted-honor', 'soft-deleted QA honor owned by the seed'),
+  PublicTimelineModule: behavior('public-timeline', 'mixed activity, news, and notice records are available to the public timeline projection'),
   HealthModule: behavior('application-health', 'verified by application health tests; no meaningless row is seeded'),
 } as const satisfies Record<string, QaCoverageEntry>
 
@@ -147,6 +148,13 @@ async function executeProbe(
     case 'behavior:application-health': {
       const rows = await prisma.$queryRawUnsafe<Array<{ healthy: number }>>('SELECT 1 AS healthy')
       return { passed: rows[0]?.healthy === 1, evidence: `database-probe=${rows[0]?.healthy ?? 0}` }
+    }
+    case 'behavior:public-timeline': {
+      const [content, activities] = await Promise.all([
+        prisma.contentDocument.count({ where: { kind: { in: ['ARTICLE', 'NOTICE'] }, status: 'PUBLISHED', publishedRevisionId: { not: null } } }),
+        prisma.activity.count({ where: { status: 'PUBLISHED', publishedRevisionId: { not: null } } }),
+      ])
+      return { passed: content >= 1 && activities >= 1, evidence: `public-content=${content},public-activities=${activities}` }
     }
     case 'behavior:object-storage-boundary': {
       const count = await prisma.mediaAsset.count({ where: { objectKey: { startsWith: 'qa-seed/' }, safeObjectKey: { startsWith: 'qa-seed/safe/' }, status: 'READY' } })
