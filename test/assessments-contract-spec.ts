@@ -46,5 +46,39 @@ describe('assessment OpenAPI contract', () => {
         ]))
       }
     }
+
+    const assessmentBatch = document.components?.schemas?.AssessmentBatchResponseDto as {
+      properties?: Record<string, unknown>
+      required?: string[]
+    }
+    expect(assessmentBatch.properties).toMatchObject({
+      batch: { $ref: '#/components/schemas/AssessmentBatchDetailDto' },
+      pending: { type: 'number', minimum: 0 },
+      adjustmentPending: { type: 'number', minimum: 0 },
+      canAdvance: { type: 'boolean' },
+      advanceBlocker: { allOf: [{ $ref: '#/components/schemas/AssessmentAdvanceBlockerDto' }], nullable: true },
+      nextAction: {
+        type: 'string',
+        enum: [
+          'PUBLISH_BATCH',
+          'OPEN_BATCH',
+          'CLOSE_BATCH',
+          'RECORD_CURRENT_ROUND_RESULTS',
+          'SUBMIT_ADJUSTMENT_PROPOSALS',
+          'DECIDE_ADJUSTMENTS',
+          'ADVANCE_ROUND',
+          'PUBLISH_RESULTS',
+          'NONE',
+        ],
+      },
+    })
+    expect(assessmentBatch.required).toEqual(expect.arrayContaining([
+      'batch',
+      'pending',
+      'adjustmentPending',
+      'canAdvance',
+      'advanceBlocker',
+      'nextAction',
+    ]))
   })
 })

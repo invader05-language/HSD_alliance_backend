@@ -166,7 +166,7 @@ async function seedFixtureGraph(tx: Prisma.TransactionClient): Promise<void> {
   const resourceVersion = await seedResourceVersions(tx, resources, accounts.owner.id, media.resource.attachment.id)
   await seedActivityRegistration(tx, activity.id, accounts.member.id)
   await seedHelp(tx, accounts.owner.id)
-  await seedHonorsGrowthAndRecycle(tx, people, accounts, centers)
+  await seedHonorsAndGrowth(tx, people, accounts, centers)
   await seedImportAndOutbox(tx, accounts.owner.id, content.news.id, media.gallery.cover.attachment.id)
   await seedPortal(tx, accounts.owner.id, {
     flashId: content.flash.id,
@@ -1194,7 +1194,7 @@ async function seedHelp(tx: Prisma.TransactionClient, accountId: string) {
   await tx.helpDocument.update({ where: { id: document.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
 }
 
-async function seedHonorsGrowthAndRecycle(
+async function seedHonorsAndGrowth(
   tx: Prisma.TransactionClient,
   people: Awaited<ReturnType<typeof seedPeople>>,
   accounts: Awaited<ReturnType<typeof seedAccounts>>,

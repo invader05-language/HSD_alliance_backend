@@ -40,7 +40,6 @@ export const QA_COVERAGE_MANIFEST = {
   HonorsModule: fixture('honor-qa-public-honor', 'approved public QA honor'),
   GrowthModule: fixture('growth-qa-member', 'QA member growth record'),
   HelpModule: fixture('help-qa-getting-started', 'published QA help document and revision'),
-  RecycleModule: fixture('recycle-qa-deleted-honor', 'soft-deleted QA honor owned by the seed'),
   PublicTimelineModule: behavior('public-timeline', 'mixed activity, news, and notice records are available to the public timeline projection'),
   HealthModule: behavior('application-health', 'verified by application health tests; no meaningless row is seeded'),
 } as const satisfies Record<string, QaCoverageEntry>
@@ -143,8 +142,6 @@ async function executeProbe(
       return exists(prisma.growthRecord.findFirst({ where: { person: { studentId: 'qa-member-0001' }, category: 'SYNTHETIC' }, select: { id: true } }), 'growth-record')
     case 'fixture:help-qa-getting-started':
       return exists(prisma.helpDocument.findFirst({ where: { slug: 'qa-getting-started', status: 'PUBLISHED', publishedRevisionId: { not: null } }, select: { id: true } }), 'published-help')
-    case 'fixture:recycle-qa-deleted-honor':
-      return exists(prisma.honor.findFirst({ where: { publicId: 'qa-recycled-honor', deletedAt: { not: null } }, select: { id: true } }), 'recycled-honor')
     case 'behavior:application-health': {
       const rows = await prisma.$queryRawUnsafe<Array<{ healthy: number }>>('SELECT 1 AS healthy')
       return { passed: rows[0]?.healthy === 1, evidence: `database-probe=${rows[0]?.healthy ?? 0}` }

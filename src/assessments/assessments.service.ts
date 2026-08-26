@@ -21,6 +21,7 @@ export class AssessmentsService {
   ) {}
 
   async listCandidates(accountId: string, batchId: string) {
+    const now = new Date()
     const actor = await this.prisma.account.findUnique({
       where: { id: accountId },
       select: { status: true, adminLevel: true, adminCenterId: true },
@@ -35,6 +36,11 @@ export class AssessmentsService {
       where: { id: batchId },
       select: {
         id: true,
+        name: true,
+        lifecycleStatus: true,
+        manualOverride: true,
+        startAt: true,
+        endAt: true,
         assessment: { select: { currentRound: true, status: true, version: true, publishedAt: true } },
       },
     })
@@ -59,11 +65,68 @@ export class AssessmentsService {
       orderBy: { submittedAt: 'asc' },
     })
 
+    const currentRound = batch.assessment?.currentRound ?? 1
+    const assessmentStatus = batch.assessment?.status ?? 'ASSESSING'
+    let pending = 0
+    let adjustmentPending = 0
+    let adjustmentProposalPending = 0
+    for (const application of applications) {
+      const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
+      if (!firstChoice) continue
+      const maximumRound = firstChoice.center.slug === BAIZE_CENTER_SLUG ? 3 : 1
+      const failed = application.roundResults.some(({ outcome }) => outcome === 'FAILED')
+      if (failed) {
+        if (application.acceptsAdjustment && !application.adjustmentDecision) {
+          adjustmentPending += 1
+          if (!application.adjustmentProposal) adjustmentProposalPending += 1
+        }
+        continue
+      }
+      if (currentRound <= maximumRound && !application.roundResults.some(({ round }) => round === currentRound)) {
+        pending += 1
+      }
+    }
+
+    const lifecycleStatus = getEffectiveRecruitmentBatchStatus(batch, now).status
+    const advanceBlocker = lifecycleStatus !== 'closed'
+      ? { code: 'ASSESSMENT_BATCH_NOT_CLOSED', count: 0 }
+      : assessmentStatus !== 'ASSESSING'
+        ? { code: 'ASSESSMENT_NOT_EDITABLE', count: 0 }
+        : !batch.assessment
+          ? { code: 'ASSESSMENT_ROUND_INCOMPLETE', count: pending }
+        : pending > 0
+          ? { code: 'ASSESSMENT_ROUND_INCOMPLETE', count: pending }
+          : adjustmentPending > 0
+            ? { code: 'ASSESSMENT_ADJUSTMENT_PENDING', count: adjustmentPending }
+            : null
+    const nextAction = lifecycleStatus === 'draft'
+      ? 'PUBLISH_BATCH'
+      : lifecycleStatus === 'upcoming'
+        ? 'OPEN_BATCH'
+        : ['open', 'paused'].includes(lifecycleStatus)
+          ? 'CLOSE_BATCH'
+          : lifecycleStatus === 'archived'
+            ? 'NONE'
+            : !batch.assessment
+              ? 'RECORD_CURRENT_ROUND_RESULTS'
+      : assessmentStatus === 'READY_TO_PUBLISH' ? 'PUBLISH_RESULTS'
+        : assessmentStatus === 'PUBLISHED' ? 'NONE'
+          : pending > 0 ? 'RECORD_CURRENT_ROUND_RESULTS'
+            : adjustmentProposalPending > 0 ? 'SUBMIT_ADJUSTMENT_PROPOSALS'
+              : adjustmentPending > 0 ? 'DECIDE_ADJUSTMENTS'
+              : 'ADVANCE_ROUND'
+
     return {
-      currentRound: batch.assessment?.currentRound ?? 1,
-      status: batch.assessment?.status ?? 'ASSESSING',
+      batch: { id: batch.id, name: batch.name, lifecycleStatus },
+      currentRound,
+      status: assessmentStatus,
       version: batch.assessment?.version ?? 1,
       publishedAt: batch.assessment?.publishedAt?.toISOString() ?? null,
+      pending,
+      adjustmentPending,
+      canAdvance: advanceBlocker === null,
+      advanceBlocker,
+      nextAction,
       items: applications.map((application) => ({
         applicationId: application.id,
         person: application.person,
