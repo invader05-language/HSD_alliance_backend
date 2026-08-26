@@ -59,6 +59,10 @@ export class UploadIntentResponseDto extends UploadResponseDto {
   @ApiProperty({ type: () => UploadDestinationDto }) upload!: UploadDestinationDto
 }
 
+export class MemberAvatarUploadResponseDto extends UploadResponseDto {
+  @ApiProperty({ format: 'uuid', description: 'Ready media asset identifier accepted by PATCH /members/me' }) assetId!: string
+}
+
 export class UploadListResponseDto {
   @ApiProperty({ type: 'integer', minimum: 1 }) page!: number
   @ApiProperty({ type: 'integer', minimum: 1, maximum: 100 }) pageSize!: number
@@ -66,4 +70,4 @@ export class UploadListResponseDto {
   @ApiProperty({ type: () => [UploadResponseDto] }) items!: UploadResponseDto[]
 }
 
-export const UPLOAD_RESPONSE_MODELS = [UploadDestinationDto, UploadActorResponseDto, UploadResponseDto, UploadIntentResponseDto, UploadListResponseDto] as const
+export const UPLOAD_RESPONSE_MODELS = [UploadDestinationDto, UploadActorResponseDto, UploadResponseDto, UploadIntentResponseDto, MemberAvatarUploadResponseDto, UploadListResponseDto] as const

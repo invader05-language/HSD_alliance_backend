@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { OBJECT_STORAGE_PORT, type ObjectStoragePort, type StoredObjectResult } from '../storage/object-storage.port'
 import type { CompleteUploadDto, CreateUploadIntentDto } from './dto/upload.dto'
 import type { ListAdminUploadsDto } from './dto/list-admin-uploads.dto'
+import type { CreateMemberAvatarUploadIntentDto } from '../members/dto/member-avatar-upload.dto'
 
 interface Actor { id: string; requestId: string }
 const limits = { image: 10 * 1024 * 1024, video: 200 * 1024 * 1024 } as const
@@ -54,6 +55,7 @@ const uploadCompletionSelect = {
 type UploadMetadataProjection = Prisma.UploadGetPayload<{ select: typeof uploadMetadataSelect }>
 type UploadCompletionProjection = Prisma.UploadGetPayload<{ select: typeof uploadCompletionSelect }>
 type UploadAccessActor = { adminLevel: AdminLevel; adminCenterId: string | null }
+type MemberAvatarActor = { id: string; personId: string; requestId: string }
 
 @Injectable()
 export class UploadsService {
@@ -66,11 +68,31 @@ export class UploadsService {
 
   async createIntent(actor: Actor, input: CreateUploadIntentDto) {
     if (input.expectedVersion !== 0) throw this.versionConflict()
+    this.validateIntentInput(input)
+    await this.requireScope(this.prisma, actor.id, input.centerId)
+    return this.createIntentRecord(actor, input, (tx) => this.requireScope(tx, actor.id, input.centerId))
+  }
+
+  async createMemberAvatarIntent(actor: MemberAvatarActor, input: CreateMemberAvatarUploadIntentDto) {
+    if (input.expectedVersion !== 0) throw this.versionConflict()
+    const centerId = await this.resolveMemberAvatarCenter(actor, input.centerId)
+    const normalized: CreateUploadIntentDto = { ...input, centerId }
+    this.validateIntentInput(normalized)
+    return this.createIntentRecord(actor, normalized, (tx) => this.requireMemberAvatarScope(tx, actor, centerId, input.centerId))
+  }
+
+  private validateIntentInput(input: CreateUploadIntentDto) {
     if (!mimeByKind[input.kind].includes(input.mimeType as never)) {
       throw new DomainError('UPLOAD_MIME_NOT_ALLOWED', 'Upload MIME type is not allowed', 422)
     }
     if (input.byteSize > limits[input.kind]) throw new DomainError('UPLOAD_SIZE_LIMIT_EXCEEDED', 'Upload exceeds size limit', 413)
-    await this.requireScope(this.prisma, actor.id, input.centerId)
+  }
+
+  private async createIntentRecord(
+    actor: Actor | MemberAvatarActor,
+    input: CreateUploadIntentDto,
+    authorize: (tx: Prisma.TransactionClient) => Promise<void>,
+  ) {
     const ttl = process.env.NODE_ENV === 'test'
       ? Math.max(0, Number(process.env.UPLOAD_INTENT_TTL_SECONDS ?? 900))
       : Math.max(60, Number(process.env.UPLOAD_INTENT_TTL_SECONDS ?? 900))
@@ -80,7 +102,7 @@ export class UploadsService {
       byteSize: input.byteSize, checksumSha256: input.checksumSha256, expiresAt,
     })
     const saved = await this.prisma.$transaction(async (tx) => {
-      await this.requireScope(tx, actor.id, input.centerId)
+      await authorize(tx)
       const upload = await tx.upload.create({
         data: {
           centerId: input.centerId, createdByAccountId: actor.id, fileName: input.fileName,
@@ -102,7 +124,23 @@ export class UploadsService {
   }
 
   async complete(actor: Actor, uploadId: string, input: CompleteUploadDto) {
-    const upload = await this.visibleUploadForCompletion(actor.id, uploadId)
+    return this.completeUpload(actor, uploadId, input, () => this.visibleUploadForCompletion(actor.id, uploadId))
+  }
+
+  async completeMemberAvatar(actor: MemberAvatarActor, uploadId: string, input: CompleteUploadDto) {
+    const completed = await this.completeUpload(actor, uploadId, input, () => this.visibleMemberAvatarUploadForCompletion(actor, uploadId))
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { uploadId }, select: { id: true } })
+    if (!asset) throw new DomainError('MEDIA_NOT_READY', 'Avatar media is not ready', 422)
+    return { ...completed, assetId: asset.id }
+  }
+
+  private async completeUpload(
+    actor: Actor | MemberAvatarActor,
+    uploadId: string,
+    input: CompleteUploadDto,
+    resolveUpload: () => Promise<UploadCompletionProjection>,
+  ) {
+    const upload = await resolveUpload()
     if (upload.version !== input.expectedVersion) throw this.versionConflict()
     if (upload.status !== UploadStatus.UPLOADING) throw new DomainError('UPLOAD_INVALID_STATE', 'Upload cannot be completed', 422)
     if (upload.expiresAt <= new Date()) {
@@ -215,6 +253,63 @@ export class UploadsService {
     const actor = await this.prisma.account.findUnique({ where: { id: actorId }, select: { status: true, adminLevel: true, adminCenterId: true, mustChangePassword: true } })
     if (!actor || actor.status !== AccountStatus.ENABLED || actor.mustChangePassword || actor.adminLevel === AdminLevel.MEMBER) throw this.forbidden()
     return actor
+  }
+
+  private async requireMemberAvatarScope(
+    tx: Prisma.TransactionClient | PrismaService,
+    actor: MemberAvatarActor,
+    centerId: string,
+    requestedCenterId?: string,
+  ) {
+    const account = await tx.account.findUnique({
+      where: { id: actor.id },
+      select: { personId: true, status: true, adminLevel: true, mustChangePassword: true },
+    })
+    const person = await tx.person.findUnique({
+      where: { id: actor.personId },
+      select: { status: true, membership: { select: { centerId: true, endedAt: true, center: { select: { active: true } } } } },
+    })
+    const center = await tx.center.findUnique({ where: { id: centerId }, select: { active: true } })
+    if (!account || account.personId !== actor.personId || account.status !== AccountStatus.ENABLED
+      || account.mustChangePassword || account.adminLevel !== AdminLevel.MEMBER || !person
+      || (person.status !== 'PREPARATORY' && person.status !== 'FORMAL_MEMBER') || !center?.active) {
+      throw this.forbidden()
+    }
+    if (person.membership && (person.membership.endedAt || !person.membership.center.active || person.membership.centerId !== centerId
+      || (requestedCenterId !== undefined && requestedCenterId !== person.membership.centerId))) {
+      throw this.forbidden()
+    }
+  }
+
+  private async resolveMemberAvatarCenter(actor: MemberAvatarActor, requestedCenterId?: string): Promise<string> {
+    const account = await this.prisma.account.findUnique({ where: { id: actor.id }, select: { personId: true, status: true, adminLevel: true, mustChangePassword: true } })
+    const person = await this.prisma.person.findUnique({
+      where: { id: actor.personId },
+      select: { status: true, membership: { select: { centerId: true, endedAt: true, center: { select: { active: true } } } } },
+    })
+    if (!account || account.personId !== actor.personId || account.status !== AccountStatus.ENABLED
+      || account.mustChangePassword || account.adminLevel !== AdminLevel.MEMBER || !person
+      || (person.status !== 'PREPARATORY' && person.status !== 'FORMAL_MEMBER')) throw this.forbidden()
+
+    if (person.membership && !person.membership.endedAt && person.membership.center.active) {
+      if (requestedCenterId !== undefined && requestedCenterId !== person.membership.centerId) throw this.forbidden()
+      return person.membership.centerId
+    }
+    if (person.status !== 'PREPARATORY') throw this.forbidden()
+    const center = await this.prisma.center.findFirst({
+      where: { active: true }, orderBy: [{ slug: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], select: { id: true },
+    })
+    if (!center) throw new DomainError('AVATAR_CENTER_REQUIRED', 'An active center is required for avatar upload', 503)
+    return center.id
+  }
+
+  private async visibleMemberAvatarUploadForCompletion(actor: MemberAvatarActor, uploadId: string) {
+    const upload = await this.prisma.upload.findUnique({ where: { id: uploadId }, select: uploadCompletionSelect })
+    if (!upload || upload.createdByAccountId !== actor.id || upload.kind !== MediaKind.IMAGE) {
+      throw new DomainError('UPLOAD_NOT_FOUND', 'Upload not found', 404)
+    }
+    await this.requireMemberAvatarScope(this.prisma, actor, upload.centerId)
+    return upload
   }
 
   private assertVisibleUpload<T extends { centerId: string; createdByAccountId: string }>(

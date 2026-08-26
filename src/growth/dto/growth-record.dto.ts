@@ -7,21 +7,21 @@ export class CreateGrowthRecordDto {
   @Min(0)
   expectedVersion!: number
 
-  @ApiProperty({ maxLength: 200 })
+  @ApiProperty({ maxLength: 60 })
   @IsString()
   @Matches(/\S/, { message: 'title must contain non-whitespace characters' })
-  @MaxLength(200)
+  @MaxLength(60)
   title!: string
 
-  @ApiProperty({ maxLength: 80 })
+  @ApiProperty({ maxLength: 30 })
   @IsString()
   @Matches(/\S/, { message: 'category must contain non-whitespace characters' })
-  @MaxLength(80)
+  @MaxLength(30)
   category!: string
 
-  @ApiProperty({ description: 'Private member reflection; never publicly projected.', maxLength: 5000 })
+  @ApiProperty({ description: 'Private member reflection; never publicly projected.', maxLength: 1000 })
   @IsString()
-  @MaxLength(5000)
+  @MaxLength(1000)
   reflection!: string
 
   @ApiProperty({ format: 'date', pattern: '^\\d{4}-\\d{2}-\\d{2}$' })
@@ -36,21 +36,21 @@ export class UpdateGrowthRecordDto {
   @Min(1)
   expectedVersion!: number
 
-  @ApiProperty({ maxLength: 200 })
+  @ApiProperty({ maxLength: 60 })
   @IsString()
   @Matches(/\S/, { message: 'title must contain non-whitespace characters' })
-  @MaxLength(200)
+  @MaxLength(60)
   title!: string
 
-  @ApiProperty({ maxLength: 80 })
+  @ApiProperty({ maxLength: 30 })
   @IsString()
   @Matches(/\S/, { message: 'category must contain non-whitespace characters' })
-  @MaxLength(80)
+  @MaxLength(30)
   category!: string
 
-  @ApiProperty({ description: 'Private member reflection; never publicly projected.', maxLength: 5000 })
+  @ApiProperty({ description: 'Private member reflection; never publicly projected.', maxLength: 1000 })
   @IsString()
-  @MaxLength(5000)
+  @MaxLength(1000)
   reflection!: string
 
   @ApiProperty({ format: 'date', pattern: '^\\d{4}-\\d{2}-\\d{2}$' })

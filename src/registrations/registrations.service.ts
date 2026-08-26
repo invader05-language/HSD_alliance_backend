@@ -5,6 +5,7 @@ import { requireLiveAdmin, requireLiveAdminScope } from '../auth/live-admin'
 import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
 import type { CreateRegistrationDto, DecideRegistrationDto, RegistrationCommandDto } from './dto/registration.dto'
+import type { ListMemberActivityRegistrationsDto } from './dto/list-member-activity-registrations.dto'
 
 interface Actor { id: string; requestId: string }
 
@@ -58,6 +59,30 @@ export class RegistrationsService {
     return this.response(registration)
   }
 
+  async listMine(actorId: string, query: ListMemberActivityRegistrationsDto) {
+    const where: Prisma.ActivityRegistrationWhereInput = {
+      accountId: actorId,
+      ...(query.status ? { status: query.status.toUpperCase() as ActivityRegistrationStatus } : {}),
+    }
+    const [total, registrations] = await this.prisma.$transaction([
+      this.prisma.activityRegistration.count({ where }),
+      this.prisma.activityRegistration.findMany({
+        where,
+        include: { activity: { include: { publishedRevision: true } } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+    ])
+    return {
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+      totalPages: Math.ceil(total / query.pageSize),
+      items: registrations.map((registration) => this.memberResponse(registration)),
+    }
+  }
+
   async listForAdmin(actorId: string, activityId: string) {
     return this.prisma.$transaction(async (tx) => {
       const actor = await requireLiveAdmin(tx, actorId)
@@ -71,6 +96,40 @@ export class RegistrationsService {
   }
 
   private response(registration: any) { return { id: registration.id, activityId: registration.activityId, status: registration.status.toLowerCase(), version: registration.version, createdAt: registration.createdAt.toISOString(), updatedAt: registration.updatedAt.toISOString(), decidedAt: registration.decidedAt?.toISOString() ?? null, cancelledAt: registration.cancelledAt?.toISOString() ?? null, decisionReason: registration.decisionReason ?? null } }
+  private memberResponse(registration: any) {
+    const activity = registration.activity
+    const revision = activity.publishedRevision
+    const snapshot = this.objectSnapshot(revision?.publicSnapshot)
+    return {
+      id: registration.id,
+      activityId: registration.activityId,
+      status: registration.status.toLowerCase(),
+      version: registration.version,
+      createdAt: registration.createdAt.toISOString(),
+      updatedAt: registration.updatedAt.toISOString(),
+      decidedAt: registration.decidedAt?.toISOString() ?? null,
+      cancelledAt: registration.cancelledAt?.toISOString() ?? null,
+      activity: {
+        slug: activity.slug,
+        title: this.stringValue(snapshot?.title, revision?.title),
+        type: this.stringValue(snapshot?.type, revision?.type),
+        date: this.stringValue(snapshot?.date, revision?.date),
+        time: this.stringValue(snapshot?.time, revision?.time),
+        location: this.stringValue(snapshot?.location, revision?.location),
+        summary: this.stringValue(snapshot?.summary, revision?.summary),
+        registrationEndAt: revision?.registrationEndAt?.toISOString() ?? null,
+        publishedAt: activity.publishedAt?.toISOString() ?? null,
+        cover: this.objectSnapshot(snapshot?.cover),
+        available: activity.status === 'PUBLISHED' && Boolean(revision?.publicSnapshot),
+      },
+    }
+  }
+  private objectSnapshot(value: unknown): Record<string, unknown> | null {
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+  }
+  private stringValue(...values: unknown[]) {
+    return values.find((value): value is string => typeof value === 'string') ?? ''
+  }
   private async withDuplicateConflict<T>(operation: () => Promise<T>): Promise<T> { try { return await operation() } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new DomainError('ACTIVITY_REGISTRATION_DUPLICATE', 'Member is already registered for this activity', 409); throw error } }
   private lock(tx: Prisma.TransactionClient, id: string) { return tx.$queryRaw(Prisma.sql`SELECT "id" FROM "activity_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`) }
   private scopeError() { return new DomainError('ACTIVITY_CENTER_SCOPE_REQUIRED', 'Activity is outside the administrator center scope', 403) }

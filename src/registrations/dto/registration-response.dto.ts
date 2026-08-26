@@ -13,4 +13,39 @@ export class RegistrationResponseDto {
   @ApiProperty({ required: false }) memberName?: string
 }
 export class RegistrationListResponseDto { @ApiProperty({ type: () => [RegistrationResponseDto] }) items!: RegistrationResponseDto[] }
-export const REGISTRATION_RESPONSE_MODELS = [RegistrationResponseDto, RegistrationListResponseDto] as const
+
+export class MemberActivitySummaryResponseDto {
+  @ApiProperty() slug!: string
+  @ApiProperty() title!: string
+  @ApiProperty() type!: string
+  @ApiProperty() date!: string
+  @ApiProperty() time!: string
+  @ApiProperty() location!: string
+  @ApiProperty() summary!: string
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) registrationEndAt!: string | null
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) publishedAt!: string | null
+  @ApiProperty({ type: Object, nullable: true }) cover!: Record<string, unknown> | null
+  @ApiProperty() available!: boolean
+}
+
+export class MemberActivityRegistrationResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty({ format: 'uuid' }) activityId!: string
+  @ApiProperty({ enum: ['registered', 'accepted', 'rejected', 'cancelled'] }) status!: string
+  @ApiProperty() version!: number
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+  @ApiProperty({ format: 'date-time' }) updatedAt!: string
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) decidedAt!: string | null
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) cancelledAt!: string | null
+  @ApiProperty({ type: () => MemberActivitySummaryResponseDto }) activity!: MemberActivitySummaryResponseDto
+}
+
+export class MemberActivityRegistrationListResponseDto {
+  @ApiProperty({ type: 'integer', minimum: 1 }) page!: number
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 100 }) pageSize!: number
+  @ApiProperty({ type: 'integer', minimum: 0 }) total!: number
+  @ApiProperty({ type: 'integer', minimum: 0 }) totalPages!: number
+  @ApiProperty({ type: () => [MemberActivityRegistrationResponseDto] }) items!: MemberActivityRegistrationResponseDto[]
+}
+
+export const REGISTRATION_RESPONSE_MODELS = [RegistrationResponseDto, RegistrationListResponseDto, MemberActivitySummaryResponseDto, MemberActivityRegistrationResponseDto, MemberActivityRegistrationListResponseDto] as const
