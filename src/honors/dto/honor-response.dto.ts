@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger'
 
 export class AdminHonorResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
-  @ApiProperty({ description: 'Stable external honor identifier used by recycle routes.' }) publicId!: string
+  @ApiProperty({ description: 'Stable external honor identifier.' }) publicId!: string
   @ApiProperty({ format: 'uuid' }) personId!: string
   @ApiProperty({ format: 'uuid' }) centerId!: string
   @ApiProperty() memberName!: string

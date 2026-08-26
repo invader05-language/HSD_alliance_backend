@@ -22,7 +22,6 @@ import { GalleriesModule } from './galleries/galleries.module'
 import { ResourcesModule } from './resources/resources.module'
 import { HonorsModule } from './honors/honors.module'
 import { GrowthModule } from './growth/growth.module'
-import { RecycleModule } from './recycle/recycle.module'
 import { OrganizationPositionModule } from './organization-positions/organization-position.module'
 import { HomepageModule } from './homepage/homepage.module'
 import { AuditAdminModule } from './audit/audit-admin.module'
@@ -59,7 +58,6 @@ import { PublicTimelineModule } from './timeline/public-timeline.module'
     ResourcesModule,
     HonorsModule,
     GrowthModule,
-    RecycleModule,
     HelpModule,
     PublicTimelineModule,
     HealthModule,
