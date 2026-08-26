@@ -56,6 +56,34 @@ describe('growth records HTTP API', () => {
     expect(response.statusCode).toBe(401)
   })
 
+  it('enforces the bounded title, category, and reflection lengths on create and update', async () => {
+    const member = await publicMember('growth-length-limits', '202608150007')
+    const headers = await login(member.account.username, 'growth-length-limits-request')
+    const base = { expectedVersion: 0, title: 'Valid title', category: 'project', reflection: 'Valid reflection', occurredOn: '2026-08-10' }
+    for (const override of [
+      { title: 'x'.repeat(61) },
+      { category: 'x'.repeat(31) },
+      { reflection: 'x'.repeat(1001) },
+    ]) {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/members/me/growth-records', headers, payload: { ...base, ...override } })
+      expect(response.statusCode, response.body).toBe(400)
+      expect(response.json().code).toBe('VALIDATION_FAILED')
+    }
+    const created = await app.inject({ method: 'POST', url: '/api/v1/members/me/growth-records', headers, payload: base })
+    expect(created.statusCode, created.body).toBe(201)
+    const id = created.json().id as string
+    for (const override of [
+      { title: 'x'.repeat(61) },
+      { category: 'x'.repeat(31) },
+      { reflection: 'x'.repeat(1001) },
+    ]) {
+      const response = await app.inject({ method: 'PATCH', url: `/api/v1/members/me/growth-records/${id}`, headers, payload: { ...base, expectedVersion: 1, ...override } })
+      expect(response.statusCode, response.body).toBe(400)
+      expect(response.json().code).toBe('VALIDATION_FAILED')
+    }
+    expect(await prisma.growthRecord.findUniqueOrThrow({ where: { id } })).toMatchObject({ version: 1, title: 'Valid title', category: 'project' })
+  })
+
   it('keeps CRUD records self-only even from other members and owners, with CSRF, versions, correlation, audit, and no public projection', async () => {
     const member = await publicMember('growth-member', '202608150001')
     const outsider = await createLoginAccount(prisma, 'growth-outsider', { studentId: '202608150002' })

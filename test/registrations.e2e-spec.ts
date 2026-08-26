@@ -39,6 +39,90 @@ describe('unlimited activity registrations HTTP API', () => {
     return prisma.activity.update({ where: { id: activity.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
   }
 
+  async function seedPublishedActivity(centerId: string, ownerAccountId: string, slug: string, publishedAt: string) {
+    const activity = await prisma.activity.create({ data: {
+      centerId, slug, status: 'PUBLISHED', version: 4, registrationOpen: true,
+      createdByAccountId: ownerAccountId, publishedAt: new Date(publishedAt),
+    } })
+    const revision = await prisma.activityRevision.create({ data: {
+      activityId: activity.id, revisionNumber: 1, title: `Title ${slug}`, type: 'workshop', date: '2026-09-12', time: '19:00-21:00',
+      location: 'Lab', summary: `Summary ${slug}`, content: `Content ${slug}`, agenda: ['Welcome'], registrationEndAt: new Date('2040-09-11T23:59:59.000Z'),
+      publicSnapshot: {
+        slug, title: `Title ${slug}`, type: 'workshop', date: '2026-09-12', time: '19:00-21:00', location: 'Lab',
+        summary: `Summary ${slug}`, content: `Content ${slug}`, agenda: ['Welcome'], registrationEndAt: '2040-09-11T23:59:59.000Z',
+        cover: null, details: [],
+      },
+      createdByAccountId: ownerAccountId,
+    } })
+    return prisma.activity.update({ where: { id: activity.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
+  }
+
+  it('lists only the current member registrations with stable server pagination and public activity summaries', async () => {
+    const center = await prisma.center.create({ data: { slug: 'registration-mine-list', name: 'Registration mine list' } })
+    const owner = await createLoginAccount(prisma, 'registration-mine-owner', { adminLevel: 'OWNER', studentId: '202608110213' })
+    const member = await createLoginAccount(prisma, 'registration-mine-member', { studentId: '202608110214' })
+    const outsider = await createLoginAccount(prisma, 'registration-mine-outsider', { studentId: '202608110215' })
+    const first = await seedPublishedActivity(center.id, owner.id, 'mine-list-first', '2026-08-20T10:00:00.000Z')
+    const second = await seedPublishedActivity(center.id, owner.id, 'mine-list-second', '2026-08-21T10:00:00.000Z')
+    const third = await seedPublishedActivity(center.id, owner.id, 'mine-list-third', '2026-08-22T10:00:00.000Z')
+
+    await prisma.activityRegistration.createMany({ data: [
+      { activityId: first.id, accountId: member.id, status: 'REJECTED', createdAt: new Date('2026-08-23T10:00:00.000Z'), updatedAt: new Date('2026-08-23T10:00:00.000Z') },
+      { activityId: second.id, accountId: member.id, status: 'ACCEPTED', createdAt: new Date('2026-08-24T10:00:00.000Z'), updatedAt: new Date('2026-08-24T10:00:00.000Z') },
+      { activityId: third.id, accountId: member.id, status: 'REGISTERED', createdAt: new Date('2026-08-25T10:00:00.000Z'), updatedAt: new Date('2026-08-25T10:00:00.000Z') },
+      { activityId: first.id, accountId: outsider.id, status: 'REGISTERED' },
+    ] })
+
+    const memberHeaders = await login(member.username)
+    const firstPage = await app.inject({ method: 'GET', url: '/api/v1/members/me/activity-registrations?page=1&pageSize=2', headers: memberHeaders })
+    expect(firstPage.statusCode, firstPage.body).toBe(200)
+    expect(firstPage.json()).toMatchObject({
+      page: 1, pageSize: 2, total: 3, totalPages: 2,
+      items: [
+        { activity: { slug: 'mine-list-third', title: 'Title mine-list-third' }, status: 'registered' },
+        { activity: { slug: 'mine-list-second', title: 'Title mine-list-second' }, status: 'accepted' },
+      ],
+    })
+    expect(firstPage.json().items[0]).toEqual(expect.objectContaining({
+      id: expect.any(String), activityId: third.id, version: 1, createdAt: '2026-08-25T10:00:00.000Z',
+      activity: expect.objectContaining({ type: 'workshop', date: '2026-09-12', time: '19:00-21:00', location: 'Lab', available: true }),
+    }))
+    expect(firstPage.json().items[0]).not.toHaveProperty('decisionReason')
+    expect(JSON.stringify(firstPage.json())).not.toMatch(/centerId|createdByAccountId|internalNote|objectKey|accountId/i)
+
+    const accepted = await app.inject({ method: 'GET', url: '/api/v1/members/me/activity-registrations?status=accepted', headers: memberHeaders })
+    expect(accepted.statusCode, accepted.body).toBe(200)
+    expect(accepted.json()).toMatchObject({ page: 1, pageSize: 20, total: 1, totalPages: 1, items: [{ activity: { slug: 'mine-list-second' }, status: 'accepted' }] })
+
+    const outsiderList = await app.inject({ method: 'GET', url: '/api/v1/members/me/activity-registrations', headers: await login(outsider.username) })
+    expect(outsiderList.statusCode, outsiderList.body).toBe(200)
+    expect(outsiderList.json()).toMatchObject({ total: 1, totalPages: 1, items: [{ activity: { slug: 'mine-list-first' } }] })
+    const ownerList = await app.inject({ method: 'GET', url: '/api/v1/members/me/activity-registrations', headers: await login(owner.username) })
+    expect(ownerList.statusCode, ownerList.body).toBe(200)
+    expect(ownerList.json()).toEqual({ page: 1, pageSize: 20, total: 0, totalPages: 0, items: [] })
+  })
+
+  it('requires a valid member activity registration list query', async () => {
+    const member = await createLoginAccount(prisma, 'registration-mine-validation', { studentId: '202608110216' })
+    const headers = await login(member.username)
+    for (const query of ['page=0', 'pageSize=0', 'pageSize=101', 'status=unknown']) {
+      const response = await app.inject({ method: 'GET', url: `/api/v1/members/me/activity-registrations?${query}`, headers })
+      expect(response.statusCode, `${query}: ${response.body}`).toBe(400)
+      expect(response.json().code).toBe('VALIDATION_FAILED')
+    }
+  })
+
+  it('documents the member activity registration list contract', async () => {
+    const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json()
+    const operation = document.paths['/api/v1/members/me/activity-registrations'].get
+    expect(operation.responses['200'].content['application/json'].schema).toEqual({ $ref: '#/components/schemas/MemberActivityRegistrationListResponseDto' })
+    expect(operation.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'page', in: 'query', schema: expect.objectContaining({ type: 'integer', minimum: 1 }) }),
+      expect.objectContaining({ name: 'pageSize', in: 'query', schema: expect.objectContaining({ type: 'integer', maximum: 100 }) }),
+      expect.objectContaining({ name: 'status', in: 'query' }),
+    ]))
+  })
+
   it('requires an authenticated member, rejects duplicates and has no capacity or wait-list branch', async () => {
     const center = await prisma.center.create({ data: { slug: 'registration-open', name: 'Registration open' } })
     const owner = await createLoginAccount(prisma, 'registration-owner', { adminLevel: 'OWNER', studentId: '202608110201' })

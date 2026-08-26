@@ -209,4 +209,22 @@ describe('honors HTTP API', () => {
     expect(response.json()).toMatchObject({ code: 'VALIDATION_FAILED', requestId: expect.any(String) })
     expect(await prisma.honor.count()).toBe(0)
   })
+
+  it('enforces the bounded honor title, type, description, and proof reference lengths', async () => {
+    const center = await prisma.center.create({ data: { slug: `honor-length-${Math.random()}`, name: 'Honor length limits' } })
+    const member = await formalMember(`honor-length-${Math.random()}`, center.id, `2026${Math.floor(Math.random() * 1e8).toString().padStart(8, '0')}`)
+    const headers = await login(member.account.username)
+    const base = { expectedVersion: 0, title: 'Valid title', type: 'service', description: 'Valid description', awardedAt: '2026-08-01', proofReference: 'Valid proof', publicConsent: false }
+    for (const override of [
+      { title: 'x'.repeat(81) },
+      { type: 'x'.repeat(41) },
+      { description: 'x'.repeat(1001) },
+      { proofReference: 'x'.repeat(1001) },
+    ]) {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/members/me/honors', headers, payload: { ...base, ...override } })
+      expect(response.statusCode, response.body).toBe(400)
+      expect(response.json().code).toBe('VALIDATION_FAILED')
+    }
+    expect(await prisma.honor.count()).toBe(0)
+  })
 })
