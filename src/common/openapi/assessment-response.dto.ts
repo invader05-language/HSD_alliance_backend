@@ -101,15 +101,17 @@ export class AssessmentBatchResponseDto extends AssessmentBatchStateResponseDto 
   @ApiProperty({ type: () => AssessmentAdvanceBlockerDto, nullable: true })
   advanceBlocker!: AssessmentAdvanceBlockerDto | null
   @ApiProperty({ enum: [
+    'PUBLISH_BATCH',
+    'OPEN_BATCH',
     'CLOSE_BATCH',
-    'WAIT_FOR_BATCH_CLOSURE',
     'RECORD_CURRENT_ROUND_RESULTS',
+    'SUBMIT_ADJUSTMENT_PROPOSALS',
     'DECIDE_ADJUSTMENTS',
     'ADVANCE_ROUND',
     'PUBLISH_RESULTS',
     'NONE',
   ] })
-  nextAction!: 'CLOSE_BATCH' | 'WAIT_FOR_BATCH_CLOSURE' | 'RECORD_CURRENT_ROUND_RESULTS' | 'DECIDE_ADJUSTMENTS' | 'ADVANCE_ROUND' | 'PUBLISH_RESULTS' | 'NONE'
+  nextAction!: 'PUBLISH_BATCH' | 'OPEN_BATCH' | 'CLOSE_BATCH' | 'RECORD_CURRENT_ROUND_RESULTS' | 'SUBMIT_ADJUSTMENT_PROPOSALS' | 'DECIDE_ADJUSTMENTS' | 'ADVANCE_ROUND' | 'PUBLISH_RESULTS' | 'NONE'
   @ApiProperty({ type: () => [AssessmentCandidateDto] }) items!: AssessmentCandidateDto[]
 }
 

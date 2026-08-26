@@ -241,6 +241,130 @@ describe('recruitment assessment HTTP API', () => {
       adjustmentPending: 1,
       canAdvance: false,
       advanceBlocker: { code: 'ASSESSMENT_ADJUSTMENT_PENDING', count: 1 },
+      nextAction: 'SUBMIT_ADJUSTMENT_PROPOSALS',
+    })
+  })
+
+  it('returns executable lifecycle and adjustment actions without claiming an absent assessment state can advance', async () => {
+    const context = await seedAssessmentContext()
+    const detail = () => app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments`,
+      headers: { cookie: context.ownerHeaders.cookie },
+    })
+
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: { lifecycleStatus: 'DRAFT', manualOverride: 'NONE' },
+    })
+    expect((await detail()).json()).toMatchObject({
+      batch: { lifecycleStatus: 'draft' },
+      canAdvance: false,
+      nextAction: 'PUBLISH_BATCH',
+    })
+
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: {
+        lifecycleStatus: 'PUBLISHED',
+        manualOverride: 'NONE',
+        startAt: new Date(Date.now() + 60 * 60 * 1_000),
+        endAt: new Date(Date.now() + 2 * 60 * 60 * 1_000),
+      },
+    })
+    expect((await detail()).json()).toMatchObject({
+      batch: { lifecycleStatus: 'upcoming' },
+      canAdvance: false,
+      nextAction: 'OPEN_BATCH',
+    })
+
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: { lifecycleStatus: 'ARCHIVED', manualOverride: 'NONE' },
+    })
+    expect((await detail()).json()).toMatchObject({
+      batch: { lifecycleStatus: 'archived' },
+      canAdvance: false,
+      nextAction: 'NONE',
+    })
+
+    await prisma.recruitmentApplicationPreference.deleteMany({ where: { application: { batchId: context.batch.id } } })
+    await prisma.recruitmentApplication.deleteMany({ where: { batchId: context.batch.id } })
+    await prisma.recruitmentAssessmentBatch.deleteMany({ where: { batchId: context.batch.id } })
+    expect(await prisma.recruitmentAssessmentBatch.findUnique({ where: { batchId: context.batch.id } })).toBeNull()
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: { lifecycleStatus: 'CLOSED', manualOverride: 'FORCE_CLOSED', closedAt: new Date() },
+    })
+    expect((await detail()).json()).toMatchObject({
+      batch: { lifecycleStatus: 'closed' },
+      pending: 0,
+      canAdvance: false,
+      advanceBlocker: { code: 'ASSESSMENT_ROUND_INCOMPLETE', count: 0 },
+      nextAction: 'RECORD_CURRENT_ROUND_RESULTS',
+    })
+
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: {
+        lifecycleStatus: 'PUBLISHED',
+        manualOverride: 'NONE',
+        startAt: new Date(Date.now() - 60 * 60 * 1_000),
+        endAt: new Date(Date.now() + 60 * 60 * 1_000),
+      },
+    })
+    const adjustmentMediaApplication = await createApplication({
+      batchId: context.batch.id,
+      batchName: context.batch.name,
+      personId: context.mediaCandidate.person.id,
+      firstCenterId: context.centers.media.id,
+      laterCenterIds: [context.centers.baize.id, context.centers.talent.id],
+    })
+    const adjustmentPlanningApplication = await createApplication({
+      batchId: context.batch.id,
+      batchName: context.batch.name,
+      personId: context.planningCandidate.person.id,
+      firstCenterId: context.centers.planning.id,
+      laterCenterIds: [context.centers.media.id, context.centers.baize.id],
+    })
+    const adjustmentDetail = () => app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments`,
+      headers: { cookie: context.ownerHeaders.cookie },
+    })
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${adjustmentMediaApplication.id}/round-results`,
+      headers: context.ownerHeaders,
+      payload: { expectedVersion: 1, round: 1, outcome: 'FAILED' },
+    })).statusCode).toBe(201)
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${adjustmentPlanningApplication.id}/round-results`,
+      headers: context.ownerHeaders,
+      payload: { expectedVersion: 2, round: 1, outcome: 'PASSED' },
+    })).statusCode).toBe(201)
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: { lifecycleStatus: 'CLOSED', manualOverride: 'FORCE_CLOSED', closedAt: new Date() },
+    })
+    expect((await adjustmentDetail()).json()).toMatchObject({
+      adjustmentPending: 1,
+      canAdvance: false,
+      advanceBlocker: { code: 'ASSESSMENT_ADJUSTMENT_PENDING', count: 1 },
+      nextAction: 'SUBMIT_ADJUSTMENT_PROPOSALS',
+    })
+
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${adjustmentMediaApplication.id}/adjustment-proposals`,
+      headers: context.ownerHeaders,
+      payload: { expectedVersion: 3, targetCenterId: context.centers.talent.id },
+    })).statusCode).toBe(201)
+    expect((await adjustmentDetail()).json()).toMatchObject({
+      adjustmentPending: 1,
+      canAdvance: false,
+      advanceBlocker: { code: 'ASSESSMENT_ADJUSTMENT_PENDING', count: 1 },
       nextAction: 'DECIDE_ADJUSTMENTS',
     })
   })

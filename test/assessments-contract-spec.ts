@@ -59,7 +59,17 @@ describe('assessment OpenAPI contract', () => {
       advanceBlocker: { allOf: [{ $ref: '#/components/schemas/AssessmentAdvanceBlockerDto' }], nullable: true },
       nextAction: {
         type: 'string',
-        enum: ['CLOSE_BATCH', 'WAIT_FOR_BATCH_CLOSURE', 'RECORD_CURRENT_ROUND_RESULTS', 'DECIDE_ADJUSTMENTS', 'ADVANCE_ROUND', 'PUBLISH_RESULTS', 'NONE'],
+        enum: [
+          'PUBLISH_BATCH',
+          'OPEN_BATCH',
+          'CLOSE_BATCH',
+          'RECORD_CURRENT_ROUND_RESULTS',
+          'SUBMIT_ADJUSTMENT_PROPOSALS',
+          'DECIDE_ADJUSTMENTS',
+          'ADVANCE_ROUND',
+          'PUBLISH_RESULTS',
+          'NONE',
+        ],
       },
     })
     expect(assessmentBatch.required).toEqual(expect.arrayContaining([
