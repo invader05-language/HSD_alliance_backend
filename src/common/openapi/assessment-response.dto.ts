@@ -75,7 +75,41 @@ export class AssessmentBatchStateResponseDto {
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) publishedAt!: string | null
 }
 
+export class AssessmentBatchDetailDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty() name!: string
+  @ApiProperty({ enum: ['draft', 'upcoming', 'open', 'paused', 'closed', 'archived'] })
+  lifecycleStatus!: 'draft' | 'upcoming' | 'open' | 'paused' | 'closed' | 'archived'
+}
+
+export class AssessmentAdvanceBlockerDto {
+  @ApiProperty({ enum: [
+    'ASSESSMENT_BATCH_NOT_CLOSED',
+    'ASSESSMENT_NOT_EDITABLE',
+    'ASSESSMENT_ROUND_INCOMPLETE',
+    'ASSESSMENT_ADJUSTMENT_PENDING',
+  ] })
+  code!: 'ASSESSMENT_BATCH_NOT_CLOSED' | 'ASSESSMENT_NOT_EDITABLE' | 'ASSESSMENT_ROUND_INCOMPLETE' | 'ASSESSMENT_ADJUSTMENT_PENDING'
+  @ApiProperty({ minimum: 0 }) count!: number
+}
+
 export class AssessmentBatchResponseDto extends AssessmentBatchStateResponseDto {
+  @ApiProperty({ type: () => AssessmentBatchDetailDto }) batch!: AssessmentBatchDetailDto
+  @ApiProperty({ minimum: 0 }) pending!: number
+  @ApiProperty({ minimum: 0 }) adjustmentPending!: number
+  @ApiProperty() canAdvance!: boolean
+  @ApiProperty({ type: () => AssessmentAdvanceBlockerDto, nullable: true })
+  advanceBlocker!: AssessmentAdvanceBlockerDto | null
+  @ApiProperty({ enum: [
+    'CLOSE_BATCH',
+    'WAIT_FOR_BATCH_CLOSURE',
+    'RECORD_CURRENT_ROUND_RESULTS',
+    'DECIDE_ADJUSTMENTS',
+    'ADVANCE_ROUND',
+    'PUBLISH_RESULTS',
+    'NONE',
+  ] })
+  nextAction!: 'CLOSE_BATCH' | 'WAIT_FOR_BATCH_CLOSURE' | 'RECORD_CURRENT_ROUND_RESULTS' | 'DECIDE_ADJUSTMENTS' | 'ADVANCE_ROUND' | 'PUBLISH_RESULTS' | 'NONE'
   @ApiProperty({ type: () => [AssessmentCandidateDto] }) items!: AssessmentCandidateDto[]
 }
 
@@ -152,6 +186,8 @@ export const ASSESSMENT_RESPONSE_MODELS = [
   AssessmentFinalResultDto,
   AssessmentCandidateDto,
   AssessmentBatchStateResponseDto,
+  AssessmentBatchDetailDto,
+  AssessmentAdvanceBlockerDto,
   AssessmentBatchResponseDto,
   AssessmentAdjustmentTargetCatalogResponseDto,
   AssessmentRoundMutationResponseDto,

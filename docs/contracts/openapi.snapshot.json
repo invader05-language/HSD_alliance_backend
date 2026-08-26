@@ -15855,6 +15855,56 @@
           "items"
         ]
       },
+      "AssessmentBatchDetailDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "lifecycleStatus": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "upcoming",
+              "open",
+              "paused",
+              "closed",
+              "archived"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "lifecycleStatus"
+        ]
+      },
+      "AssessmentAdvanceBlockerDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "ASSESSMENT_BATCH_NOT_CLOSED",
+              "ASSESSMENT_NOT_EDITABLE",
+              "ASSESSMENT_ROUND_INCOMPLETE",
+              "ASSESSMENT_ADJUSTMENT_PENDING"
+            ]
+          },
+          "count": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "code",
+          "count"
+        ]
+      },
       "AssessmentPersonDto": {
         "type": "object",
         "properties": {
@@ -16106,6 +16156,40 @@
             "format": "date-time",
             "nullable": true
           },
+          "batch": {
+            "$ref": "#/components/schemas/AssessmentBatchDetailDto"
+          },
+          "pending": {
+            "type": "number",
+            "minimum": 0
+          },
+          "adjustmentPending": {
+            "type": "number",
+            "minimum": 0
+          },
+          "canAdvance": {
+            "type": "boolean"
+          },
+          "advanceBlocker": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentAdvanceBlockerDto"
+              }
+            ]
+          },
+          "nextAction": {
+            "type": "string",
+            "enum": [
+              "CLOSE_BATCH",
+              "WAIT_FOR_BATCH_CLOSURE",
+              "RECORD_CURRENT_ROUND_RESULTS",
+              "DECIDE_ADJUSTMENTS",
+              "ADVANCE_ROUND",
+              "PUBLISH_RESULTS",
+              "NONE"
+            ]
+          },
           "items": {
             "type": "array",
             "items": {
@@ -16118,6 +16202,12 @@
           "status",
           "version",
           "publishedAt",
+          "batch",
+          "pending",
+          "adjustmentPending",
+          "canAdvance",
+          "advanceBlocker",
+          "nextAction",
           "items"
         ]
       },

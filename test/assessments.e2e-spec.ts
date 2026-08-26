@@ -182,6 +182,69 @@ describe('recruitment assessment HTTP API', () => {
     expect(member.statusCode).toBe(403)
   })
 
+  it('returns an actionable assessment batch workflow contract that distinguishes open, incomplete, and adjustment-blocked rounds', async () => {
+    const context = await seedAssessmentContext()
+    const detail = () => app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments`,
+      headers: { cookie: context.ownerHeaders.cookie },
+    })
+
+    const open = await detail()
+    expect(open.statusCode).toBe(200)
+    expect(open.json()).toMatchObject({
+      batch: { id: context.batch.id, name: context.batch.name, lifecycleStatus: 'open' },
+      currentRound: 1,
+      status: 'ASSESSING',
+      pending: 2,
+      adjustmentPending: 0,
+      canAdvance: false,
+      advanceBlocker: { code: 'ASSESSMENT_BATCH_NOT_CLOSED', count: 0 },
+      nextAction: 'CLOSE_BATCH',
+    })
+
+    const failed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/round-results`,
+      headers: context.ownerHeaders,
+      payload: { expectedVersion: 1, round: 1, outcome: 'FAILED' },
+    })
+    expect(failed.statusCode).toBe(201)
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: { lifecycleStatus: 'CLOSED', manualOverride: 'FORCE_CLOSED', closedAt: new Date() },
+    })
+
+    const incomplete = await detail()
+    expect(incomplete.statusCode).toBe(200)
+    expect(incomplete.json()).toMatchObject({
+      batch: { id: context.batch.id, name: context.batch.name, lifecycleStatus: 'closed' },
+      pending: 1,
+      adjustmentPending: 1,
+      canAdvance: false,
+      advanceBlocker: { code: 'ASSESSMENT_ROUND_INCOMPLETE', count: 1 },
+      nextAction: 'RECORD_CURRENT_ROUND_RESULTS',
+    })
+
+    const passed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.planningApplication.id}/round-results`,
+      headers: context.ownerHeaders,
+      payload: { expectedVersion: 2, round: 1, outcome: 'PASSED' },
+    })
+    expect(passed.statusCode).toBe(201)
+
+    const adjustmentBlocked = await detail()
+    expect(adjustmentBlocked.statusCode).toBe(200)
+    expect(adjustmentBlocked.json()).toMatchObject({
+      pending: 0,
+      adjustmentPending: 1,
+      canAdvance: false,
+      advanceBlocker: { code: 'ASSESSMENT_ADJUSTMENT_PENDING', count: 1 },
+      nextAction: 'DECIDE_ADJUSTMENTS',
+    })
+  })
+
   it('lists every active non-Baize adjustment target from the authoritative catalog', async () => {
     const context = await seedAssessmentContext()
     const unselected = await prisma.center.create({
