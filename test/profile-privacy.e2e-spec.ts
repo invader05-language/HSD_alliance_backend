@@ -317,7 +317,7 @@ describe('profile ownership and public privacy HTTP API', () => {
         grade: '2026',
         className: 'Class A',
         biography: 'Published biography.',
-        avatar: { kind: 'default', variant: 'white-hsd' },
+        avatar: { kind: 'asset', publicToken: approvedAsset.publicToken },
         center: { publicSlug: 'profile-public-center', name: 'Profile Public Center' },
         duty: 'CORE',
         honors: [],
@@ -353,12 +353,12 @@ describe('profile ownership and public privacy HTTP API', () => {
       centerDetail: centerDetail.json(),
     })
     expect(anonymousPayloads).not.toMatch(UUID_PATTERN)
-    expect(detail.json()).toMatchObject({ publicId: assetPublicMember.publicId, avatar: { kind: 'default', variant: 'white-hsd' } })
+    expect(detail.json()).toMatchObject({ publicId: assetPublicMember.publicId, avatar: { kind: 'asset', publicToken: approvedAsset.publicToken } })
     expect(legacyDetail.json().publicId).toBe(assetPublicMember.publicId)
     expect(legacyDetail.json().publicId).not.toBe(legacyProjection.publicId)
     expect(await prisma.person.findUniqueOrThrow({ where: { id: assetMember.personId } })).toMatchObject({
       avatarAssetId: approvedAsset.id,
-      avatarApproved: false,
+      avatarApproved: true,
     })
     expect(JSON.stringify({ list: list.json(), detail: detail.json() })).not.toMatch(
       /studentId|private-contact|account|session|internalNote|avatarObjectKey|private\/raw-object-key/,

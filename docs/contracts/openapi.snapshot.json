@@ -570,6 +570,220 @@
         ]
       }
     },
+    "/api/v1/members/me/avatar/uploads/intents": {
+      "post": {
+        "operationId": "MembersController_createAvatarUploadIntent",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMemberAvatarUploadIntentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadIntentResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Members"
+        ]
+      }
+    },
+    "/api/v1/members/me/avatar/uploads/{uploadId}/complete": {
+      "post": {
+        "operationId": "MembersController_completeAvatarUpload",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberAvatarUploadResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Members"
+        ]
+      }
+    },
+    "/api/v1/members/me/avatar": {
+      "delete": {
+        "operationId": "MembersController_removeAvatar",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberProfileResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Members"
+        ]
+      }
+    },
     "/api/v1/public/members": {
       "get": {
         "operationId": "PublicMembersController_list",
@@ -1015,6 +1229,647 @@
         "summary": "Promote a preparatory identity into a formal center membership",
         "tags": [
           "Administration"
+        ]
+      }
+    },
+    "/api/v1/admin/uploads": {
+      "get": {
+        "operationId": "UploadsController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "pageSize",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "uploading",
+                "processing",
+                "ready",
+                "failed",
+                "expired"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "image",
+                "video"
+              ]
+            }
+          },
+          {
+            "name": "centerId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadListResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Direct uploads"
+        ]
+      }
+    },
+    "/api/v1/admin/uploads/intents": {
+      "post": {
+        "operationId": "UploadsController_create",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUploadIntentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadIntentResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Direct uploads"
+        ]
+      }
+    },
+    "/api/v1/admin/uploads/{uploadId}/complete": {
+      "post": {
+        "operationId": "UploadsController_complete",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Direct uploads"
+        ]
+      }
+    },
+    "/api/v1/admin/uploads/{uploadId}": {
+      "get": {
+        "operationId": "UploadsController_get",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Direct uploads"
+        ]
+      }
+    },
+    "/api/v1/admin/uploads/{uploadId}/preview": {
+      "get": {
+        "operationId": "UploadsController_preview",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Direct uploads"
+        ]
+      }
+    },
+    "/api/v1/admin/media/attachments": {
+      "post": {
+        "operationId": "MediaController_bind",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMediaAttachmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaAttachmentResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Media attachments"
+        ]
+      }
+    },
+    "/api/v1/admin/media/attachments/{id}": {
+      "patch": {
+        "operationId": "MediaController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMediaAttachmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaAttachmentResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "Media attachments"
+        ]
+      }
+    },
+    "/api/v1/public/media/{publicToken}": {
+      "get": {
+        "operationId": "PublicMediaController_redirect",
+        "parameters": [
+          {
+            "name": "publicToken",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "tags": [
+          "Public media"
+        ]
+      }
+    },
+    "/api/v1/public/media/{publicToken}/thumbnail": {
+      "get": {
+        "operationId": "PublicMediaController_thumbnail",
+        "parameters": [
+          {
+            "name": "publicToken",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "tags": [
+          "Public media"
         ]
       }
     },
@@ -5168,258 +6023,6 @@
         ]
       }
     },
-    "/api/v1/admin/media/attachments": {
-      "post": {
-        "operationId": "MediaController_bind",
-        "parameters": [
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateMediaAttachmentDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MediaAttachmentResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "tags": [
-          "Media attachments"
-        ]
-      }
-    },
-    "/api/v1/admin/media/attachments/{id}": {
-      "patch": {
-        "operationId": "MediaController_update",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateMediaAttachmentDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MediaAttachmentResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "tags": [
-          "Media attachments"
-        ]
-      }
-    },
-    "/api/v1/public/media/{publicToken}": {
-      "get": {
-        "operationId": "PublicMediaController_redirect",
-        "parameters": [
-          {
-            "name": "publicToken",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "tags": [
-          "Public media"
-        ]
-      }
-    },
-    "/api/v1/public/media/{publicToken}/thumbnail": {
-      "get": {
-        "operationId": "PublicMediaController_thumbnail",
-        "parameters": [
-          {
-            "name": "publicToken",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "tags": [
-          "Public media"
-        ]
-      }
-    },
     "/api/v1/admin/recruitment/batches/{batchId}/assessments/adjustment-targets": {
       "get": {
         "operationId": "AssessmentsAdminController_listAdjustmentTargets",
@@ -7261,395 +7864,6 @@
         "summary": "Read the capability-filtered authoritative dashboard snapshot",
         "tags": [
           "Administration dashboard"
-        ]
-      }
-    },
-    "/api/v1/admin/uploads": {
-      "get": {
-        "operationId": "UploadsController_list",
-        "parameters": [
-          {
-            "name": "page",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "minimum": 1,
-              "default": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "name": "pageSize",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20,
-              "type": "integer"
-            }
-          },
-          {
-            "name": "q",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "maxLength": 100,
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "uploading",
-                "processing",
-                "ready",
-                "failed",
-                "expired"
-              ]
-            }
-          },
-          {
-            "name": "kind",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "image",
-                "video"
-              ]
-            }
-          },
-          {
-            "name": "centerId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UploadListResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "tags": [
-          "Direct uploads"
-        ]
-      }
-    },
-    "/api/v1/admin/uploads/intents": {
-      "post": {
-        "operationId": "UploadsController_create",
-        "parameters": [
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateUploadIntentDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UploadIntentResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "tags": [
-          "Direct uploads"
-        ]
-      }
-    },
-    "/api/v1/admin/uploads/{uploadId}/complete": {
-      "post": {
-        "operationId": "UploadsController_complete",
-        "parameters": [
-          {
-            "name": "uploadId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompleteUploadDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UploadResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "tags": [
-          "Direct uploads"
-        ]
-      }
-    },
-    "/api/v1/admin/uploads/{uploadId}": {
-      "get": {
-        "operationId": "UploadsController_get",
-        "parameters": [
-          {
-            "name": "uploadId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UploadResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "tags": [
-          "Direct uploads"
-        ]
-      }
-    },
-    "/api/v1/admin/uploads/{uploadId}/preview": {
-      "get": {
-        "operationId": "UploadsController_preview",
-        "parameters": [
-          {
-            "name": "uploadId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "tags": [
-          "Direct uploads"
         ]
       }
     },
@@ -12574,6 +12788,307 @@
           "expectedVersion"
         ]
       },
+      "CreateMemberAvatarUploadIntentDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional for members; formal members must match their current center. Preparatory members use a server-selected active center."
+          },
+          "fileName": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "byteSize": {
+            "type": "number",
+            "minimum": 1
+          },
+          "checksumSha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image"
+            ]
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "fileName",
+          "mimeType",
+          "byteSize",
+          "checksumSha256",
+          "kind"
+        ]
+      },
+      "UploadActorResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName"
+        ]
+      },
+      "UploadDestinationDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "url",
+          "headers"
+        ]
+      },
+      "UploadIntentResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdBy": {
+            "$ref": "#/components/schemas/UploadActorResponseDto"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "byteSize": {
+            "type": "number",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "processing",
+              "ready",
+              "failed",
+              "expired"
+            ]
+          },
+          "version": {
+            "type": "number",
+            "minimum": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "upload": {
+            "$ref": "#/components/schemas/UploadDestinationDto"
+          }
+        },
+        "required": [
+          "id",
+          "centerId",
+          "createdBy",
+          "fileName",
+          "mimeType",
+          "byteSize",
+          "kind",
+          "status",
+          "version",
+          "expiresAt",
+          "failureCode",
+          "completedAt",
+          "createdAt",
+          "updatedAt",
+          "upload"
+        ]
+      },
+      "UploadPartDto": {
+        "type": "object",
+        "properties": {
+          "partNumber": {
+            "type": "number",
+            "minimum": 1
+          },
+          "etag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "partNumber",
+          "etag"
+        ]
+      },
+      "CompleteUploadDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "minimum": 1
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadPartDto"
+            }
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "parts"
+        ]
+      },
+      "MemberAvatarUploadResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdBy": {
+            "$ref": "#/components/schemas/UploadActorResponseDto"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "byteSize": {
+            "type": "number",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "processing",
+              "ready",
+              "failed",
+              "expired"
+            ]
+          },
+          "version": {
+            "type": "number",
+            "minimum": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "assetId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Ready media asset identifier accepted by PATCH /members/me"
+          }
+        },
+        "required": [
+          "id",
+          "centerId",
+          "createdBy",
+          "fileName",
+          "mimeType",
+          "byteSize",
+          "kind",
+          "status",
+          "version",
+          "expiresAt",
+          "failureCode",
+          "completedAt",
+          "createdAt",
+          "updatedAt",
+          "assetId"
+        ]
+      },
       "CreateManagedMemberDto": {
         "type": "object",
         "properties": {
@@ -12708,6 +13223,396 @@
           "expectedVersion",
           "centerId",
           "duty"
+        ]
+      },
+      "UploadResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdBy": {
+            "$ref": "#/components/schemas/UploadActorResponseDto"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "byteSize": {
+            "type": "number",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "processing",
+              "ready",
+              "failed",
+              "expired"
+            ]
+          },
+          "version": {
+            "type": "number",
+            "minimum": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failureCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "centerId",
+          "createdBy",
+          "fileName",
+          "mimeType",
+          "byteSize",
+          "kind",
+          "status",
+          "version",
+          "expiresAt",
+          "failureCode",
+          "completedAt",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "UploadListResponseDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadResponseDto"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "pageSize",
+          "total",
+          "items"
+        ]
+      },
+      "CreateUploadIntentDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "video/mp4",
+              "video/webm"
+            ]
+          },
+          "byteSize": {
+            "type": "number",
+            "minimum": 1
+          },
+          "checksumSha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "centerId",
+          "fileName",
+          "mimeType",
+          "byteSize",
+          "checksumSha256",
+          "kind"
+        ]
+      },
+      "CreateMediaAttachmentDto": {
+        "type": "object",
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedUploadVersion": {
+            "type": "number",
+            "minimum": 1
+          },
+          "ownerType": {
+            "type": "string",
+            "enum": [
+              "content",
+              "portal_home",
+              "portal_join",
+              "project",
+              "activity",
+              "gallery",
+              "resource"
+            ]
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "cover",
+              "detail",
+              "visual"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "alt": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "landscape",
+              "portrait",
+              "wide"
+            ]
+          },
+          "sortOrder": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "uploadId",
+          "expectedUploadVersion",
+          "ownerType",
+          "ownerId",
+          "centerId",
+          "role",
+          "kind",
+          "title",
+          "caption",
+          "alt",
+          "aspect",
+          "sortOrder"
+        ]
+      },
+      "MediaAttachmentResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ownerType": {
+            "type": "string",
+            "enum": [
+              "content",
+              "portal_home",
+              "portal_join",
+              "project",
+              "activity",
+              "gallery",
+              "resource"
+            ]
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "cover",
+              "detail",
+              "visual"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "caption": {
+            "type": "string"
+          },
+          "alt": {
+            "type": "string"
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "landscape",
+              "portrait",
+              "wide"
+            ]
+          },
+          "sortOrder": {
+            "type": "number",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "failed"
+            ]
+          },
+          "version": {
+            "type": "number",
+            "minimum": 1
+          },
+          "uploadVersion": {
+            "type": "number",
+            "minimum": 1
+          },
+          "url": {
+            "type": "string"
+          },
+          "thumbnailUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ownerType",
+          "ownerId",
+          "centerId",
+          "role",
+          "kind",
+          "title",
+          "caption",
+          "alt",
+          "aspect",
+          "sortOrder",
+          "status",
+          "version",
+          "uploadVersion",
+          "url"
+        ]
+      },
+      "UpdateMediaAttachmentDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "alt": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "landscape",
+              "portrait",
+              "wide"
+            ]
+          },
+          "sortOrder": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "expectedVersion"
         ]
       },
       "Object": {
@@ -14916,229 +15821,6 @@
           "items"
         ]
       },
-      "CreateMediaAttachmentDto": {
-        "type": "object",
-        "properties": {
-          "uploadId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "expectedUploadVersion": {
-            "type": "number",
-            "minimum": 1
-          },
-          "ownerType": {
-            "type": "string",
-            "enum": [
-              "content",
-              "portal_home",
-              "portal_join",
-              "project",
-              "activity",
-              "gallery",
-              "resource"
-            ]
-          },
-          "ownerId": {
-            "type": "string"
-          },
-          "centerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "cover",
-              "detail",
-              "visual"
-            ]
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "image",
-              "video"
-            ]
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 200
-          },
-          "caption": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "alt": {
-            "type": "string",
-            "maxLength": 300
-          },
-          "aspect": {
-            "type": "string",
-            "enum": [
-              "landscape",
-              "portrait",
-              "wide"
-            ]
-          },
-          "sortOrder": {
-            "type": "number",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "uploadId",
-          "expectedUploadVersion",
-          "ownerType",
-          "ownerId",
-          "centerId",
-          "role",
-          "kind",
-          "title",
-          "caption",
-          "alt",
-          "aspect",
-          "sortOrder"
-        ]
-      },
-      "MediaAttachmentResponseDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "ownerType": {
-            "type": "string",
-            "enum": [
-              "content",
-              "portal_home",
-              "portal_join",
-              "project",
-              "activity",
-              "gallery",
-              "resource"
-            ]
-          },
-          "ownerId": {
-            "type": "string"
-          },
-          "centerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "cover",
-              "detail",
-              "visual"
-            ]
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "image",
-              "video"
-            ]
-          },
-          "title": {
-            "type": "string"
-          },
-          "caption": {
-            "type": "string"
-          },
-          "alt": {
-            "type": "string"
-          },
-          "aspect": {
-            "type": "string",
-            "enum": [
-              "landscape",
-              "portrait",
-              "wide"
-            ]
-          },
-          "sortOrder": {
-            "type": "number",
-            "minimum": 0
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ready",
-              "failed"
-            ]
-          },
-          "version": {
-            "type": "number",
-            "minimum": 1
-          },
-          "uploadVersion": {
-            "type": "number",
-            "minimum": 1
-          },
-          "url": {
-            "type": "string"
-          },
-          "thumbnailUrl": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "ownerType",
-          "ownerId",
-          "centerId",
-          "role",
-          "kind",
-          "title",
-          "caption",
-          "alt",
-          "aspect",
-          "sortOrder",
-          "status",
-          "version",
-          "uploadVersion",
-          "url"
-        ]
-      },
-      "UpdateMediaAttachmentDto": {
-        "type": "object",
-        "properties": {
-          "expectedVersion": {
-            "type": "number",
-            "minimum": 1
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 200
-          },
-          "caption": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "alt": {
-            "type": "string",
-            "maxLength": 300
-          },
-          "aspect": {
-            "type": "string",
-            "enum": [
-              "landscape",
-              "portrait",
-              "wide"
-            ]
-          },
-          "sortOrder": {
-            "type": "number",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "expectedVersion"
-        ]
-      },
       "AssessmentCenterDto": {
         "type": "object",
         "properties": {
@@ -16820,334 +17502,6 @@
           "portal",
           "media",
           "warnings"
-        ]
-      },
-      "UploadActorResponseDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          },
-          "displayName": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "username",
-          "displayName"
-        ]
-      },
-      "UploadResponseDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "centerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "createdBy": {
-            "$ref": "#/components/schemas/UploadActorResponseDto"
-          },
-          "fileName": {
-            "type": "string"
-          },
-          "mimeType": {
-            "type": "string"
-          },
-          "byteSize": {
-            "type": "number",
-            "minimum": 1
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "image",
-              "video"
-            ]
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "uploading",
-              "processing",
-              "ready",
-              "failed",
-              "expired"
-            ]
-          },
-          "version": {
-            "type": "number",
-            "minimum": 1
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "failureCode": {
-            "type": "string",
-            "nullable": true
-          },
-          "completedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "centerId",
-          "createdBy",
-          "fileName",
-          "mimeType",
-          "byteSize",
-          "kind",
-          "status",
-          "version",
-          "expiresAt",
-          "failureCode",
-          "completedAt",
-          "createdAt",
-          "updatedAt"
-        ]
-      },
-      "UploadListResponseDto": {
-        "type": "object",
-        "properties": {
-          "page": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "pageSize": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "total": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UploadResponseDto"
-            }
-          }
-        },
-        "required": [
-          "page",
-          "pageSize",
-          "total",
-          "items"
-        ]
-      },
-      "CreateUploadIntentDto": {
-        "type": "object",
-        "properties": {
-          "expectedVersion": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 0
-          },
-          "centerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "fileName": {
-            "type": "string",
-            "maxLength": 180
-          },
-          "mimeType": {
-            "type": "string",
-            "enum": [
-              "image/jpeg",
-              "image/png",
-              "image/webp",
-              "video/mp4",
-              "video/webm"
-            ]
-          },
-          "byteSize": {
-            "type": "number",
-            "minimum": 1
-          },
-          "checksumSha256": {
-            "type": "string",
-            "minLength": 64,
-            "maxLength": 64
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "image",
-              "video"
-            ]
-          }
-        },
-        "required": [
-          "expectedVersion",
-          "centerId",
-          "fileName",
-          "mimeType",
-          "byteSize",
-          "checksumSha256",
-          "kind"
-        ]
-      },
-      "UploadDestinationDto": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string"
-          },
-          "headers": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "url",
-          "headers"
-        ]
-      },
-      "UploadIntentResponseDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "centerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "createdBy": {
-            "$ref": "#/components/schemas/UploadActorResponseDto"
-          },
-          "fileName": {
-            "type": "string"
-          },
-          "mimeType": {
-            "type": "string"
-          },
-          "byteSize": {
-            "type": "number",
-            "minimum": 1
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "image",
-              "video"
-            ]
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "uploading",
-              "processing",
-              "ready",
-              "failed",
-              "expired"
-            ]
-          },
-          "version": {
-            "type": "number",
-            "minimum": 1
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "failureCode": {
-            "type": "string",
-            "nullable": true
-          },
-          "completedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "upload": {
-            "$ref": "#/components/schemas/UploadDestinationDto"
-          }
-        },
-        "required": [
-          "id",
-          "centerId",
-          "createdBy",
-          "fileName",
-          "mimeType",
-          "byteSize",
-          "kind",
-          "status",
-          "version",
-          "expiresAt",
-          "failureCode",
-          "completedAt",
-          "createdAt",
-          "updatedAt",
-          "upload"
-        ]
-      },
-      "UploadPartDto": {
-        "type": "object",
-        "properties": {
-          "partNumber": {
-            "type": "number",
-            "minimum": 1
-          },
-          "etag": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "partNumber",
-          "etag"
-        ]
-      },
-      "CompleteUploadDto": {
-        "type": "object",
-        "properties": {
-          "expectedVersion": {
-            "type": "number",
-            "minimum": 1
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UploadPartDto"
-            }
-          }
-        },
-        "required": [
-          "expectedVersion",
-          "parts"
         ]
       },
       "AdminProjectLeadSummaryDto": {

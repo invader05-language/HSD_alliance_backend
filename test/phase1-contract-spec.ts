@@ -142,6 +142,7 @@ describe('phase-one operational contract', () => {
       '/api/v1/health/live', '/api/v1/health/ready',
       '/api/v1/auth/login', '/api/v1/auth/session', '/api/v1/auth/change-password', '/api/v1/auth/logout', '/api/v1/auth/logout-all',
       '/api/v1/members/me', '/api/v1/public/members', '/api/v1/public/members/{publicId}', '/api/v1/public/core-members',
+      '/api/v1/members/me/avatar/uploads/intents', '/api/v1/members/me/avatar/uploads/{uploadId}/complete', '/api/v1/members/me/avatar',
       '/api/v1/public/centers', '/api/v1/public/centers/{publicSlug}',
       '/api/v1/admin/members', '/api/v1/admin/members/{personId}/promote', '/api/v1/admin/organization/centers', '/api/v1/admin/accounts',
       '/api/v1/admin/organization/positions/alliance-owners/{personId}',
@@ -175,6 +176,9 @@ describe('phase-one operational contract', () => {
       ['post', '/api/v1/auth/change-password', '201', 'AuthSessionResponseDto'],
       ['get', '/api/v1/members/me', '200', 'MemberProfileResponseDto'],
       ['patch', '/api/v1/members/me', '200', 'MemberProfileResponseDto'],
+      ['post', '/api/v1/members/me/avatar/uploads/intents', '201', 'UploadIntentResponseDto'],
+      ['post', '/api/v1/members/me/avatar/uploads/{uploadId}/complete', '200', 'MemberAvatarUploadResponseDto'],
+      ['delete', '/api/v1/members/me/avatar', '200', 'MemberProfileResponseDto'],
       ['get', '/api/v1/public/members', '200', 'PublicMemberListResponseDto'],
       ['get', '/api/v1/public/members/{publicId}', '200', 'PublicMemberResponseDto'],
       ['get', '/api/v1/public/core-members', '200', 'PublicMemberListResponseDto'],
@@ -204,6 +208,9 @@ describe('phase-one operational contract', () => {
       .toEqual(expect.arrayContaining(['mustChangePassword', 'csrfToken', 'expiresAt']))
     expect(document.components.schemas.MemberProfileResponseDto.properties)
       .toEqual(expect.objectContaining({ studentId: expect.any(Object), avatar: expect.any(Object), membership: expect.any(Object) }))
+    expect(document.components.schemas.CreateMemberAvatarUploadIntentDto.properties.centerId)
+      .toEqual(expect.objectContaining({ format: 'uuid' }))
+    expect(document.components.schemas.CreateMemberAvatarUploadIntentDto.required ?? []).not.toContain('centerId')
     expect(document.components.schemas.AdminAccountResponseDto.properties)
       .toEqual(expect.objectContaining({ id: expect.any(Object), person: expect.any(Object), version: expect.any(Object) }))
     const m23Mutations = [

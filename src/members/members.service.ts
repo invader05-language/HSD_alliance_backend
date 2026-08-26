@@ -355,6 +355,9 @@ export class MembersService {
         throw new DomainError('VERSION_CONFLICT', 'Member profile changed; refresh and retry', 409)
       }
       const biography = input.biography !== undefined ? input.biography : input.bio
+      const avatarUpdate = !enforceAdminScope && input.avatarAssetId !== undefined
+        ? await this.validateMemberAvatarAsset(tx, actor.id, personId, input.avatarAssetId, before)
+        : undefined
       const updated = await tx.person.update({
         where: { id: personId },
         data: {
@@ -366,9 +369,7 @@ export class MembersService {
           ...(!enforceAdminScope && input.publicProfileEnabled !== undefined
             ? { publicProfileEnabled: input.publicProfileEnabled }
             : {}),
-          ...(!enforceAdminScope && input.avatarAssetId !== undefined
-            ? { avatarAssetId: input.avatarAssetId, avatarApproved: false }
-            : {}),
+          ...(avatarUpdate ?? {}),
           version: { increment: 1 },
         },
         select: profileProjection,
@@ -380,6 +381,59 @@ export class MembersService {
       return updated
     })
     return profileResponse(person)
+  }
+
+  async removeMyAvatar(accountId: string, personId: string, requestId: string) {
+    const normalizedRequestId = requestId?.trim()
+    if (!normalizedRequestId) throw new DomainError('REQUEST_ID_REQUIRED', 'A profile mutation requires a request ID', 400)
+    const person = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM people WHERE id = ${personId}::uuid FOR UPDATE`
+      const before = await tx.person.findUnique({ where: { id: personId }, select: profileProjection })
+      if (!before) throw new DomainError('MEMBER_NOT_FOUND', 'Member profile does not exist', 404)
+      const account = await tx.account.findUnique({ where: { id: accountId }, select: { personId: true, status: true, adminLevel: true, mustChangePassword: true } })
+      if (!account || account.personId !== personId || account.status !== 'ENABLED' || account.adminLevel !== 'MEMBER' || account.mustChangePassword) {
+        throw new DomainError('FORBIDDEN', 'Member avatar permission is required', 403)
+      }
+      if (!before.avatarAssetId && !before.avatarApproved) return before
+      const updated = await tx.person.update({
+        where: { id: personId },
+        data: { avatarAssetId: null, avatarApproved: false, version: { increment: 1 } },
+        select: profileProjection,
+      })
+      await this.audit.record(tx, {
+        actorAccountId: accountId, actorType: 'ACCOUNT', action: 'member.avatar.removed', targetType: 'person', targetId: personId,
+        before: profileAudit(before), after: profileAudit(updated), requestId: normalizedRequestId,
+      })
+      return updated
+    })
+    return profileResponse(person)
+  }
+
+  private async validateMemberAvatarAsset(
+    tx: Prisma.TransactionClient,
+    accountId: string,
+    personId: string,
+    avatarAssetId: string | null,
+    person: {
+      status: string
+      membership: { centerId: string; endedAt: Date | null } | null
+    },
+  ) {
+    if (avatarAssetId === null) return { avatarAssetId: null, avatarApproved: false }
+    const asset = await tx.mediaAsset.findFirst({
+      where: {
+        id: avatarAssetId,
+        kind: 'IMAGE',
+        status: 'READY',
+        upload: { is: { createdByAccountId: accountId, kind: 'IMAGE', status: 'READY' } },
+      },
+      select: { id: true, centerId: true },
+    })
+    if (!asset) throw new DomainError('AVATAR_ASSET_NOT_FOUND', 'Avatar upload not found', 404)
+    if (person.status === 'FORMAL_MEMBER' && person.membership && !person.membership.endedAt && person.membership.centerId !== asset.centerId) {
+      throw new DomainError('AVATAR_CENTER_MISMATCH', 'Avatar upload does not belong to the member center', 422)
+    }
+    return { avatarAssetId: asset.id, avatarApproved: person.status === 'FORMAL_MEMBER' }
   }
 
   async listPublicMembers() {
