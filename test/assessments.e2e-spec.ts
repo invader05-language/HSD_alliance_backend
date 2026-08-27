@@ -700,6 +700,44 @@ describe('recruitment assessment HTTP API', () => {
     expect(await prisma.recruitmentAdjustmentProposal.count()).toBe(0)
   })
 
+  it('allows the owner to record a direct non-admission decision without a proposal', async () => {
+    const context = await seedAssessmentContext()
+
+    const failed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/round-results`,
+      headers: context.ownerHeaders,
+      payload: { expectedVersion: 1, round: 1, outcome: 'FAILED' },
+    })
+    expect(failed.statusCode).toBe(201)
+
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: { lifecycleStatus: 'CLOSED', manualOverride: 'FORCE_CLOSED', closedAt: new Date() },
+    })
+
+    const decision = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/adjustment-decisions`,
+      headers: context.ownerHeaders,
+      payload: {
+        expectedVersion: 2,
+        decision: 'NOT_ADMITTED',
+        targetCenterId: null,
+      },
+    })
+
+    expect(decision.statusCode).toBe(201)
+    expect(decision.json()).toMatchObject({
+      version: 3,
+      decision: {
+        decision: 'NOT_ADMITTED',
+        targetCenter: null,
+      },
+    })
+    expect(await prisma.recruitmentAdjustmentProposal.count()).toBe(0)
+  })
+
   it('rejects an inactive center as an owner adjustment decision target after a valid proposal', async () => {
     const context = await seedAssessmentContext()
     const inactive = await prisma.center.create({
