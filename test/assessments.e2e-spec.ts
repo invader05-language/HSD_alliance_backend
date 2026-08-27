@@ -241,7 +241,7 @@ describe('recruitment assessment HTTP API', () => {
       adjustmentPending: 1,
       canAdvance: false,
       advanceBlocker: { code: 'ASSESSMENT_ADJUSTMENT_PENDING', count: 1 },
-      nextAction: 'SUBMIT_ADJUSTMENT_PROPOSALS',
+      nextAction: 'DECIDE_ADJUSTMENTS',
     })
   })
 
@@ -352,7 +352,7 @@ describe('recruitment assessment HTTP API', () => {
       adjustmentPending: 1,
       canAdvance: false,
       advanceBlocker: { code: 'ASSESSMENT_ADJUSTMENT_PENDING', count: 1 },
-      nextAction: 'SUBMIT_ADJUSTMENT_PROPOSALS',
+      nextAction: 'DECIDE_ADJUSTMENTS',
     })
 
     expect((await app.inject({
@@ -660,6 +660,44 @@ describe('recruitment assessment HTTP API', () => {
       },
       { applicationId: secondApplication.id, decision: 'NOT_ADMITTED', targetCenterId: null },
     ])
+  })
+
+  it('allows the owner to record a direct final adjustment decision without a proposal', async () => {
+    const context = await seedAssessmentContext()
+
+    const failed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/round-results`,
+      headers: context.ownerHeaders,
+      payload: { expectedVersion: 1, round: 1, outcome: 'FAILED' },
+    })
+    expect(failed.statusCode).toBe(201)
+
+    await prisma.recruitmentBatch.update({
+      where: { id: context.batch.id },
+      data: { lifecycleStatus: 'CLOSED', manualOverride: 'FORCE_CLOSED', closedAt: new Date() },
+    })
+
+    const decision = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/adjustment-decisions`,
+      headers: context.ownerHeaders,
+      payload: {
+        expectedVersion: 2,
+        decision: 'ADMITTED',
+        targetCenterId: context.centers.talent.id,
+      },
+    })
+
+    expect(decision.statusCode).toBe(201)
+    expect(decision.json()).toMatchObject({
+      version: 3,
+      decision: {
+        decision: 'ADMITTED',
+        targetCenter: { id: context.centers.talent.id },
+      },
+    })
+    expect(await prisma.recruitmentAdjustmentProposal.count()).toBe(0)
   })
 
   it('rejects an inactive center as an owner adjustment decision target after a valid proposal', async () => {

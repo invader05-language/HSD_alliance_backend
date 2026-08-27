@@ -69,7 +69,6 @@ export class AssessmentsService {
     const assessmentStatus = batch.assessment?.status ?? 'ASSESSING'
     let pending = 0
     let adjustmentPending = 0
-    let adjustmentProposalPending = 0
     for (const application of applications) {
       const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
       if (!firstChoice) continue
@@ -78,7 +77,6 @@ export class AssessmentsService {
       if (failed) {
         if (application.acceptsAdjustment && !application.adjustmentDecision) {
           adjustmentPending += 1
-          if (!application.adjustmentProposal) adjustmentProposalPending += 1
         }
         continue
       }
@@ -112,8 +110,7 @@ export class AssessmentsService {
       : assessmentStatus === 'READY_TO_PUBLISH' ? 'PUBLISH_RESULTS'
         : assessmentStatus === 'PUBLISHED' ? 'NONE'
           : pending > 0 ? 'RECORD_CURRENT_ROUND_RESULTS'
-            : adjustmentProposalPending > 0 ? 'SUBMIT_ADJUSTMENT_PROPOSALS'
-              : adjustmentPending > 0 ? 'DECIDE_ADJUSTMENTS'
+            : adjustmentPending > 0 ? 'DECIDE_ADJUSTMENTS'
               : 'ADVANCE_ROUND'
 
     return {
@@ -468,9 +465,8 @@ export class AssessmentsService {
       })
       if (!application) throw new DomainError('ASSESSMENT_CANDIDATE_NOT_FOUND', 'Assessment candidate does not exist', 404)
       if (!application.acceptsAdjustment
-        || !application.roundResults.some(({ outcome }) => outcome === 'FAILED')
-        || !application.adjustmentProposal) {
-        throw new DomainError('ADJUSTMENT_NOT_ALLOWED', 'Candidate has no pending adjustment proposal', 422)
+        || !application.roundResults.some(({ outcome }) => outcome === 'FAILED')) {
+        throw new DomainError('ADJUSTMENT_NOT_ALLOWED', 'Candidate is not eligible for a final adjustment decision', 422)
       }
       if (application.adjustmentDecision) {
         throw new DomainError('ADJUSTMENT_DECISION_ALREADY_EXISTS', 'Adjustment decisions are immutable', 409)
