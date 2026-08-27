@@ -1,5 +1,8 @@
 import { PrismaClient } from '@prisma/client'
-import { PasswordService } from '../src/auth/password.service'
+// The deployment bundle contains compiled application code rather than the
+// TypeScript source tree, so use the same compiled password service that the
+// API uses at runtime. This keeps the QA utility runnable from a release.
+import { PasswordService } from '../dist/auth/password.service'
 
 export const QA_PREPARATORY_ACCOUNTS = [
   ['202699990021', 'QA 预备成员 21'],
