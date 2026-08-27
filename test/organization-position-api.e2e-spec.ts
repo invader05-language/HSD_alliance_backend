@@ -185,7 +185,15 @@ describe('OWNER-only organization position HTTP API', () => {
     expect(response.statusCode).toBe(200)
     expect(response.json()).toMatchObject({
       currentPermission: { accountId: owner.id, adminLevel: 'OWNER', adminCenterId: null },
-      items: [expect.objectContaining({ id: center.id, positions: [expect.objectContaining({ personId: firstMinister.personId, type: 'CENTER_MINISTER', centerId: center.id })] })],
+      items: [expect.objectContaining({
+        id: center.id,
+        positions: [expect.objectContaining({
+          personId: firstMinister.personId,
+          type: 'CENTER_MINISTER',
+          centerId: center.id,
+          projectId: null,
+        })],
+      })],
     })
   })
 })

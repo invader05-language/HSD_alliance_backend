@@ -69,7 +69,7 @@ export class OrganizationService {
         organizationPositions: {
           where: { revokedAt: null },
           orderBy: [{ appointedAt: 'asc' }, { id: 'asc' }],
-          select: { id: true, personId: true, type: true, centerId: true, version: true, appointedAt: true },
+          select: { id: true, personId: true, type: true, centerId: true, projectId: true, version: true, appointedAt: true },
         },
       },
     })

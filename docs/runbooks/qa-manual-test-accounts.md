@@ -17,6 +17,15 @@ The command accepts only the following fixed usernames:
 - `qa-member` — formal regular member
 - `202699990001` — preparatory member
 
+The following additional preparatory-member accounts are provisioned by the
+closeout utility for parallel recruitment and assessment scenarios:
+
+- `202699990021`
+- `202699990022`
+- `202699990023`
+- `202699990024`
+- `202699990025`
+
 Center ministers use the existing scoped administrator permission projection;
 the title is represented by the active organization position. Core member is a
 title/relationship on a normal `MEMBER` account, not a separate login role.
@@ -46,6 +55,19 @@ unset QA_MANUAL_ACCOUNT_PASSWORD QA_MANUAL_ACCOUNT_USERNAMES HSD_TEST_ACCOUNT_AC
 Run the command for the three newly provisioned minister accounts only after
 their official member-creation and center-appointment API calls have
 completed, or omit `QA_MANUAL_ACCOUNT_USERNAMES` once all eight accounts exist.
+
+The five additional preparatory accounts are created with the dedicated
+`qa:preparatory-accounts` utility. It refuses production mode, verifies that
+the active connection is `hsd_test`, never overwrites an existing account, and
+accepts the password only through `QA_PREPARATORY_PASSWORD`:
+
+```bash
+export NODE_ENV=qa
+read -r -s QA_PREPARATORY_PASSWORD
+export QA_PREPARATORY_PASSWORD
+pnpm qa:preparatory-accounts
+unset QA_PREPARATORY_PASSWORD NODE_ENV
+```
 
 ## Verification
 
