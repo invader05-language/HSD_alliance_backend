@@ -23,7 +23,7 @@ export class ActivitiesService {
       const revision = await tx.activityRevision.create({ data: { activityId: activity.id, revisionNumber: 1, createdByAccountId: actor.id, ...this.revisionData(input) } })
       const changed = await tx.activity.update({ where: { id: activity.id }, data: { workingRevisionId: revision.id }, include: { workingRevision: true } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'activity.draft.created', targetType: 'Activity', targetId: activity.id, after: { centerId: activity.centerId, slug: activity.slug, version: activity.version }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     }))
   }
 
@@ -43,7 +43,7 @@ export class ActivitiesService {
       const revision = await tx.activityRevision.create({ data: { activityId, revisionNumber: activity.workingRevision.revisionNumber + 1, createdByAccountId: actor.id, ...this.revisionData({ ...activity.workingRevision, ...input } as unknown as CreateActivityDto) } })
       const changed = await tx.activity.update({ where: { id: activityId }, data: { slug: input.slug ?? activity.slug, workingRevisionId: revision.id, version: { increment: 1 } }, include: { workingRevision: true } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'activity.draft.updated', targetType: 'Activity', targetId: activityId, before: { version: activity.version }, after: { version: changed.version }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     }))
   }
 
@@ -63,7 +63,7 @@ export class ActivitiesService {
       const changed = await tx.activity.update({ where: { id: activity.id }, data: { status: 'PUBLISHED', publishedRevisionId: activity.workingRevision.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: { workingRevision: true } })
       await this.media.recordDomainPublication(tx, 'activity', activity.workingRevision.id, attachments)
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'activity.published', targetType: 'Activity', targetId: activity.id, before: { version: activity.version }, after: { version: changed.version, revisionNumber: activity.workingRevision.revisionNumber }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     })
   }
 
@@ -81,7 +81,7 @@ export class ActivitiesService {
       const changed = await tx.activity.update({ where: { id: activity.id }, data: { registrationOpen: open, version: { increment: 1 } }, include: { workingRevision: true } })
       if (open) await this.outbox.enqueueActivityRegistrationOpened(tx, { activity: { id: activity.id, slug: activity.slug, version: changed.version }, revision: activity.publishedRevision, requestId: actor.requestId })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: open ? 'activity.registration.opened' : 'activity.registration.closed', targetType: 'Activity', targetId: activity.id, before: { version: activity.version, registrationOpen: activity.registrationOpen }, after: { version: changed.version, registrationOpen: open }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     })
   }
 
@@ -96,7 +96,7 @@ export class ActivitiesService {
       if (activity.status !== 'PUBLISHED') throw new DomainError('ACTIVITY_NOT_PUBLISHED', 'Activity is not published', 409)
       const changed = await tx.activity.update({ where: { id: activityId }, data: { status: 'OFFLINE', registrationOpen: false, offlineAt: new Date(), offlineReason: input.reason.trim(), version: { increment: 1 } }, include: { workingRevision: true } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'activity.offline', targetType: 'Activity', targetId: activity.id, reason: input.reason.trim(), before: { version: activity.version }, after: { version: changed.version }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     })
   }
 
@@ -119,7 +119,7 @@ export class ActivitiesService {
     return this.prisma.$transaction(async (tx) => {
       const actor = await requireLiveAdmin(tx, actorId)
       const rows = await tx.activity.findMany({ include: { workingRevision: true }, orderBy: { createdAt: 'desc' } })
-      return { items: rows.filter((row) => actor.adminLevel === AdminLevel.OWNER || actor.adminCenterId === row.centerId).map((row) => this.adminResponse(row)) }
+      return { items: await Promise.all(rows.filter((row) => actor.adminLevel === AdminLevel.OWNER || actor.adminCenterId === row.centerId).map((row) => this.adminResponse(tx, row))) }
     })
   }
   async detailForAdmin(actorId: string, activityId: string) {
@@ -129,7 +129,7 @@ export class ActivitiesService {
       const activity = await tx.activity.findUnique({ where: { id: activityId }, include: { workingRevision: true } })
       if (!activity?.workingRevision) throw new DomainError('ACTIVITY_NOT_FOUND', 'Activity not found', 404)
       requireLiveAdminScope(actor, activity.centerId, () => this.scopeError())
-      return this.adminResponse(activity)
+      return this.adminResponse(tx, activity)
     })
   }
   async publicDetail(slug: string) {
@@ -141,7 +141,15 @@ export class ActivitiesService {
   private revisionData(input: CreateActivityDto) { return { title: input.title, type: input.type, date: input.date, time: input.time, location: input.location, summary: input.summary, content: input.content, agenda: input.agenda as Prisma.InputJsonValue, registrationEndAt: new Date(input.registrationEndAt), coverAttachmentId: input.coverAttachmentId ?? null, detailAttachmentIds: (input.detailAttachmentIds ?? []) as Prisma.InputJsonValue } }
   private assertComplete(revision: any) { for (const value of [revision.title, revision.type, revision.date, revision.time, revision.location, revision.summary, revision.content]) if (typeof value !== 'string' || !value.trim()) throw new DomainError('ACTIVITY_INCOMPLETE', 'Activity draft is incomplete', 422); if (!this.stringArray(revision.agenda).length) throw new DomainError('ACTIVITY_INCOMPLETE', 'Activity agenda is required', 422) }
   private publicSnapshot(slug: string, revision: any, cover: object, details: object[]) { return { slug, title: revision.title, type: revision.type, date: revision.date, time: revision.time, location: revision.location, summary: revision.summary, content: revision.content, agenda: this.stringArray(revision.agenda), registrationEndAt: revision.registrationEndAt.toISOString(), cover, details } }
-  private adminResponse(activity: any) { const revision = activity.workingRevision; return { id: activity.id, centerId: activity.centerId, slug: activity.slug, status: activity.status.toLowerCase(), version: activity.version, registrationOpen: activity.registrationOpen, publishedAt: activity.publishedAt?.toISOString() ?? null, ...(revision ? { title: revision.title, type: revision.type, date: revision.date, time: revision.time, location: revision.location, summary: revision.summary, content: revision.content, agenda: this.stringArray(revision.agenda), registrationEndAt: revision.registrationEndAt.toISOString(), coverAttachmentId: revision.coverAttachmentId, detailAttachmentIds: this.stringArray(revision.detailAttachmentIds), revisionNumber: revision.revisionNumber } : {}) } }
+  private async adminResponse(tx: Prisma.TransactionClient, activity: any) {
+    const revision = activity.workingRevision
+    const detailAttachmentIds = revision ? this.stringArray(revision.detailAttachmentIds) : []
+    const attachmentIds = revision ? [revision.coverAttachmentId, ...detailAttachmentIds].filter((id): id is string => typeof id === 'string') : []
+    const attachments = attachmentIds.length ? await tx.mediaAttachment.findMany({ where: { id: { in: attachmentIds }, ownerType: MediaOwnerType.ACTIVITY, ownerId: activity.id }, include: { asset: true, upload: true } }) : []
+    const byId = new Map(attachments.map((attachment) => [attachment.id, attachment]))
+    const media = (id: string | null | undefined) => id ? this.media.adminAttachment(byId.get(id)) ?? { id } : null
+    return { id: activity.id, centerId: activity.centerId, slug: activity.slug, status: activity.status.toLowerCase(), version: activity.version, registrationOpen: activity.registrationOpen, publishedAt: activity.publishedAt?.toISOString() ?? null, ...(revision ? { title: revision.title, type: revision.type, date: revision.date, time: revision.time, location: revision.location, summary: revision.summary, content: revision.content, agenda: this.stringArray(revision.agenda), registrationEndAt: revision.registrationEndAt.toISOString(), coverAttachmentId: revision.coverAttachmentId, detailAttachmentIds, cover: media(revision.coverAttachmentId), details: detailAttachmentIds.map((id) => media(id)).filter(Boolean), revisionNumber: revision.revisionNumber } : {}) }
+  }
   private stringArray(value: unknown): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [] }
   private async withSlugConflict<T>(operation: () => Promise<T>): Promise<T> { try { return await operation() } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new DomainError('ACTIVITY_SLUG_CONFLICT', 'Activity slug already exists', 409); throw error } }
   private lock(tx: Prisma.TransactionClient, id: string) { return tx.$queryRaw(Prisma.sql`SELECT "id" FROM "activities" WHERE "id" = ${id}::uuid FOR UPDATE`) }

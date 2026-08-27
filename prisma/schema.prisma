@@ -1020,6 +1020,7 @@ model ProjectRevision {
   projectStage             String                           @map("project_stage")
   challenge                String
   solution                 String
+  memberNames              Json                             @default("[]") @map("member_names")
   coverAttachmentId        String?                          @map("cover_attachment_id") @db.Uuid
   detailAttachmentIds      Json                             @default("[]") @map("detail_attachment_ids")
   publicSnapshot           Json?                            @map("public_snapshot")

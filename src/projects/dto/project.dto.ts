@@ -17,7 +17,8 @@ export class CreateProjectDto {
   @ApiProperty() @IsString() @MaxLength(2000) solution!: string
   @ApiProperty({ enum: PROJECT_CATEGORY_VALUES }) @IsEnum(PROJECT_CATEGORY_VALUES) category!: ProjectCategory
   @ApiPropertyOptional({ type: Number, minimum: 1, nullable: true }) @IsOptional() @IsInt() @Min(1) displayOrder?: number | null
-  @ApiProperty({ type: [String], format: 'uuid' }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @IsUUID(undefined, { each: true }) memberPersonIds!: string[]
+  @ApiPropertyOptional({ type: [String], format: 'uuid' }) @IsOptional() @IsArray() @ArrayMaxSize(100) @IsUUID(undefined, { each: true }) memberPersonIds?: string[]
+  @ApiPropertyOptional({ type: [String], description: 'Project member names in display order' }) @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @IsString({ each: true }) @MaxLength(120, { each: true }) memberNames?: string[]
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() coverAttachmentId?: string
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(50) @IsUUID(undefined, { each: true }) detailAttachmentIds?: string[]
 }

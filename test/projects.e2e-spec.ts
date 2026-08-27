@@ -184,6 +184,19 @@ describe('projects HTTP API', () => {
     expect((await app.inject({ method: 'POST', url: `/api/v1/admin/projects/${draft.json().id}/publish`, headers, payload: { expectedVersion: updated.json().version } })).statusCode).toBe(201)
   })
 
+  it('accepts direct project member names and returns complete existing media in admin responses', async () => {
+    const center = await prisma.center.create({ data: { slug: 'project-named-members', name: 'Project named members' } })
+    const owner = await createLoginAccount(prisma, 'project-named-members-owner', { adminLevel: 'OWNER', studentId: '202608110006' })
+    const headers = await login(owner.username)
+    const draft = await app.inject({ method: 'POST', url: '/api/v1/admin/projects', headers, payload: {
+      expectedVersion: 0, centerId: center.id, slug: 'named-members-project', title: 'Project title', category: 'AI_APPLICATION', year: '2026',
+      description: 'Public project description', achievement: 'Achievement', projectStage: 'Pilot', challenge: 'Challenge', solution: 'Solution',
+      memberNames: ['Alice', 'Bob'],
+    } })
+    expect(draft.statusCode, draft.body).toBe(201)
+    expect(draft.json()).toMatchObject({ memberNames: ['Alice', 'Bob'], members: [{ name: 'Alice' }, { name: 'Bob' }] })
+  })
+
   it('serves a privacy-safe immutable public snapshot and removes it when offline', async () => {
     const center = await prisma.center.create({ data: { slug: 'project-public', name: 'Project public' } })
     const owner = await createLoginAccount(prisma, 'project-public-owner', { adminLevel: 'OWNER', studentId: '202608110005' })

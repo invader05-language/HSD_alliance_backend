@@ -18,15 +18,15 @@ export class ProjectsService {
       if (input.expectedVersion !== 0) throw this.versionConflict()
       requireLiveAdminScope(await requireLiveAdmin(tx, actor.id), input.centerId, () => this.scopeError())
       this.assertCategory(input.category)
-      const memberPersonIds = await this.validateProjectMembers(tx, input.centerId, input.memberPersonIds)
+      const members = await this.resolveProjectMembers(tx, input.centerId, input.memberNames, input.memberPersonIds)
       const project = await tx.project.create({ data: { centerId: input.centerId, slug: input.slug, displayOrder: input.displayOrder ?? null, createdByAccountId: actor.id } })
       const revision = await tx.projectRevision.create({ data: {
-        projectId: project.id, revisionNumber: 1, createdByAccountId: actor.id, ...this.revisionData(input),
+        projectId: project.id, revisionNumber: 1, createdByAccountId: actor.id, ...this.revisionData(input, members.names),
       } })
-      await this.createRevisionMembers(tx, revision.id, memberPersonIds)
+      await this.createRevisionMembers(tx, revision.id, members.ids)
       const changed = await tx.project.update({ where: { id: project.id }, data: { workingRevisionId: revision.id }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.draft.created', targetType: 'Project', targetId: project.id, after: { centerId: project.centerId, slug: project.slug, version: project.version }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     }))
   }
 
@@ -45,13 +45,13 @@ export class ProjectsService {
       }
       const nextInput = { ...project.workingRevision, ...input } as unknown as CreateProjectDto
       this.assertCategory(nextInput.category)
-      const memberPersonIds = await this.validateProjectMembers(tx, project.centerId, input.memberPersonIds ?? project.workingRevision.members.map((member) => member.personId))
-      const nextData = this.revisionData(nextInput)
+      const members = await this.resolveProjectMembers(tx, project.centerId, input.memberNames ?? this.memberNames(project.workingRevision), input.memberPersonIds ?? project.workingRevision.members.map((member) => member.personId))
+      const nextData = this.revisionData(nextInput, members.names)
       const revision = await tx.projectRevision.create({ data: { projectId, revisionNumber: project.workingRevision.revisionNumber + 1, createdByAccountId: actor.id, ...nextData } })
-      await this.createRevisionMembers(tx, revision.id, memberPersonIds)
+      await this.createRevisionMembers(tx, revision.id, members.ids)
       const changed = await tx.project.update({ where: { id: projectId }, data: { slug: input.slug ?? project.slug, ...(Object.prototype.hasOwnProperty.call(input, 'displayOrder') ? { displayOrder: input.displayOrder ?? null } : {}), workingRevisionId: revision.id, version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.draft.updated', targetType: 'Project', targetId: projectId, before: { version: project.version }, after: { version: changed.version }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     }))
   }
 
@@ -73,7 +73,7 @@ export class ProjectsService {
       const changed = await tx.project.update({ where: { id: project.id }, data: { status: 'PUBLISHED', publishedRevisionId: project.workingRevision.id, publishedAt: new Date(), offlineAt: null, offlineReason: null, version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.media.recordDomainPublication(tx, 'project', project.workingRevision.id, attachments)
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.published', targetType: 'Project', targetId: project.id, before: { version: project.version }, after: { version: changed.version, revisionNumber: project.workingRevision.revisionNumber }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     })
   }
 
@@ -88,7 +88,7 @@ export class ProjectsService {
       if (project.status !== 'PUBLISHED') throw new DomainError('PROJECT_NOT_PUBLISHED', 'Project is not published', 409)
       const changed = await tx.project.update({ where: { id: projectId }, data: { status: 'OFFLINE', offlineAt: new Date(), offlineReason: input.reason.trim(), version: { increment: 1 } }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'project.offline', targetType: 'Project', targetId: projectId, reason: input.reason.trim(), before: { version: project.version }, after: { version: changed.version }, requestId: actor.requestId })
-      return this.adminResponse(changed)
+      return this.adminResponse(tx, changed)
     })
   }
 
@@ -101,7 +101,7 @@ export class ProjectsService {
     return this.prisma.$transaction(async (tx) => {
       const actor = await requireLiveAdmin(tx, actorId)
       const rows = await tx.project.findMany({ include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } }, orderBy: { createdAt: 'desc' } })
-      return { items: rows.filter((row) => actor.adminLevel === AdminLevel.OWNER || actor.adminCenterId === row.centerId).map((row) => this.adminResponse(row)) }
+      return { items: await Promise.all(rows.filter((row) => actor.adminLevel === AdminLevel.OWNER || actor.adminCenterId === row.centerId).map((row) => this.adminResponse(tx, row))) }
     })
   }
 
@@ -112,7 +112,7 @@ export class ProjectsService {
       const project = await tx.project.findUnique({ where: { id: projectId }, include: { workingRevision: { include: { members: { orderBy: { sortOrder: 'asc' } } } }, organizationPositions: { where: { type: 'PROJECT_LEAD', revokedAt: null }, select: { personId: true, version: true, person: { select: { name: true } } } } } })
       if (!project?.workingRevision) throw new DomainError('PROJECT_NOT_FOUND', 'Project not found', 404)
       requireLiveAdminScope(actor, project.centerId, () => this.scopeError())
-      return this.adminResponse(project)
+      return this.adminResponse(tx, project)
     })
   }
 
@@ -122,10 +122,11 @@ export class ProjectsService {
     return { ...(project.publishedRevision.publicSnapshot as object), available: true }
   }
 
-  private revisionData(input: CreateProjectDto) {
+  private revisionData(input: CreateProjectDto, memberNames: string[]) {
     return {
       title: input.title, category: input.category, year: input.year, description: input.description,
       achievement: input.achievement, projectStage: input.projectStage, challenge: input.challenge, solution: input.solution,
+      memberNames: memberNames as Prisma.InputJsonValue,
       coverAttachmentId: input.coverAttachmentId ?? null,
       detailAttachmentIds: (input.detailAttachmentIds ?? []) as Prisma.InputJsonValue,
     }
@@ -136,30 +137,47 @@ export class ProjectsService {
       if (typeof value !== 'string' || !value.trim()) throw new DomainError('PROJECT_INCOMPLETE', 'Project draft is incomplete', 422)
     }
     this.assertCategory(revision.category)
-    if (!Array.isArray(revision.members) || revision.members.length < 1) throw new DomainError('PROJECT_MEMBER_REQUIRED', 'At least one formal project member is required', 422)
+    if (this.memberNames(revision).length < 1) throw new DomainError('PROJECT_MEMBER_REQUIRED', 'At least one project member is required', 422)
   }
 
   private publicSnapshot(slug: string, revision: any, cover: object, details: object[], displayOrder: number | null) {
-    const members = (revision.members ?? []).map((member: { person?: { name?: string } }) => ({ name: member.person?.name ?? '' })).filter((member: { name: string }) => member.name.trim())
+    const members = this.memberNames(revision).map((name) => ({ name }))
     return { slug, title: revision.title, category: revision.category, year: revision.year, description: revision.description, achievement: revision.achievement, projectStage: revision.projectStage, challenge: revision.challenge, solution: revision.solution, displayOrder, members, memberCount: members.length, cover, details }
   }
 
-  private adminResponse(project: any) {
+  private async adminResponse(tx: Prisma.TransactionClient, project: any) {
     const revision = project.workingRevision
     const lead = (project.organizationPositions ?? [])[0]
-    return { id: project.id, centerId: project.centerId, slug: project.slug, displayOrder: project.displayOrder ?? null, status: project.status.toLowerCase(), version: project.version, publishedAt: project.publishedAt?.toISOString() ?? null, lead: lead ? { personId: lead.personId, name: lead.person.name, positionVersion: lead.version } : null, ...(revision ? { title: revision.title, category: revision.category, year: revision.year, description: revision.description, achievement: revision.achievement, projectStage: revision.projectStage, challenge: revision.challenge, solution: revision.solution, memberPersonIds: (revision.members ?? []).map((member: { personId: string }) => member.personId), coverAttachmentId: revision.coverAttachmentId, detailAttachmentIds: this.stringArray(revision.detailAttachmentIds), revisionNumber: revision.revisionNumber } : {}) }
+    const detailAttachmentIds = revision ? this.stringArray(revision.detailAttachmentIds) : []
+    const attachmentIds = revision ? [revision.coverAttachmentId, ...detailAttachmentIds].filter((id): id is string => typeof id === 'string') : []
+    const attachments = attachmentIds.length ? await tx.mediaAttachment.findMany({ where: { id: { in: attachmentIds }, ownerType: MediaOwnerType.PROJECT, ownerId: project.id }, include: { asset: true, upload: true } }) : []
+    const byId = new Map(attachments.map((attachment) => [attachment.id, attachment]))
+    const attachment = (id: string | null | undefined) => id ? this.media.adminAttachment(byId.get(id)) ?? { id } : null
+    const names = revision ? this.memberNames(revision) : []
+    const members = names.map((name, index) => {
+      const linked = (revision.members ?? [])[index]
+      return { name, ...(linked?.personId ? { personId: linked.personId } : {}) }
+    })
+    return { id: project.id, centerId: project.centerId, slug: project.slug, displayOrder: project.displayOrder ?? null, status: project.status.toLowerCase(), version: project.version, publishedAt: project.publishedAt?.toISOString() ?? null, lead: lead ? { personId: lead.personId, name: lead.person.name, positionVersion: lead.version } : null, ...(revision ? { title: revision.title, category: revision.category, year: revision.year, description: revision.description, achievement: revision.achievement, projectStage: revision.projectStage, challenge: revision.challenge, solution: revision.solution, memberPersonIds: (revision.members ?? []).map((member: { personId: string }) => member.personId), memberNames: names, members, coverAttachmentId: revision.coverAttachmentId, detailAttachmentIds, cover: attachment(revision.coverAttachmentId), details: detailAttachmentIds.map((id) => attachment(id)).filter(Boolean), revisionNumber: revision.revisionNumber } : {}) }
   }
 
   private stringArray(value: unknown): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [] }
+  private memberNames(revision: any): string[] {
+    const names = this.stringArray(revision?.memberNames).map((name) => name.trim()).filter(Boolean)
+    if (names.length) return [...new Set(names)]
+    return (revision?.members ?? []).map((member: { person?: { name?: string } }) => member.person?.name ?? '').map((name: string) => name.trim()).filter(Boolean)
+  }
   private assertCategory(value: unknown): asserts value is ProjectCategory {
     if (typeof value !== 'string' || !PROJECT_CATEGORY_VALUES.includes(value as ProjectCategory)) throw new DomainError('PROJECT_CATEGORY_INVALID', 'Project category is invalid', 422)
   }
-  private async validateProjectMembers(tx: Prisma.TransactionClient, centerId: string, personIds: string[]) {
-    const uniqueIds = [...new Set(personIds ?? [])]
-    if (!uniqueIds.length) throw new DomainError('PROJECT_MEMBER_REQUIRED', 'At least one formal project member is required', 422)
-    const people = await tx.person.findMany({ where: { id: { in: uniqueIds }, status: 'FORMAL_MEMBER', membership: { is: { centerId, endedAt: null } } }, select: { id: true } })
+  private async resolveProjectMembers(tx: Prisma.TransactionClient, centerId: string, namesInput?: string[], personIdsInput?: string[]) {
+    const names = Array.isArray(namesInput) ? [...new Set(namesInput.map((name) => name.trim()).filter(Boolean))] : []
+    const uniqueIds = [...new Set((personIdsInput ?? []).filter((id): id is string => typeof id === 'string' && Boolean(id.trim())).map((id) => id.trim()))]
+    if (!names.length && !uniqueIds.length) throw new DomainError('PROJECT_MEMBER_REQUIRED', 'At least one project member is required', 422)
+    if (!uniqueIds.length) return { ids: [], names }
+    const people = await tx.person.findMany({ where: { id: { in: uniqueIds }, status: 'FORMAL_MEMBER', membership: { is: { centerId, endedAt: null } } }, select: { id: true, name: true } })
     if (people.length !== uniqueIds.length) throw new DomainError('PROJECT_MEMBER_FORMAL_REQUIRED', 'Project members must be active formal members of the owning center', 422)
-    return uniqueIds
+    return { ids: uniqueIds, names: names.length ? names : uniqueIds.map((id) => people.find((person) => person.id === id)!.name) }
   }
   private async createRevisionMembers(tx: Prisma.TransactionClient, revisionId: string, personIds: string[]) {
     await tx.projectRevisionMember.createMany({ data: personIds.map((personId, sortOrder) => ({ revisionId, personId, sortOrder })) })

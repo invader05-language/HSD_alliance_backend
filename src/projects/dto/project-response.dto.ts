@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { MediaAttachmentResponseDto } from '../../media/dto/media-attachment.dto'
 
 export class AdminProjectLeadSummaryDto {
   @ApiProperty({ format: 'uuid' }) personId!: string
@@ -23,8 +24,12 @@ export class AdminProjectResponseDto {
   @ApiProperty() challenge!: string
   @ApiProperty() solution!: string
   @ApiProperty({ type: [String], format: 'uuid' }) memberPersonIds!: string[]
+  @ApiProperty({ type: [String] }) memberNames!: string[]
+  @ApiProperty({ type: [Object] }) members!: Array<{ name: string; personId?: string }>
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) coverAttachmentId!: string | null
   @ApiProperty({ type: [String] }) detailAttachmentIds!: string[]
+  @ApiProperty({ type: () => MediaAttachmentResponseDto, nullable: true }) cover!: Record<string, unknown> | null
+  @ApiProperty({ type: () => [MediaAttachmentResponseDto] }) details!: Array<Record<string, unknown>>
   @ApiProperty() revisionNumber!: number
   @ApiProperty({ type: () => AdminProjectLeadSummaryDto, nullable: true }) lead!: AdminProjectLeadSummaryDto | null
 }

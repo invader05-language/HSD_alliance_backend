@@ -121,6 +121,17 @@ describe('activities HTTP API', () => {
     expect((await app.inject({ method: 'GET', url: '/api/v1/public/activities/public-activity' })).json()).toEqual(first.json())
   })
 
+  it('returns complete existing activity media in admin responses', async () => {
+    const center = await prisma.center.create({ data: { slug: 'activity-admin-media', name: 'Activity admin media' } })
+    const owner = await createLoginAccount(prisma, 'activity-admin-media-owner', { adminLevel: 'OWNER', studentId: '202608110106' })
+    const headers = await login(owner.username)
+    const draft = await createDraft(headers, center.id, 'activity-admin-media-project')
+    const attachment = await cover(headers, center.id, draft.json().id)
+    const updated = await app.inject({ method: 'PATCH', url: `/api/v1/admin/activities/${draft.json().id}`, headers, payload: { expectedVersion: draft.json().version, coverAttachmentId: attachment.id } })
+    expect(updated.statusCode).toBe(200)
+    expect(updated.json()).toMatchObject({ cover: { id: attachment.id, url: expect.stringContaining('/api/v1/admin/uploads/') }, details: [] })
+  })
+
   it('writes a privacy-safe activity.registration.opened outbox event in the opening transaction only', async () => {
     const center = await prisma.center.create({ data: { slug: 'activity-open', name: 'Activity open' } })
     const owner = await createLoginAccount(prisma, 'activity-open-owner', { adminLevel: 'OWNER', studentId: '202608110104' })

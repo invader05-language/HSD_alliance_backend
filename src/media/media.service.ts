@@ -375,15 +375,21 @@ export class MediaService {
     if (input.ownerId !== 'global' || !accountCapabilities(account).includes('portal.configure')) throw this.ownerScope()
   }
 
-  private adminResponse(attachment: any, uploadVersion: number) {
+  adminAttachment(attachment: any) {
+    if (!attachment) return null
     return {
       id: attachment.id, ownerType: attachment.ownerType.toLowerCase(), ownerId: attachment.ownerId,
       centerId: attachment.centerId, role: attachment.role.toLowerCase(), kind: attachment.kind.toLowerCase(),
       title: attachment.title, caption: attachment.caption, alt: attachment.alt, aspect: attachment.aspect.toLowerCase(),
-      sortOrder: attachment.sortOrder, status: attachment.status.toLowerCase(), version: attachment.version, uploadVersion,
+      sortOrder: attachment.sortOrder, status: attachment.status.toLowerCase(), version: attachment.version,
+      uploadVersion: attachment.upload?.version ?? 1,
       url: `/api/v1/admin/uploads/${attachment.uploadId}/preview`,
       ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/admin/uploads/${attachment.uploadId}/preview` } : {}),
     }
+  }
+
+  private adminResponse(attachment: any, uploadVersion: number) {
+    return this.adminAttachment({ ...attachment, upload: { version: uploadVersion }, asset: attachment.asset })
   }
 
   private forbidden() { return new DomainError('PORTAL_CONTENT_PERMISSION_REQUIRED', 'Media permission is required', 403) }
