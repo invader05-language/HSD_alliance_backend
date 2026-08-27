@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger'
+import { MediaAttachmentResponseDto } from '../../media/dto/media-attachment.dto'
 
 export class AdminActivityResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
@@ -19,6 +20,8 @@ export class AdminActivityResponseDto {
   @ApiProperty({ format: 'date-time' }) registrationEndAt!: string
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) coverAttachmentId!: string | null
   @ApiProperty({ type: [String] }) detailAttachmentIds!: string[]
+  @ApiProperty({ type: () => MediaAttachmentResponseDto, nullable: true }) cover!: Record<string, unknown> | null
+  @ApiProperty({ type: () => [MediaAttachmentResponseDto] }) details!: Array<Record<string, unknown>>
   @ApiProperty() revisionNumber!: number
 }
 export class AdminActivityListResponseDto { @ApiProperty({ type: () => [AdminActivityResponseDto] }) items!: AdminActivityResponseDto[] }

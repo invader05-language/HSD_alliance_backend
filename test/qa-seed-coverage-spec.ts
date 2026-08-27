@@ -160,7 +160,7 @@ describe('QA seed safety guards', () => {
     }).localMigrationManifest()
 
     expect(manifest.length).toBeGreaterThan(40)
-    expect(manifest.at(-1)?.name).toBe('20260822000200_project_scoped_leadership')
+    expect(manifest.at(-1)?.name).toBe('20260828000100_project_member_names')
     expect(manifest.every((entry) => /^[a-f0-9]{64}$/.test(entry.checksum))).toBe(true)
   })
 
