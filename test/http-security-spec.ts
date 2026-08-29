@@ -99,6 +99,20 @@ describe('HTTP error contract', () => {
     })
   })
 
+  it('preserves field names for DTO validation errors', () => {
+    const result = toErrorResponse(
+      new DtoValidationException(
+        ['项目地址只能使用小写英文、数字和连字符'],
+        { slug: '项目地址只能使用小写英文、数字和连字符' },
+      ),
+      'req-validation-field',
+    )
+
+    expect(result.body.fieldErrors).toEqual({
+      slug: '项目地址只能使用小写英文、数字和连字符',
+    })
+  })
+
   it('keeps readiness metadata inside the stable error envelope', () => {
     const result = toErrorResponse(
       new ServiceUnavailableException({
