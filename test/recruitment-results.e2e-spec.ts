@@ -217,6 +217,28 @@ describe('recruitment result responsible-contact HTTP API', () => {
     expect(response.body).not.toContain(context.revokedMinister.person.id)
   })
 
+  it('excludes empty, test-only, and malformed minister contacts from the projection', async () => {
+    const context = await seedResultContactContext()
+    await prisma.person.update({ where: { id: context.ministerOne.person.id }, data: { contact: '' } })
+    await prisma.person.update({ where: { id: context.ministerTwo.person.id }, data: { contact: 'qa-center-admin@invalid.example' } })
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/recruitment/results/me',
+      headers: context.candidateHeaders,
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json().items[0].responsibleContacts).toEqual([])
+    const complete = await app.inject({
+      method: 'GET',
+      url: `/api/v1/recruitment/results/me/${context.result.id}/responsible-contacts/${context.ministerTwo.person.id}`,
+      headers: context.candidateHeaders,
+    })
+    expect(complete.statusCode).toBe(404)
+    expect(complete.json().code).toBe('RESPONSIBLE_CONTACT_NOT_FOUND')
+  })
+
   it('requires an authenticated session before any result contact read', async () => {
     const context = await seedResultContactContext()
 
