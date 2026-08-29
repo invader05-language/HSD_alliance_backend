@@ -15,7 +15,7 @@ services:
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
-      - hsd_postgres_data:/var/lib/postgresql/data
+      - ${HSD_LOCAL_DATA_ROOT:-./.local-data}/docker-data/postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hsd} -d ${POSTGRES_DB:-hsd}"]
       interval: 5s
@@ -35,7 +35,7 @@ services:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
     volumes:
-      - hsd_minio_data:/data
+      - ${HSD_LOCAL_DATA_ROOT:-./.local-data}/docker-data/minio:/data
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 5s
@@ -62,7 +62,7 @@ services:
     image: clamav/clamav:1.4
     restart: unless-stopped
     volumes:
-      - hsd_clamav_data:/var/lib/clamav
+      - ${HSD_LOCAL_DATA_ROOT:-./.local-data}/docker-data/clamav:/var/lib/clamav
     healthcheck:
       test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
       interval: 10s
