@@ -41,6 +41,11 @@ export const QA_MANUAL_ACCOUNT_ALLOWLIST = {
     adminCenterScope: 'required',
     personStatus: 'FORMAL_MEMBER',
   },
+  '202699990010': {
+    adminLevel: 'ADMIN',
+    adminCenterScope: 'required',
+    personStatus: 'FORMAL_MEMBER',
+  },
   'qa-core-member': {
     adminLevel: 'MEMBER',
     adminCenterScope: 'forbidden',

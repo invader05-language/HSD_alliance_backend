@@ -13,6 +13,7 @@ The command accepts only the following fixed usernames:
 - `202699990011` — New Media Center minister
 - `202699990012` — Tuowei Planning Center minister
 - `202699990013` — Talent Development Center minister
+- `202699990010` — Baize Development Center minister (additional synthetic account)
 - `qa-core-member` — formal member with the core-member title
 - `qa-member` — formal regular member
 - `202699990001` — preparatory member
@@ -54,7 +55,15 @@ unset QA_MANUAL_ACCOUNT_PASSWORD QA_MANUAL_ACCOUNT_USERNAMES HSD_TEST_ACCOUNT_AC
 
 Run the command for the three newly provisioned minister accounts only after
 their official member-creation and center-appointment API calls have
-completed, or omit `QA_MANUAL_ACCOUNT_USERNAMES` once all eight accounts exist.
+completed, or omit `QA_MANUAL_ACCOUNT_USERNAMES` once all nine accounts exist.
+
+The additional Baize minister account is created only by the protected
+`qa:white-ze-minister-account` utility. It uses username `202699990010`,
+student ID `999900000010`, a formal-member/core-membership projection, and an
+active `CENTER_MINISTER` position scoped to `baize-development`. It is
+idempotent after the exact graph exists and refuses any partial or conflicting
+identity. The password is supplied only through
+`QA_WHITE_ZE_MINISTER_PASSWORD` during an approved `hsd_test` apply.
 
 The five additional preparatory accounts are created with the dedicated
 `qa:preparatory-accounts` utility. It refuses production mode, verifies that

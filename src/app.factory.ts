@@ -70,10 +70,15 @@ export async function createApp(): Promise<NestFastifyApplication> {
       transform: true,
       whitelist: true,
       forbidNonWhitelisted: true,
-      exceptionFactory: (errors) =>
-        new DtoValidationException(
-          errors.flatMap((error) => Object.values(error.constraints ?? {})),
-        ),
+      exceptionFactory: (errors) => {
+        const fieldErrors = Object.fromEntries(
+          errors.flatMap((error) => {
+            const message = Object.values(error.constraints ?? {})[0]
+            return message ? [[error.property, message] as const] : []
+          }),
+        )
+        return new DtoValidationException(Object.values(fieldErrors), fieldErrors)
+      },
     }),
   )
 

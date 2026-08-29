@@ -22,6 +22,7 @@ test-results/
 .env*
 !.env.example
 *.tsbuildinfo
+dev-*.log
 
 # OS/editor files
 .DS_Store

@@ -45,6 +45,14 @@ const environment = {
 }
 
 describe('qa manual account access preparation', () => {
+  it('keeps the white-ze minister account constrained to an enabled ADMIN with center scope', () => {
+    expect(QA_MANUAL_ACCOUNT_ALLOWLIST['202699990010']).toEqual({
+      adminLevel: 'ADMIN',
+      adminCenterScope: 'required',
+      personStatus: 'FORMAL_MEMBER',
+    })
+  })
+
   it('requires the runtime password before starting the Nest application context', async () => {
     const previousPassword = process.env.QA_MANUAL_ACCOUNT_PASSWORD
     delete process.env.QA_MANUAL_ACCOUNT_PASSWORD

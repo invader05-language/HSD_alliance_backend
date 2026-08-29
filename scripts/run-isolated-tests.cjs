@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
+const net = require('node:net')
 const { resolve } = require('node:path')
 
 const API_ROOT = resolve(__dirname, '..')
@@ -75,6 +76,26 @@ async function waitForPostgres(containerName) {
   throw new Error(`Disposable PostgreSQL container ${containerName} did not become ready within ${TEST_TIMEOUT_MILLISECONDS}ms`)
 }
 
+async function waitForHostPort(port) {
+  const deadline = Date.now() + TEST_TIMEOUT_MILLISECONDS
+  while (Date.now() < deadline) {
+    try {
+      await new Promise((resolveConnection, rejectConnection) => {
+        const socket = net.createConnection({ host: '127.0.0.1', port })
+        socket.once('connect', () => {
+          socket.destroy()
+          resolveConnection()
+        })
+        socket.once('error', rejectConnection)
+      })
+      return
+    } catch {
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+    }
+  }
+  throw new Error(`Disposable PostgreSQL host port ${port} did not become reachable within ${TEST_TIMEOUT_MILLISECONDS}ms`)
+}
+
 async function removeOwnedContainer(containerName) {
   assertOwnedContainerName(containerName)
   await run('docker', ['rm', '--force', containerName], { capture: true })
@@ -97,6 +118,7 @@ async function main() {
     created = true
     await waitForPostgres(containerName)
     const port = parseDockerPort((await run('docker', ['port', containerName, '5432/tcp'], { capture: true })).stdout)
+    await waitForHostPort(port)
     const databaseUrl = createDatabaseUrl(port)
     const testEnvironment = { ...process.env, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl }
     console.info(`Owned disposable test container: ${containerName}; database target: ${POSTGRES_DATABASE} on 127.0.0.1:${port}`)
@@ -112,6 +134,7 @@ module.exports = {
   createContainerName,
   createDatabaseUrl,
   parseDockerPort,
+  waitForHostPort,
 }
 
 if (require.main === module) {

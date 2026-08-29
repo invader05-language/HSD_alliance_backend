@@ -698,7 +698,9 @@ export class AssessmentsService {
           center: { id: preference.center.id, slug: preference.center.slug, name: preference.center.name },
         })),
         responsibleContacts: result.finalCenter
-          ? result.finalCenter.organizationPositions.map(({ person }) => ({
+          ? result.finalCenter.organizationPositions
+            .filter(({ person }) => isUsableResponsibleContact(person.contact))
+            .map(({ person }) => ({
               personId: person.id,
               name: person.name,
               position: 'CENTER_MINISTER' as const,
@@ -721,8 +723,10 @@ export class AssessmentsService {
       where: { personId: contactPersonId, centerId: result.finalCenterId, type: 'CENTER_MINISTER', revokedAt: null },
       select: { person: { select: { id: true, contact: true } } },
     })
-    if (!position?.person.contact) throw new DomainError('RESPONSIBLE_CONTACT_NOT_FOUND', 'Responsible contact is unavailable', 404)
-    return { personId: position.person.id, contact: position.person.contact }
+    if (!position?.person.contact || !isUsableResponsibleContact(position.person.contact)) {
+      throw new DomainError('RESPONSIBLE_CONTACT_NOT_FOUND', 'Responsible contact is unavailable', 404)
+    }
+    return { personId: position.person.id, contact: position.person.contact.trim() }
   }
 
   private async readMutationActor(tx: Prisma.TransactionClient, accountId: string) {
@@ -777,3 +781,7 @@ const redactContact = (contact: string | null): string => {
   if (contact.length <= 4) return '****'
   return `${contact.slice(0, 3)} **** ${contact.slice(-4)}`
 }
+
+const isUsableResponsibleContact = (contact: string | null): contact is string => (
+  typeof contact === 'string' && /^1[3-9]\d{9}$/.test(contact.trim())
+)

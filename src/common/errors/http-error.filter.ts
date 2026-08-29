@@ -21,13 +21,19 @@ export interface ErrorResponse {
 }
 
 export class DtoValidationException extends BadRequestException {
-  constructor(messages: string[]) {
-    super({ message: messages })
+  constructor(messages: string[], fieldErrors?: Record<string, string>) {
+    super({ message: messages, ...(fieldErrors ? { fieldErrors } : {}) })
   }
 }
 
 function validationFieldErrors(exception: DtoValidationException): Record<string, string> | undefined {
-  const message = (exception.getResponse() as { message?: unknown }).message
+  const response = exception.getResponse() as { message?: unknown; fieldErrors?: unknown }
+  if (response.fieldErrors && typeof response.fieldErrors === 'object' && !Array.isArray(response.fieldErrors)) {
+    return Object.fromEntries(
+      Object.entries(response.fieldErrors).filter(([, value]) => typeof value === 'string'),
+    )
+  }
+  const message = response.message
   return Array.isArray(message) && message.length > 0
     ? { _global: message.join(', ') }
     : undefined
