@@ -11,8 +11,17 @@ export class RegistrationResponseDto {
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) cancelledAt!: string | null
   @ApiProperty({ type: String, nullable: true }) decisionReason!: string | null
   @ApiProperty({ required: false }) memberName?: string
+  @ApiProperty({ format: 'uuid' }) templateRevisionId!: string
+  @ApiProperty({ type: Object }) answers!: Record<string, unknown>
+  @ApiProperty({ required: false }) studentId?: string
 }
-export class RegistrationListResponseDto { @ApiProperty({ type: () => [RegistrationResponseDto] }) items!: RegistrationResponseDto[] }
+export class RegistrationListResponseDto {
+  @ApiProperty({ type: 'integer', minimum: 1 }) page!: number
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 500 }) pageSize!: number
+  @ApiProperty({ type: 'integer', minimum: 0 }) total!: number
+  @ApiProperty({ type: 'integer', minimum: 0 }) totalPages!: number
+  @ApiProperty({ type: () => [RegistrationResponseDto] }) items!: RegistrationResponseDto[]
+}
 
 export class MemberActivitySummaryResponseDto {
   @ApiProperty() slug!: string
@@ -38,6 +47,8 @@ export class MemberActivityRegistrationResponseDto {
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) decidedAt!: string | null
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) cancelledAt!: string | null
   @ApiProperty({ type: () => MemberActivitySummaryResponseDto }) activity!: MemberActivitySummaryResponseDto
+  @ApiProperty({ format: 'uuid' }) templateRevisionId!: string
+  @ApiProperty({ type: Object }) answers!: Record<string, unknown>
 }
 
 export class MemberActivityRegistrationListResponseDto {

@@ -12,7 +12,7 @@ const safeAuditKeys: Readonly<Record<string, readonly string[]>> = {
   ContentDocument: ['status', 'version', 'revisionNumber', 'title'],
   Resource: ['centerId', 'slug', 'status', 'version', 'versionLabel', 'availability'],
   Upload: ['centerId', 'status', 'version', 'failureCode'],
-  Activity: ['centerId', 'slug', 'status', 'version', 'revisionNumber', 'registrationOpen'],
+  Activity: ['centerId', 'slug', 'status', 'version', 'revisionNumber', 'registrationOpen', 'registrationExported', 'matchedRegistrationCount', 'statusFilter', 'searchApplied'],
   ActivityRegistration: ['status', 'version'],
   Project: ['centerId', 'slug', 'status', 'version', 'revisionNumber'],
   Gallery: ['centerId', 'slug', 'status', 'version', 'revisionNumber'],

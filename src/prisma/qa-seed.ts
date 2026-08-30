@@ -1149,10 +1149,18 @@ function publicResourceSnapshot() {
 }
 
 async function seedActivityRegistration(tx: Prisma.TransactionClient, activityId: string, accountId: string) {
+  const activity = await tx.activity.findUnique({ where: { id: activityId }, select: { registrationTemplateRevisionId: true } })
+  const template = activity?.registrationTemplateRevisionId
+    ? activity.registrationTemplateRevisionId
+    : (await tx.activityRegistrationTemplate.findUnique({ where: { key: 'global' }, select: { publishedRevisionId: true } }))?.publishedRevisionId
+  if (!template) throw new Error('Global activity registration template is unavailable')
+  const person = await tx.account.findUnique({ where: { id: accountId }, select: { person: { select: { name: true, studentId: true } } } })
+  if (!person) throw new Error('Activity registration account is unavailable')
+  if (!activity?.registrationTemplateRevisionId) await tx.activity.update({ where: { id: activityId }, data: { registrationTemplateRevisionId: template } })
   await tx.activityRegistration.upsert({
     where: { activityId_accountId: { activityId, accountId } },
-    update: { status: 'REGISTERED', cancelledAt: null },
-    create: { activityId, accountId, status: 'REGISTERED' },
+    update: { status: 'REGISTERED', cancelledAt: null, templateRevisionId: template, memberNameSnapshot: person.person.name, studentIdSnapshot: person.person.studentId },
+    create: { activityId, accountId, status: 'REGISTERED', templateRevisionId: template, memberNameSnapshot: person.person.name, studentIdSnapshot: person.person.studentId },
   })
 }
 

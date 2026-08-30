@@ -26,6 +26,7 @@ export class SessionAccountResponseDto {
 
 export class SessionPersonResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiPropertyOptional() studentId?: string
   @ApiProperty() name!: string
   @ApiProperty({ enum: ['PREPARATORY', 'FORMAL_MEMBER', 'NOT_ADMITTED'] }) status!: string
 }

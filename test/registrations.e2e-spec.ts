@@ -36,7 +36,8 @@ describe('unlimited activity registrations HTTP API', () => {
       location: 'Lab', summary: 'Summary', content: 'Content', agenda: ['Welcome'], registrationEndAt: new Date('2040-09-11T23:59:59.000Z'),
       publicSnapshot: { slug: 'unlimited-activity', title: 'Unlimited activity' }, createdByAccountId: ownerAccountId,
     } })
-    return prisma.activity.update({ where: { id: activity.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
+    const template = await prisma.activityRegistrationTemplate.findUnique({ where: { key: 'global' }, select: { publishedRevisionId: true } })
+    return prisma.activity.update({ where: { id: activity.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id, registrationTemplateRevisionId: template?.publishedRevisionId ?? undefined } })
   }
 
   async function seedPublishedActivity(centerId: string, ownerAccountId: string, slug: string, publishedAt: string) {
@@ -66,11 +67,12 @@ describe('unlimited activity registrations HTTP API', () => {
     const second = await seedPublishedActivity(center.id, owner.id, 'mine-list-second', '2026-08-21T10:00:00.000Z')
     const third = await seedPublishedActivity(center.id, owner.id, 'mine-list-third', '2026-08-22T10:00:00.000Z')
 
+    const templateRevisionId = (await prisma.activityRegistrationTemplate.findUnique({ where: { key: 'global' }, select: { publishedRevisionId: true } }))!.publishedRevisionId!
     await prisma.activityRegistration.createMany({ data: [
-      { activityId: first.id, accountId: member.id, status: 'REJECTED', createdAt: new Date('2026-08-23T10:00:00.000Z'), updatedAt: new Date('2026-08-23T10:00:00.000Z') },
-      { activityId: second.id, accountId: member.id, status: 'ACCEPTED', createdAt: new Date('2026-08-24T10:00:00.000Z'), updatedAt: new Date('2026-08-24T10:00:00.000Z') },
-      { activityId: third.id, accountId: member.id, status: 'REGISTERED', createdAt: new Date('2026-08-25T10:00:00.000Z'), updatedAt: new Date('2026-08-25T10:00:00.000Z') },
-      { activityId: first.id, accountId: outsider.id, status: 'REGISTERED' },
+      { activityId: first.id, accountId: member.id, templateRevisionId, memberNameSnapshot: '测试成员', studentIdSnapshot: '202608110214', status: 'REJECTED', createdAt: new Date('2026-08-23T10:00:00.000Z'), updatedAt: new Date('2026-08-23T10:00:00.000Z') },
+      { activityId: second.id, accountId: member.id, templateRevisionId, memberNameSnapshot: '测试成员', studentIdSnapshot: '202608110214', status: 'ACCEPTED', createdAt: new Date('2026-08-24T10:00:00.000Z'), updatedAt: new Date('2026-08-24T10:00:00.000Z') },
+      { activityId: third.id, accountId: member.id, templateRevisionId, memberNameSnapshot: '测试成员', studentIdSnapshot: '202608110214', status: 'REGISTERED', createdAt: new Date('2026-08-25T10:00:00.000Z'), updatedAt: new Date('2026-08-25T10:00:00.000Z') },
+      { activityId: first.id, accountId: outsider.id, templateRevisionId, memberNameSnapshot: '测试成员', studentIdSnapshot: '202608110215', status: 'REGISTERED' },
     ] })
 
     const memberHeaders = await login(member.username)

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger'
-import { ArrayMaxSize, IsArray, IsDateString, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min } from 'class-validator'
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min } from 'class-validator'
 
 export class CreateActivityDto {
   @ApiProperty({ minimum: 0, maximum: 0 }) @IsInt() @Min(0) expectedVersion!: number
@@ -13,7 +13,7 @@ export class CreateActivityDto {
   @ApiProperty() @IsString() @MaxLength(1000) summary!: string
   @ApiProperty() @IsString() @MaxLength(5000) content!: string
   @ApiProperty({ type: [String] }) @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) agenda!: string[]
-  @ApiProperty({ format: 'date-time' }) @IsDateString() registrationEndAt!: string
+  @ApiPropertyOptional({ format: 'date-time', nullable: true }) @IsOptional() @IsDateString() registrationEndAt?: string
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() coverAttachmentId?: string
   @ApiPropertyOptional({ type: [String], maxItems: 6 }) @IsOptional() @IsArray() @ArrayMaxSize(6) @IsUUID(undefined, { each: true }) detailAttachmentIds?: string[]
 }
@@ -24,6 +24,7 @@ export class UpdateActivityDto extends PartialType(OmitType(CreateActivityDto, [
 
 export class ActivityCommandDto {
   @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) expectedVersion!: number
+  @ApiPropertyOptional({ description: '允许在截止时间后由管理员手动重新开放报名' }) @IsOptional() @IsBoolean() overrideDeadline?: boolean
 }
 
 export class ActivityOfflineDto extends ActivityCommandDto {

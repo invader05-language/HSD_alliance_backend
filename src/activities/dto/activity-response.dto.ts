@@ -8,6 +8,8 @@ export class AdminActivityResponseDto {
   @ApiProperty({ enum: ['draft', 'published', 'offline'] }) status!: string
   @ApiProperty() version!: number
   @ApiProperty() registrationOpen!: boolean
+  @ApiProperty() registrationOverride!: boolean
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) registrationTemplateRevisionId!: string | null
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) publishedAt!: string | null
   @ApiProperty() title!: string
   @ApiProperty() type!: string
@@ -17,7 +19,7 @@ export class AdminActivityResponseDto {
   @ApiProperty() summary!: string
   @ApiProperty() content!: string
   @ApiProperty({ type: [String] }) agenda!: string[]
-  @ApiProperty({ format: 'date-time' }) registrationEndAt!: string
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) registrationEndAt!: string | null
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) coverAttachmentId!: string | null
   @ApiProperty({ type: [String] }) detailAttachmentIds!: string[]
   @ApiProperty({ type: () => MediaAttachmentResponseDto, nullable: true }) cover!: Record<string, unknown> | null
