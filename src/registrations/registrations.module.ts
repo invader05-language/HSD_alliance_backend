@@ -4,5 +4,6 @@ import { AuthModule } from '../auth/auth.module'
 import { RegistrationsAdminController } from './registrations-admin.controller'
 import { RegistrationsMemberController } from './registrations-member.controller'
 import { RegistrationsService } from './registrations.service'
-@Module({ imports: [AuthModule, AuditModule], controllers: [RegistrationsMemberController, RegistrationsAdminController], providers: [RegistrationsService] })
+import { RegistrationTemplateService } from './registration-template.service'
+@Module({ imports: [AuthModule, AuditModule], controllers: [RegistrationsMemberController, RegistrationsAdminController], providers: [RegistrationsService, RegistrationTemplateService], exports: [RegistrationsService, RegistrationTemplateService] })
 export class RegistrationsModule {}

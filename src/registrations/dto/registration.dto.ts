@@ -1,8 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { IsIn, IsInt, IsString, MaxLength, Min } from 'class-validator'
+import { ApiPropertyOptional } from '@nestjs/swagger'
+import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator'
 
 export class CreateRegistrationDto {
   @ApiProperty({ minimum: 0, maximum: 0 }) @IsInt() @Min(0) expectedVersion!: number
+  @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() templateRevisionId?: string
+  @ApiPropertyOptional({ type: Object }) @IsOptional() @IsObject() answers?: Record<string, unknown>
 }
 
 export class RegistrationCommandDto {

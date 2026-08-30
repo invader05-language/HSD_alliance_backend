@@ -28,6 +28,7 @@ import { MEDIA_RESPONSE_MODELS } from './media/dto/media-attachment.dto'
 import { PROJECT_RESPONSE_MODELS } from './projects/dto/project-response.dto'
 import { ACTIVITY_RESPONSE_MODELS } from './activities/dto/activity-response.dto'
 import { REGISTRATION_RESPONSE_MODELS } from './registrations/dto/registration-response.dto'
+import { ActivityRegistrationFormResponseDto, RegistrationTemplateFieldResponseDto, RegistrationTemplateResponseDto, RegistrationTemplateRevisionResponseDto } from './registrations/dto/registration-template-response.dto'
 import { RESOURCE_RESPONSE_MODELS } from './resources/dto/resource-response.dto'
 import { HONOR_RESPONSE_MODELS } from './honors/dto/honor-response.dto'
 import { GROWTH_RECORD_RESPONSE_MODELS } from './growth/dto/growth-record-response.dto'
@@ -101,6 +102,10 @@ export async function createApp(): Promise<NestFastifyApplication> {
       ...PROJECT_RESPONSE_MODELS,
       ...ACTIVITY_RESPONSE_MODELS,
       ...REGISTRATION_RESPONSE_MODELS,
+      ActivityRegistrationFormResponseDto,
+      RegistrationTemplateFieldResponseDto,
+      RegistrationTemplateResponseDto,
+      RegistrationTemplateRevisionResponseDto,
       ...RESOURCE_RESPONSE_MODELS,
       ...HONOR_RESPONSE_MODELS,
       ...GROWTH_RECORD_RESPONSE_MODELS,
