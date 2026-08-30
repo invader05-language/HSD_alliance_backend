@@ -6,6 +6,7 @@ import {
 } from '../content/content.service'
 import { PrismaService } from '../prisma/prisma.service'
 import { getEffectiveRecruitmentBatchStatus } from '../recruitment/recruitment-status'
+import { isActivityRegistrationOpen } from '../activities/activity-registration'
 
 export { RECRUITMENT_AUTOMATION_ACTOR_ID }
 
@@ -43,6 +44,19 @@ export class OutboxWorker {
     if (!event) return null
 
     return this.processClaimed(event)
+  }
+
+  async closeExpiredActivityRegistrations(now = new Date()): Promise<number> {
+    const result = await this.prisma.activity.updateMany({
+      where: {
+        status: 'PUBLISHED',
+        registrationOpen: true,
+        registrationOverride: false,
+        publishedRevision: { is: { registrationEndAt: { lte: now } } },
+      },
+      data: { registrationOpen: false, version: { increment: 1 } },
+    })
+    return result.count
   }
 
   async processClaimed(event: ClaimedOutboxEvent): Promise<OutboxProcessResult> {
@@ -157,7 +171,7 @@ export class OutboxWorker {
       const priorReceipt = await tx.automationReceipt.findUnique({ where: { eventId: event.id } })
       if (priorReceipt) { await this.complete(tx, event); return { eventId: event.id, status: 'already_processed' } }
       const activity = await tx.activity.findUnique({ where: { id: event.sourceId }, include: { publishedRevision: true } })
-      if (!activity || activity.status !== 'PUBLISHED' || !activity.registrationOpen || activity.version !== event.sourceVersion || !activity.publishedRevision || activity.publishedRevision.registrationEndAt <= new Date()) {
+      if (!activity || activity.status !== 'PUBLISHED' || !isActivityRegistrationOpen(activity, new Date()) || activity.version !== event.sourceVersion) {
         await tx.automationReceipt.create({ data: { eventId: event.id, handler: ACTIVITY_HANDLER, outcome: 'SKIPPED', diagnostic: 'Activity registration is no longer publicly open' } })
         await this.complete(tx, event)
         return { eventId: event.id, status: 'skipped' }

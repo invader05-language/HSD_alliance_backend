@@ -195,6 +195,8 @@ model Account {
   createdGalleryRevisions        GalleryRevision[]                    @relation("GalleryRevisionCreatedBy")
   createdResources               Resource[]                           @relation("ResourceCreatedBy")
   activityRegistrations          ActivityRegistration[]
+  createdRegistrationTemplates   ActivityRegistrationTemplate[] @relation("RegistrationTemplateCreatedBy")
+  publishedRegistrationTemplates ActivityRegistrationTemplateRevision[] @relation("RegistrationTemplatePublishedBy")
   reviewedHonors                 Honor[]                              @relation("HonorReviewedBy")
   deletedHonors                  Honor[]                              @relation("HonorDeletedBy")
   createdHelpDocuments           HelpDocument[]                       @relation("HelpDocumentCreatedBy")
@@ -1227,6 +1229,8 @@ model Activity {
   status              PublicationStatus      @default(DRAFT)
   version             Int                    @default(1)
   registrationOpen    Boolean                @default(false) @map("registration_open")
+  registrationOverride Boolean               @default(false) @map("registration_override")
+  registrationTemplateRevisionId String?     @map("registration_template_revision_id") @db.Uuid
   workingRevisionId   String?                @unique @map("working_revision_id") @db.Uuid
   publishedRevisionId String?                @unique @map("published_revision_id") @db.Uuid
   createdByAccountId  String                 @map("created_by_account_id") @db.Uuid
@@ -1241,6 +1245,7 @@ model Activity {
   workingRevision     ActivityRevision?      @relation("ActivityWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
   publishedRevision   ActivityRevision?      @relation("ActivityPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
   registrations       ActivityRegistration[]
+  registrationTemplateRevision ActivityRegistrationTemplateRevision? @relation("ActivityRegistrationTemplateRevision", fields: [registrationTemplateRevisionId], references: [id], onDelete: Restrict)
 
   @@index([centerId, status, publishedAt])
   @@map("activities")
@@ -1258,7 +1263,7 @@ model ActivityRevision {
   summary                  String
   content                  String
   agenda                   Json
-  registrationEndAt        DateTime                          @map("registration_end_at") @db.Timestamptz(3)
+  registrationEndAt        DateTime?                         @map("registration_end_at") @db.Timestamptz(3)
   coverAttachmentId        String?                           @map("cover_attachment_id") @db.Uuid
   detailAttachmentIds      Json                              @default("[]") @map("detail_attachment_ids")
   publicSnapshot           Json?                             @map("public_snapshot")
@@ -1290,6 +1295,10 @@ model ActivityRegistration {
   id                 String                     @id @default(uuid()) @db.Uuid
   activityId         String                     @map("activity_id") @db.Uuid
   accountId          String                     @map("account_id") @db.Uuid
+  templateRevisionId String                     @map("template_revision_id") @db.Uuid
+  answers            Json                       @default("{}")
+  memberNameSnapshot String                     @map("member_name_snapshot")
+  studentIdSnapshot String                      @map("student_id_snapshot")
   status             ActivityRegistrationStatus @default(REGISTERED)
   version            Int                        @default(1)
   decisionReason     String?                    @map("decision_reason")
@@ -1300,11 +1309,49 @@ model ActivityRegistration {
   updatedAt          DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
   activity           Activity                   @relation(fields: [activityId], references: [id], onDelete: Restrict)
   account            Account                    @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  templateRevision   ActivityRegistrationTemplateRevision @relation("ActivityRegistrationAnswers", fields: [templateRevisionId], references: [id], onDelete: Restrict)
 
   @@unique([activityId, accountId])
   @@index([activityId, status, createdAt])
   @@index([accountId, createdAt])
   @@map("activity_registrations")
+}
+
+model ActivityRegistrationTemplate {
+  id                String                               @id @default(uuid()) @db.Uuid
+  key               String                               @unique @default("global")
+  version           Int                                  @default(1)
+  workingRevisionId String?                              @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId String?                            @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId String?                             @map("created_by_account_id") @db.Uuid
+  createdAt         DateTime                             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy         Account?                             @relation("RegistrationTemplateCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  revisions         ActivityRegistrationTemplateRevision[] @relation("RegistrationTemplateRevisions")
+  workingRevision   ActivityRegistrationTemplateRevision? @relation("RegistrationTemplateWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision ActivityRegistrationTemplateRevision? @relation("RegistrationTemplatePublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+
+  @@map("activity_registration_templates")
+}
+
+model ActivityRegistrationTemplateRevision {
+  id             String                         @id @default(uuid()) @db.Uuid
+  templateId     String                         @map("template_id") @db.Uuid
+  revisionNumber Int                            @map("revision_number")
+  fields         Json                           @default("[]")
+  createdByAccountId String?                    @map("created_by_account_id") @db.Uuid
+  publishedAt    DateTime?                      @map("published_at") @db.Timestamptz(3)
+  createdAt      DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
+  template       ActivityRegistrationTemplate  @relation("RegistrationTemplateRevisions", fields: [templateId], references: [id], onDelete: Restrict)
+  workingFor     ActivityRegistrationTemplate? @relation("RegistrationTemplateWorkingRevision")
+  publishedFor   ActivityRegistrationTemplate? @relation("RegistrationTemplatePublishedRevision")
+  createdBy      Account?                       @relation("RegistrationTemplatePublishedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  activities     Activity[]                     @relation("ActivityRegistrationTemplateRevision")
+  registrations  ActivityRegistration[]        @relation("ActivityRegistrationAnswers")
+
+  @@unique([templateId, revisionNumber])
+  @@index([templateId, createdAt])
+  @@map("activity_registration_template_revisions")
 }
 
 model HelpDocument {
