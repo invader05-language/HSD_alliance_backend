@@ -80,10 +80,10 @@ SET
   )),
   "member_name_snapshot" = person."name",
   "student_id_snapshot" = person."student_id"
-FROM "activities" AS activity
-JOIN "accounts" AS account ON account."id" = registration."account_id"
-JOIN "people" AS person ON person."id" = account."person_id"
-WHERE activity."id" = registration."activity_id";
+FROM "activities" AS activity, "accounts" AS account, "people" AS person
+WHERE activity."id" = registration."activity_id"
+  AND account."id" = registration."account_id"
+  AND person."id" = account."person_id";
 
 ALTER TABLE "activity_registrations" ALTER COLUMN "template_revision_id" SET NOT NULL;
 ALTER TABLE "activity_registrations" ALTER COLUMN "member_name_snapshot" SET NOT NULL;
