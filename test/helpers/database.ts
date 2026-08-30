@@ -8,6 +8,10 @@ export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.helpDocument.deleteMany()
   await prisma.growthRecord.deleteMany()
   await prisma.activityRegistration.deleteMany()
+  await prisma.activity.updateMany({ data: { registrationTemplateRevisionId: null } })
+  await prisma.activityRegistrationTemplate.updateMany({ data: { workingRevisionId: null, publishedRevisionId: null } })
+  await prisma.activityRegistrationTemplateRevision.deleteMany()
+  await prisma.activityRegistrationTemplate.deleteMany()
   await prisma.resource.updateMany({ data: { workingVersionId: null, publishedVersionId: null } })
   await prisma.resourceVersion.deleteMany()
   await prisma.resource.deleteMany()
@@ -61,6 +65,9 @@ export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.account.deleteMany()
   await prisma.person.deleteMany()
   await prisma.center.deleteMany()
+  const template = await prisma.activityRegistrationTemplate.create({ data: { key: 'global', version: 1 } })
+  const revision = await prisma.activityRegistrationTemplateRevision.create({ data: { templateId: template.id, revisionNumber: 1, fields: [], publishedAt: new Date() } })
+  await prisma.activityRegistrationTemplate.update({ where: { id: template.id }, data: { workingRevisionId: revision.id, publishedRevisionId: revision.id } })
 }
 
 export const personFixture = (studentId: string) => ({
