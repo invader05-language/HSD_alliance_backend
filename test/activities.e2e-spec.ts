@@ -43,6 +43,13 @@ describe('activities HTTP API', () => {
     expect(bound.statusCode).toBe(201)
     return bound.json()
   }
+  async function detail(headers: Awaited<ReturnType<typeof login>>, centerId: string, ownerId: string) {
+    const intent = await app.inject({ method: 'POST', url: '/api/v1/admin/uploads/intents', headers, payload: { expectedVersion: 0, centerId, fileName: 'activity-detail.png', mimeType: 'image/png', byteSize: png.length, checksumSha256: checksum, kind: 'image' } })
+    const complete = await app.inject({ method: 'POST', url: `/api/v1/admin/uploads/${intent.json().id}/complete`, headers, payload: { expectedVersion: intent.json().version, parts: [{ partNumber: 1, etag: 'etag' }], testContentBase64: png.toString('base64') } })
+    const bound = await app.inject({ method: 'POST', url: '/api/v1/admin/media/attachments', headers, payload: { uploadId: complete.json().id, expectedUploadVersion: complete.json().version, ownerType: 'activity', ownerId, centerId, role: 'detail', kind: 'image', title: '', caption: '', alt: 'Activity detail', aspect: 'landscape', sortOrder: 0 } })
+    expect(bound.statusCode).toBe(201)
+    return bound.json()
+  }
 
   it('enforces center scope, slug uniqueness, optimistic locking and immutable published slugs', async () => {
     const alpha = await prisma.center.create({ data: { slug: 'activity-alpha', name: 'Activity alpha' } })
@@ -132,6 +139,19 @@ describe('activities HTTP API', () => {
     expect(updated.json()).toMatchObject({ cover: { id: attachment.id, url: expect.stringContaining('/api/v1/admin/uploads/') }, details: [] })
   })
 
+  it('publishes activity detail media with only the user-facing image description', async () => {
+    const center = await prisma.center.create({ data: { slug: 'activity-detail-metadata', name: 'Activity detail metadata' } })
+    const owner = await createLoginAccount(prisma, 'activity-detail-metadata-owner', { adminLevel: 'OWNER', studentId: '202608110109' })
+    const headers = await login(owner.username)
+    const draft = await createDraft(headers, center.id, 'activity-detail-metadata')
+    const coverAttachment = await cover(headers, center.id, draft.json().id)
+    const detailAttachment = await detail(headers, center.id, draft.json().id)
+    const updated = await app.inject({ method: 'PATCH', url: `/api/v1/admin/activities/${draft.json().id}`, headers, payload: { expectedVersion: draft.json().version, coverAttachmentId: coverAttachment.id, detailAttachmentIds: [detailAttachment.id] } })
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: updated.json().version } })
+    expect(published.statusCode).toBe(201)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/activities/activity-detail-metadata' })).json().details).toEqual([expect.objectContaining({ title: '', caption: '', alt: 'Activity detail' })])
+  })
+
   it('writes a privacy-safe activity.registration.opened outbox event in the opening transaction only', async () => {
     const center = await prisma.center.create({ data: { slug: 'activity-open', name: 'Activity open' } })
     const owner = await createLoginAccount(prisma, 'activity-open-owner', { adminLevel: 'OWNER', studentId: '202608110104' })
@@ -168,6 +188,39 @@ describe('activities HTTP API', () => {
     expect(offline.statusCode).toBe(200)
     expect((await app.inject({ method: 'GET', url: '/api/v1/public/activities/closing-activity' })).statusCode).toBe(404)
     expect(await prisma.outboxEvent.count({ where: { eventType: 'activity.registration.opened' } })).toBe(1)
+    const republished = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: offline.json().version } })
+    expect(republished.statusCode).toBe(201)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/activities/closing-activity' })).statusCode).toBe(200)
+  })
+
+  it('accepts an incomplete draft without a registration deadline but requires it for publication', async () => {
+    const center = await prisma.center.create({ data: { slug: 'activity-draft-deadline', name: 'Activity draft deadline' } })
+    const owner = await createLoginAccount(prisma, 'activity-draft-deadline-owner', { adminLevel: 'OWNER', studentId: '202608110107' })
+    const headers = await login(owner.username)
+    const draft = await app.inject({ method: 'POST', url: '/api/v1/admin/activities', headers, payload: {
+      expectedVersion: 0, centerId: center.id, slug: 'draft-without-deadline', title: '', type: 'workshop', date: '', time: '', location: '', summary: '', content: '', agenda: [],
+    } })
+    expect(draft.statusCode).toBe(201)
+    expect(draft.json().registrationEndAt).toBeNull()
+    const publish = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: draft.json().version } })
+    expect(publish.statusCode).toBe(422)
+    expect(publish.json().code).toBe('ACTIVITY_INCOMPLETE')
+  })
+
+  it('requires an explicit deadline override to reopen registration after expiry', async () => {
+    const center = await prisma.center.create({ data: { slug: 'activity-expiry-override', name: 'Activity expiry override' } })
+    const owner = await createLoginAccount(prisma, 'activity-expiry-override-owner', { adminLevel: 'OWNER', studentId: '202608110108' })
+    const headers = await login(owner.username)
+    const draft = await createDraft(headers, center.id, 'expiry-override-activity')
+    const attachment = await cover(headers, center.id, draft.json().id)
+    const updated = await app.inject({ method: 'PATCH', url: `/api/v1/admin/activities/${draft.json().id}`, headers, payload: { expectedVersion: draft.json().version, coverAttachmentId: attachment.id, registrationEndAt: '2020-01-01T00:00:00.000Z' } })
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: updated.json().version } })
+    const rejected = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/registration/open`, headers, payload: { expectedVersion: published.json().version } })
+    expect(rejected.statusCode).toBe(409)
+    expect(rejected.json().code).toBe('ACTIVITY_REGISTRATION_CLOSED')
+    const reopened = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/registration/open`, headers, payload: { expectedVersion: rejected.json().version ?? published.json().version, overrideDeadline: true } })
+    expect(reopened.statusCode).toBe(200)
+    expect(reopened.json().registrationOpen).toBe(true)
   })
 
   it('accepts an incomplete draft without a registration deadline but requires it for publication', async () => {
