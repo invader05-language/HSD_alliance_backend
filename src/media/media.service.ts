@@ -260,7 +260,8 @@ export class MediaService {
     if (!cover.alt.trim()) throw new DomainError('MEDIA_COVER_INCOMPLETE', 'Cover media alt text is required', 422)
     for (const detailId of detailAttachmentIds) {
       const detail = byId.get(detailId)!
-      if (detail.role !== MediaRole.DETAIL || !detail.title.trim() || !detail.alt.trim()) {
+      const requiresTitle = ownerType !== MediaOwnerType.ACTIVITY
+      if (detail.role !== MediaRole.DETAIL || (requiresTitle && !detail.title.trim()) || !detail.alt.trim()) {
         throw new DomainError('MEDIA_DETAIL_INCOMPLETE', 'Detail media metadata is incomplete', 422)
       }
     }
