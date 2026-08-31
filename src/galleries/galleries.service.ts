@@ -159,7 +159,7 @@ export class GalleriesService {
         role: attachment.role.toLowerCase(), kind: attachment.kind.toLowerCase(), title: attachment.title, caption: attachment.caption, alt: attachment.alt,
         aspect: attachment.aspect.toLowerCase(), sortOrder: attachment.sortOrder, status: attachment.status.toLowerCase(), version: attachment.version,
         uploadVersion: attachment.upload.version, url: `/api/v1/admin/uploads/${attachment.uploadId}/preview`,
-        ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/admin/uploads/${attachment.uploadId}/preview` } : {}),
+        ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/admin/uploads/${attachment.uploadId}/thumbnail` } : {}),
       }
     }
     return { id: gallery.id, centerId: gallery.centerId, slug: gallery.slug, status: gallery.status.toLowerCase(), version: gallery.version, publishedAt: gallery.publishedAt?.toISOString() ?? null, title: r.title, category: r.category, year: r.year, description: r.description, team: r.team, coverAttachmentId: r.coverAttachmentId, detailAttachmentIds, cover: toAdminAttachment(r.coverAttachmentId), details: detailAttachmentIds.map((id) => toAdminAttachment(id)).filter(Boolean), revisionNumber: r.revisionNumber }

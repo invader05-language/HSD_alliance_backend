@@ -385,7 +385,7 @@ export class MediaService {
       sortOrder: attachment.sortOrder, status: attachment.status.toLowerCase(), version: attachment.version,
       uploadVersion: attachment.upload?.version ?? 1,
       url: `/api/v1/admin/uploads/${attachment.uploadId}/preview`,
-      ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/admin/uploads/${attachment.uploadId}/preview` } : {}),
+      ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/admin/uploads/${attachment.uploadId}/thumbnail` } : {}),
     }
   }
 

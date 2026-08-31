@@ -1,6 +1,7 @@
 import asyncio
 import os
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 from fastapi import HTTPException
@@ -9,6 +10,7 @@ os.environ.setdefault("OBJECT_STORAGE_BRIDGE_TOKEN", "test-token")
 os.environ.setdefault("OBJECT_STORAGE_BUCKET", "test-bucket")
 os.environ.setdefault("OBJECT_STORAGE_ENDPOINT", "http://minio.test")
 os.environ.setdefault("OBJECT_STORAGE_PUBLIC_ENDPOINT", "http://minio-public.test")
+os.environ.setdefault("OBJECT_STORAGE_PUBLIC_PATH_PREFIX", "/storage")
 os.environ.setdefault("OBJECT_STORAGE_ACCESS_KEY", "test-key")
 os.environ.setdefault("OBJECT_STORAGE_SECRET_KEY", "test-secret")
 
@@ -46,6 +48,11 @@ class FakeS3:
         return {"Body": self.body, "ContentType": "image/png"}
 
 
+class PresigningS3:
+    def generate_presigned_url(self, operation, Params, ExpiresIn):
+        return f"http://minio-public.test/{Params['Bucket']}/{Params['Key']}?operation={operation}&ttl={ExpiresIn}"
+
+
 class ClosingUploadS3(FakeS3):
     def __init__(self, content_length: int, data: bytes):
         super().__init__(content_length, data)
@@ -74,6 +81,20 @@ class StorageBridgeBoundsTest(unittest.TestCase):
 
     def tearDown(self):
         main.internal_s3 = self.original_s3
+
+    def test_externalizes_presigned_urls_after_signature(self):
+        original_signer = main.public_signer
+        main.public_signer = PresigningS3()
+        try:
+            result = main.multipart_intent(main.MultipartIntent(
+                centerId="00000000-0000-0000-0000-000000000001",
+                fileName="photo.png", mimeType="image/png", byteSize=1,
+                checksumSha256="a" * 64, expiresAt=datetime.utcnow(),
+            ))
+        finally:
+            main.public_signer = original_signer
+
+        self.assertTrue(result["uploadUrl"].startswith("http://minio-public.test/storage/test-bucket/"))
 
     def test_rejects_actual_object_over_hard_limit_before_opening_body(self):
         storage = FakeS3(content_length=11)

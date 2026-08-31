@@ -232,12 +232,12 @@ export class UploadsService {
     return { page: query.page, pageSize: query.pageSize, total, items: uploads.map((upload) => this.response(upload)) }
   }
 
-  async privatePreview(actorId: string, uploadId: string) {
+  async privatePreview(actorId: string, uploadId: string, thumbnail = false) {
     const upload = await this.visibleUploadMetadata(actorId, uploadId)
     if (upload.status !== UploadStatus.READY) throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
     const asset = await this.prisma.mediaAsset.findUnique({ where: { uploadId: upload.id } })
     if (!asset || asset.status !== 'READY') throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
-    return this.storage.readObject(asset.safeObjectKey)
+    return this.storage.readObject(thumbnail ? asset.thumbnailObjectKey ?? asset.safeObjectKey : asset.safeObjectKey)
   }
 
   private assertIntegrity(upload: UploadCompletionProjection, stored: StoredObjectResult) {
