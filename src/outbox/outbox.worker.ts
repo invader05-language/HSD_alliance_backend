@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service'
 import { getEffectiveRecruitmentBatchStatus } from '../recruitment/recruitment-status'
 import { isActivityRegistrationOpen } from '../activities/activity-registration'
+import { AuditService } from '../audit/audit.service'
 
 export { RECRUITMENT_AUTOMATION_ACTOR_ID }
 
@@ -37,6 +38,7 @@ export class OutboxWorker {
   constructor(
     private readonly prisma: PrismaService,
     private readonly content: ContentService,
+    private readonly audit: AuditService,
   ) {}
 
   async processNext(workerId: string): Promise<OutboxProcessResult | null> {
@@ -57,6 +59,33 @@ export class OutboxWorker {
       data: { registrationOpen: false, version: { increment: 1 } },
     })
     return result.count
+  }
+
+  async expireStaleUploads(now = new Date()): Promise<number> {
+    const candidates = await this.prisma.upload.findMany({
+      where: { status: 'UPLOADING', expiresAt: { lte: now } },
+      select: { id: true, version: true },
+    })
+    let expired = 0
+    for (const candidate of candidates) {
+      const changed = await this.prisma.$transaction(async (tx) => {
+        const result = await tx.upload.updateMany({
+          where: { id: candidate.id, version: candidate.version, status: 'UPLOADING', expiresAt: { lte: now } },
+          data: { status: 'EXPIRED', failureCode: 'UPLOAD_INTENT_EXPIRED', version: { increment: 1 } },
+        })
+        if (result.count !== 1) return false
+        await this.audit.record(tx, {
+          actorAccountId: RECRUITMENT_AUTOMATION_ACTOR_ID,
+          actorType: 'ACCOUNT', action: 'upload.expired', targetType: 'Upload', targetId: candidate.id,
+          before: { status: 'uploading', version: candidate.version },
+          after: { status: 'expired', version: candidate.version + 1, failureCode: 'UPLOAD_INTENT_EXPIRED' },
+          requestId: `upload-expiry:${candidate.id}`,
+        })
+        return true
+      })
+      if (changed) expired += 1
+    }
+    return expired
   }
 
   async processClaimed(event: ClaimedOutboxEvent): Promise<OutboxProcessResult> {

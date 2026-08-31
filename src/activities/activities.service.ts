@@ -126,7 +126,7 @@ export class ActivitiesService {
       this.prisma.activity.count({ where }),
       this.prisma.activity.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
     ])
-    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: isActivityRegistrationOpen(row, new Date()) }] : []) }
+    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: isActivityRegistrationOpen(row, new Date()), registrationOverride: row.registrationOverride }] : []) }
   }
   async listForAdmin(actorId: string) {
     return this.prisma.$transaction(async (tx) => {

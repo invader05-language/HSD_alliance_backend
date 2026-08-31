@@ -50,4 +50,14 @@ export class UploadsController {
       .type(object.mimeType)
       .send(object.stream)
   }
+
+  @Get(':uploadId/thumbnail')
+  async thumbnail(@CurrentAccount() actor: AuthenticatedAccount, @Param('uploadId', ParseUUIDPipe) uploadId: string,
+    @Res() reply: FastifyReply) {
+    const object = await this.uploads.privatePreview(actor.id, uploadId, true)
+    return reply.code(200).header('Cache-Control', 'private, max-age=300')
+      .header('Content-Length', object.contentLength)
+      .type(object.mimeType)
+      .send(object.stream)
+  }
 }

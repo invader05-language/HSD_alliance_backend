@@ -6,6 +6,7 @@ import struct
 import tempfile
 import uuid
 from datetime import datetime
+from urllib.parse import urlsplit, urlunsplit
 
 import boto3
 from botocore.client import Config
@@ -19,6 +20,7 @@ BUCKET = os.environ["OBJECT_STORAGE_BUCKET"]
 REGION = os.getenv("OBJECT_STORAGE_REGION", "us-east-1")
 INTERNAL_ENDPOINT = os.environ["OBJECT_STORAGE_ENDPOINT"]
 PUBLIC_ENDPOINT = os.environ["OBJECT_STORAGE_PUBLIC_ENDPOINT"]
+PUBLIC_PATH_PREFIX = os.getenv("OBJECT_STORAGE_PUBLIC_PATH_PREFIX", "").rstrip("/")
 CLAMAV_HOST = os.getenv("CLAMAV_HOST", "clamav")
 CLAMAV_PORT = int(os.getenv("CLAMAV_PORT", "3310"))
 MAX_MEDIA_BYTES = 200 * 1024 * 1024
@@ -66,6 +68,18 @@ def detected_mime(data: bytes) -> str:
 
 def bridge_error(status: int, code: str, message: str):
     raise HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+def externalize_presigned_url(url: str) -> str:
+    """Add the reverse-proxy prefix after signing so MinIO sees the signed path."""
+    if not PUBLIC_PATH_PREFIX:
+        return url
+    parsed = urlsplit(url)
+    prefix = PUBLIC_PATH_PREFIX
+    path = parsed.path or "/"
+    if path == prefix or path.startswith(f"{prefix}/"):
+        return url
+    return urlunsplit(parsed._replace(path=f"{prefix}{path}"))
 
 
 def ingest_and_scan(body, output, expected_byte_size: int, maximum_byte_size: int,
@@ -154,7 +168,9 @@ def multipart_intent(input: MultipartIntent):
     return {
         "storageUploadId": str(uuid.uuid4()),
         "objectKey": object_key,
-        "uploadUrl": public_signer.generate_presigned_url("put_object", Params=params, ExpiresIn=ttl),
+        "uploadUrl": externalize_presigned_url(
+            public_signer.generate_presigned_url("put_object", Params=params, ExpiresIn=ttl)
+        ),
         "uploadHeaders": {"content-type": input.mimeType, "x-amz-meta-sha256": input.checksumSha256},
     }
 
@@ -214,10 +230,10 @@ def multipart_completion(input: MultipartCompletion):
 @app.post("/read-urls", dependencies=[Depends(authorized)])
 def read_url(input: ReadRequest):
     return {
-        "url": public_signer.generate_presigned_url(
+        "url": externalize_presigned_url(public_signer.generate_presigned_url(
             "get_object", Params={"Bucket": BUCKET, "Key": input.objectKey},
             ExpiresIn=max(1, min(60, input.ttlSeconds)),
-        )
+        ))
     }
 
 

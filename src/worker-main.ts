@@ -27,6 +27,7 @@ async function bootstrap(): Promise<void> {
 
   while (!stopping) {
     await worker.closeExpiredActivityRegistrations()
+    await worker.expireStaleUploads()
     const handled = await worker.processNext(workerId)
     if (!handled) {
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MILLISECONDS))
