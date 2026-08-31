@@ -222,4 +222,34 @@ describe('activities HTTP API', () => {
     expect(reopened.statusCode).toBe(200)
     expect(reopened.json().registrationOpen).toBe(true)
   })
+
+  it('accepts an incomplete draft without a registration deadline but requires it for publication', async () => {
+    const center = await prisma.center.create({ data: { slug: 'activity-draft-deadline', name: 'Activity draft deadline' } })
+    const owner = await createLoginAccount(prisma, 'activity-draft-deadline-owner', { adminLevel: 'OWNER', studentId: '202608110107' })
+    const headers = await login(owner.username)
+    const draft = await app.inject({ method: 'POST', url: '/api/v1/admin/activities', headers, payload: {
+      expectedVersion: 0, centerId: center.id, slug: 'draft-without-deadline', title: '', type: 'workshop', date: '', time: '', location: '', summary: '', content: '', agenda: [],
+    } })
+    expect(draft.statusCode).toBe(201)
+    expect(draft.json().registrationEndAt).toBeNull()
+    const publish = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: draft.json().version } })
+    expect(publish.statusCode).toBe(422)
+    expect(publish.json().code).toBe('ACTIVITY_INCOMPLETE')
+  })
+
+  it('requires an explicit deadline override to reopen registration after expiry', async () => {
+    const center = await prisma.center.create({ data: { slug: 'activity-expiry-override', name: 'Activity expiry override' } })
+    const owner = await createLoginAccount(prisma, 'activity-expiry-override-owner', { adminLevel: 'OWNER', studentId: '202608110108' })
+    const headers = await login(owner.username)
+    const draft = await createDraft(headers, center.id, 'expiry-override-activity')
+    const attachment = await cover(headers, center.id, draft.json().id)
+    const updated = await app.inject({ method: 'PATCH', url: `/api/v1/admin/activities/${draft.json().id}`, headers, payload: { expectedVersion: draft.json().version, coverAttachmentId: attachment.id, registrationEndAt: '2020-01-01T00:00:00.000Z' } })
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: updated.json().version } })
+    const rejected = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/registration/open`, headers, payload: { expectedVersion: published.json().version } })
+    expect(rejected.statusCode).toBe(409)
+    expect(rejected.json().code).toBe('ACTIVITY_REGISTRATION_CLOSED')
+    const reopened = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/registration/open`, headers, payload: { expectedVersion: rejected.json().version ?? published.json().version, overrideDeadline: true } })
+    expect(reopened.statusCode).toBe(200)
+    expect(reopened.json().registrationOpen).toBe(true)
+  })
 })

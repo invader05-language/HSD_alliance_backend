@@ -279,6 +279,7 @@ describe('HTTP request boundary', () => {
   let app: NestFastifyApplication
 
   beforeAll(async () => {
+    process.env.CORS_ORIGIN = 'http://localhost:3000'
     app = await createApp()
     await app.init()
     await app.getHttpAdapter().getInstance().ready()
