@@ -43,6 +43,7 @@ export class PublicActivityResponseDto {
   @ApiProperty({ type: [Object] }) details!: Array<Record<string, unknown>>
   @ApiProperty() available!: boolean
   @ApiProperty() registrationOpen!: boolean
+  @ApiProperty({ required: false }) registrationOverride?: boolean
 }
 export class PublicActivityListResponseDto { @ApiProperty({ type: () => [PublicActivityResponseDto] }) items!: PublicActivityResponseDto[]; @ApiProperty({ required: false }) page?: number; @ApiProperty({ required: false }) pageSize?: number; @ApiProperty({ required: false }) total?: number }
 export const ACTIVITY_RESPONSE_MODELS = [AdminActivityResponseDto, AdminActivityListResponseDto, PublicActivityResponseDto, PublicActivityListResponseDto] as const

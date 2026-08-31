@@ -120,7 +120,7 @@ export class ActivitiesService {
     const where = { status: 'PUBLISHED' as const, publishedRevisionId: { not: null } }
     if (!paginated) {
       const rows = await this.prisma.activity.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }] })
-      return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: isActivityRegistrationOpen(row, new Date()) }] : []) }
+      return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: isActivityRegistrationOpen(row, new Date()), registrationOverride: row.registrationOverride }] : []) }
     }
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.activity.count({ where }),
@@ -149,7 +149,7 @@ export class ActivitiesService {
   async publicDetail(slug: string) {
     const activity = await this.prisma.activity.findFirst({ where: { slug, status: 'PUBLISHED', publishedRevisionId: { not: null } }, include: { publishedRevision: true } })
     if (!activity?.publishedRevision?.publicSnapshot) throw new DomainError('ACTIVITY_NOT_FOUND', 'Activity not found', 404)
-    return { ...(activity.publishedRevision.publicSnapshot as object), available: true, registrationOpen: isActivityRegistrationOpen(activity, new Date()) }
+    return { ...(activity.publishedRevision.publicSnapshot as object), available: true, registrationOpen: isActivityRegistrationOpen(activity, new Date()), registrationOverride: activity.registrationOverride }
   }
 
   private revisionData(input: CreateActivityDto | Record<string, any>) { return { title: input.title ?? '', type: input.type ?? '', date: input.date ?? '', time: input.time ?? '', location: input.location ?? '', summary: input.summary ?? '', content: input.content ?? '', agenda: (input.agenda ?? []) as Prisma.InputJsonValue, registrationEndAt: input.registrationEndAt ? new Date(input.registrationEndAt) : null, coverAttachmentId: input.coverAttachmentId ?? null, detailAttachmentIds: (input.detailAttachmentIds ?? []) as Prisma.InputJsonValue } }
