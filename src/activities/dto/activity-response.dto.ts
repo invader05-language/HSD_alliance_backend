@@ -40,7 +40,8 @@ export class PublicActivityResponseDto {
   @ApiProperty({ type: [String] }) agenda!: string[]
   @ApiProperty({ format: 'date-time' }) registrationEndAt!: string
   @ApiProperty({ type: Object }) cover!: Record<string, unknown>
-  @ApiProperty({ type: [Object] }) details!: Array<Record<string, unknown>>
+  @ApiProperty({ type: [Object], required: false }) details?: Array<Record<string, unknown>>
+  @ApiProperty({ required: false, description: '仅列表响应返回的详情素材数量' }) detailCount?: number
   @ApiProperty() available!: boolean
   @ApiProperty() registrationOpen!: boolean
   @ApiProperty({ required: false }) registrationOverride?: boolean

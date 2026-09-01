@@ -72,7 +72,10 @@ export class MemoryObjectStorageAdapter implements ObjectStoragePort {
     if (process.env.OBJECT_STORAGE_UNAVAILABLE === 'true') throw this.unavailable()
     const bytes = this.objects.get(objectKey)
     if (!bytes) throw this.unavailable()
-    return { stream: Readable.from(bytes), mimeType: detectedMimeType(bytes), contentLength: bytes.length }
+    return {
+      stream: Readable.from(bytes), mimeType: detectedMimeType(bytes), contentLength: bytes.length,
+      etag: `"${createHash('sha256').update(bytes).digest('hex')}"`,
+    }
   }
 
   private unavailable() {

@@ -111,7 +111,7 @@ export class GalleriesService {
       this.prisma.gallery.count({ where }),
       this.prisma.gallery.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
     ])
-    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), available: true }] : []) }
+    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicListSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), available: true }] : []) }
   }
 
   async publicDetail(slug: string) {
@@ -167,5 +167,11 @@ export class GalleriesService {
   private publicSnapshot(value: unknown, revision: any) {
     const snapshot = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
     return { ...snapshot, category: typeof snapshot.category === 'string' ? snapshot.category : revision.category, year: typeof snapshot.year === 'string' ? snapshot.year : revision.year }
+  }
+  private publicListSnapshot(value: unknown, revision: any) {
+    const snapshot = this.publicSnapshot(value, revision) as Record<string, unknown>
+    const details = Array.isArray(snapshot.details) ? snapshot.details : []
+    const { details: _details, ...summary } = snapshot
+    return { ...summary, detailCount: details.length }
   }
 }

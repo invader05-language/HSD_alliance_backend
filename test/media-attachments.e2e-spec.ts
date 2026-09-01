@@ -222,10 +222,17 @@ describe('media attachment ownership HTTP API', () => {
     })
     expect(publicBytes.statusCode).toBe(200)
     expect(publicBytes.headers.location).toBeUndefined()
-    expect(publicBytes.headers['cache-control']).toBe('public, max-age=300')
+    expect(publicBytes.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect(publicBytes.headers.etag).toMatch(/^"[0-9a-f]{64}"$/)
     expect(publicBytes.headers['cross-origin-resource-policy']).toBe('cross-origin')
     expect(publicBytes.headers['x-request-id']).toMatch(/^req_[A-Za-z0-9_-]{20,}$/)
     expect(publicBytes.rawPayload).toEqual(png)
+    const revalidated = await app.inject({
+      method: 'GET', url: `/api/v1/public/media/${asset.publicToken}`,
+      headers: { 'if-none-match': publicBytes.headers.etag },
+    })
+    expect(revalidated.statusCode).toBe(304)
+    expect(revalidated.headers.etag).toBe(publicBytes.headers.etag)
     expect(JSON.stringify(publicBytes.headers)).not.toContain(asset.objectKey)
     expect(JSON.stringify(publicBytes.headers)).not.toContain(center.id)
     expect(`${JSON.stringify(publicBytes.headers)}${publicBytes.rawPayload.toString('hex')}`)

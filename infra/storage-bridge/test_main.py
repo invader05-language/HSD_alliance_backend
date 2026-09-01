@@ -1,10 +1,12 @@
 import asyncio
+from io import BytesIO
 import os
 import unittest
 from datetime import datetime
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from PIL import Image
 
 os.environ.setdefault("OBJECT_STORAGE_BRIDGE_TOKEN", "test-token")
 os.environ.setdefault("OBJECT_STORAGE_BUCKET", "test-bucket")
@@ -61,7 +63,6 @@ class ClosingUploadS3(FakeS3):
 
     def upload_fileobj(self, fileobj, bucket, key, ExtraArgs=None):
         self.uploaded.append((bucket, key, ExtraArgs))
-        fileobj.close()
 
     def copy_object(self, **kwargs):
         self.copied.append(kwargs)
@@ -138,18 +139,30 @@ class StorageBridgeBoundsTest(unittest.TestCase):
         self.assertTrue(storage.body.read_sizes)
         self.assertTrue(all(size == main.STREAM_CHUNK_BYTES for size in storage.body.read_sizes))
 
-    def test_image_thumbnail_uses_server_side_copy_after_streamed_safe_upload(self):
+    def test_image_thumbnail_uses_separate_server_side_upload_after_streamed_safe_upload(self):
         payload = b"\x89PNG\r\n\x1a\n" + b"x" * 8
         storage = ClosingUploadS3(content_length=len(payload), data=payload)
         main.internal_s3 = storage
 
-        with patch.object(main, "ingest_and_scan", return_value=(len(payload), "a" * 64, payload[:32])):
+        thumbnail = BytesIO(b"thumbnail")
+        with patch.object(main, "ingest_and_scan", return_value=(len(payload), "a" * 64, payload[:32])), \
+             patch.object(main, "generate_image_thumbnail", return_value=thumbnail):
             result = main.multipart_completion(completion(expected=len(payload), maximum=1024))
 
-        self.assertEqual(len(storage.uploaded), 1)
-        self.assertEqual(len(storage.copied), 1)
-        self.assertEqual(storage.copied[0]["CopySource"]["Key"], result["safeObjectKey"])
-        self.assertEqual(storage.copied[0]["Key"], result["thumbnailObjectKey"])
+        self.assertEqual(len(storage.uploaded), 2)
+        self.assertEqual(storage.uploaded[0][1], result["safeObjectKey"])
+        self.assertEqual(storage.uploaded[1][1], result["thumbnailObjectKey"])
+        self.assertEqual(storage.copied, [])
+
+    def test_image_thumbnail_is_resized_and_keeps_image_content(self):
+        source = BytesIO()
+        Image.new("RGB", (1800, 1200), (191, 31, 48)).save(source, format="JPEG")
+        source.seek(0)
+
+        thumbnail = main.generate_image_thumbnail(source, "image/jpeg")
+        with Image.open(thumbnail) as image:
+            self.assertLessEqual(max(image.size), main.THUMBNAIL_MAX_EDGE)
+            self.assertEqual(image.format, "JPEG")
 
 
 if __name__ == "__main__":

@@ -6,11 +6,14 @@ import struct
 import tempfile
 import uuid
 from datetime import datetime
+from email.utils import format_datetime
+from io import BytesIO
 from urllib.parse import urlsplit, urlunsplit
 
 import boto3
 from botocore.client import Config
 from fastapi import Depends, FastAPI, Header, HTTPException
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from starlette.responses import StreamingResponse
 
@@ -25,6 +28,8 @@ CLAMAV_HOST = os.getenv("CLAMAV_HOST", "clamav")
 CLAMAV_PORT = int(os.getenv("CLAMAV_PORT", "3310"))
 MAX_MEDIA_BYTES = 200 * 1024 * 1024
 STREAM_CHUNK_BYTES = 64 * 1024
+THUMBNAIL_MAX_EDGE = 960
+THUMBNAIL_QUALITY = 82
 
 
 def s3(endpoint: str):
@@ -64,6 +69,35 @@ def detected_mime(data: bytes) -> str:
     if data.startswith(b"\x1aE\xdf\xa3"):
         return "video/webm"
     return "application/octet-stream"
+
+
+def generate_image_thumbnail(staged, mime_type: str):
+    """Create a bounded server-side thumbnail without loading the source bytes into memory."""
+    try:
+        staged.seek(0)
+        with Image.open(staged) as opened:
+            image = ImageOps.exif_transpose(opened)
+            image.thumbnail((THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE), Image.Resampling.LANCZOS)
+            output = BytesIO()
+            if mime_type == "image/png":
+                save_format = "PNG"
+                converted = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+                converted.save(output, format=save_format, optimize=True)
+            elif mime_type == "image/webp":
+                save_format = "WEBP"
+                converted = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+                converted.save(output, format=save_format, quality=THUMBNAIL_QUALITY, method=6)
+            else:
+                save_format = "JPEG"
+                converted = image.convert("RGB")
+                converted.save(output, format=save_format, quality=THUMBNAIL_QUALITY, optimize=True, progressive=True)
+            output.seek(0)
+            return output
+    except (UnidentifiedImageError, OSError, ValueError) as error:
+        raise HTTPException(status_code=422, detail={
+            "code": "IMAGE_THUMBNAIL_FAILED",
+            "message": "image thumbnail generation failed",
+        }) from error
 
 
 def bridge_error(status: int, code: str, message: str):
@@ -205,17 +239,20 @@ def multipart_completion(input: MultipartCompletion):
         if mime_type != input.expectedMimeType:
             bridge_error(422, "UPLOAD_MIME_MISMATCH", "stored object MIME type does not match")
         thumbnail_key = f"public/{public_token}.thumbnail" if mime_type.startswith("image/") else None
+        thumbnail_file = generate_image_thumbnail(staged, mime_type) if thumbnail_key else None
         try:
             staged.seek(0)
             internal_s3.upload_fileobj(staged, BUCKET, safe_key, ExtraArgs={"ContentType": mime_type})
-            if thumbnail_key:
-                internal_s3.copy_object(
-                    Bucket=BUCKET, Key=thumbnail_key,
-                    CopySource={"Bucket": BUCKET, "Key": safe_key},
-                    ContentType=mime_type, MetadataDirective="REPLACE",
+            if thumbnail_key and thumbnail_file:
+                internal_s3.upload_fileobj(
+                    thumbnail_file, BUCKET, thumbnail_key,
+                    ExtraArgs={"ContentType": mime_type, "CacheControl": "public, max-age=31536000, immutable"},
                 )
         except Exception as error:
             raise HTTPException(status_code=503, detail="safe media write failed") from error
+        finally:
+            if thumbnail_file:
+                thumbnail_file.close()
     return {
         "objectKey": input.objectKey,
         "safeObjectKey": safe_key,
@@ -260,4 +297,9 @@ def stream_object(input: ReadRequest):
         finally:
             body.close()
 
-    return StreamingResponse(chunks(), media_type=mime_type, headers={"Content-Length": str(content_length)})
+    headers = {"Content-Length": str(content_length)}
+    if head.get("ETag"):
+        headers["ETag"] = str(head["ETag"])
+    if head.get("LastModified"):
+        headers["Last-Modified"] = format_datetime(head["LastModified"], usegmt=True)
+    return StreamingResponse(chunks(), media_type=mime_type, headers=headers)
