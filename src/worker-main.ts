@@ -6,12 +6,14 @@ import { OutboxWorker } from './outbox/outbox.worker'
 import { WorkerModule } from './worker.module'
 
 const POLL_INTERVAL_MILLISECONDS = 1_000
+const UPLOAD_EXPIRY_SCAN_INTERVAL_MILLISECONDS = 30_000
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.createApplicationContext(WorkerModule)
   const worker = app.get(OutboxWorker)
   const workerId = `${hostname()}:${process.pid}:${randomUUID()}`
   let stopping = false
+  let lastUploadExpiryScanAt = 0
 
   const stop = () => { stopping = true }
   process.once('SIGINT', stop)
@@ -27,7 +29,11 @@ async function bootstrap(): Promise<void> {
 
   while (!stopping) {
     await worker.closeExpiredActivityRegistrations()
-    await worker.expireStaleUploads()
+    const now = Date.now()
+    if (now - lastUploadExpiryScanAt >= UPLOAD_EXPIRY_SCAN_INTERVAL_MILLISECONDS) {
+      await worker.expireStaleUploads()
+      lastUploadExpiryScanAt = now
+    }
     const handled = await worker.processNext(workerId)
     if (!handled) {
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MILLISECONDS))

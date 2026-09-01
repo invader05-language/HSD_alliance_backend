@@ -149,7 +149,23 @@ describe('activities HTTP API', () => {
     const updated = await app.inject({ method: 'PATCH', url: `/api/v1/admin/activities/${draft.json().id}`, headers, payload: { expectedVersion: draft.json().version, coverAttachmentId: coverAttachment.id, detailAttachmentIds: [detailAttachment.id] } })
     const published = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: updated.json().version } })
     expect(published.statusCode).toBe(201)
-    expect((await app.inject({ method: 'GET', url: '/api/v1/public/activities/activity-detail-metadata' })).json().details).toEqual([expect.objectContaining({ title: '', caption: '', alt: 'Activity detail' })])
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/activities/activity-detail-metadata' })).json().details).toEqual([expect.objectContaining({ title: '', caption: '' })])
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/activities/activity-detail-metadata' })).json().details[0]).not.toHaveProperty('alt')
+  })
+
+  it('allows activity media to bind and publish without alt metadata', async () => {
+    const center = await prisma.center.create({ data: { slug: 'activity-no-alt', name: 'Activity no alt' } })
+    const owner = await createLoginAccount(prisma, 'activity-no-alt-owner', { adminLevel: 'OWNER', studentId: '202608110191' })
+    const headers = await login(owner.username)
+    const draft = await createDraft(headers, center.id, 'activity-no-alt')
+    const intent = await app.inject({ method: 'POST', url: '/api/v1/admin/uploads/intents', headers, payload: { expectedVersion: 0, centerId: center.id, fileName: 'activity-no-alt.png', mimeType: 'image/png', byteSize: png.length, checksumSha256: checksum, kind: 'image' } })
+    const complete = await app.inject({ method: 'POST', url: `/api/v1/admin/uploads/${intent.json().id}/complete`, headers, payload: { expectedVersion: intent.json().version, parts: [{ partNumber: 1, etag: 'etag' }], testContentBase64: png.toString('base64') } })
+    const bound = await app.inject({ method: 'POST', url: '/api/v1/admin/media/attachments', headers, payload: { uploadId: complete.json().id, expectedUploadVersion: complete.json().version, ownerType: 'activity', ownerId: draft.json().id, centerId: center.id, role: 'cover', kind: 'image', title: '', caption: '', aspect: 'wide', sortOrder: 0 } })
+    expect(bound.statusCode, bound.body).toBe(201)
+    expect(bound.json()).not.toHaveProperty('alt')
+    const updated = await app.inject({ method: 'PATCH', url: `/api/v1/admin/activities/${draft.json().id}`, headers, payload: { expectedVersion: draft.json().version, coverAttachmentId: bound.json().id } })
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/publish`, headers, payload: { expectedVersion: updated.json().version } })
+    expect(published.statusCode, published.body).toBe(201)
   })
 
   it('writes a privacy-safe activity.registration.opened outbox event in the opening transaction only', async () => {

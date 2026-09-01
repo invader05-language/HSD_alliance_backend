@@ -899,6 +899,7 @@ model Upload {
 
   @@index([centerId, status, createdAt])
   @@index([createdByAccountId, status, createdAt])
+  @@index([status, expiresAt], map: "uploads_status_expires_at_idx")
   @@map("uploads")
 }
 
@@ -966,7 +967,7 @@ model MediaAttachment {
   kind             MediaKind
   title            String
   caption          String
-  alt              String
+  alt              String?
   aspect           MediaAspect
   sortOrder        Int                   @map("sort_order")
   status           MediaAttachmentStatus @default(READY)
