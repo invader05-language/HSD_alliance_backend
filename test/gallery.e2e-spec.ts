@@ -72,6 +72,8 @@ describe('galleries HTTP API', () => {
     const paged = await app.inject({ method: 'GET', url: '/api/v1/public/galleries?page=1&pageSize=1&category=event_documentary' })
     expect(paged.statusCode).toBe(200)
     expect(paged.json()).toMatchObject({ page: 1, pageSize: 1, total: 1, items: [expect.objectContaining({ slug: 'independent-cover' })] })
+    expect(paged.json().items[0]).not.toHaveProperty('details')
+    expect(paged.json().items[0].detailCount).toBe(1)
   })
 
   it('publishes gallery media without optional title, caption, or alt metadata', async () => {

@@ -126,7 +126,7 @@ export class ActivitiesService {
       this.prisma.activity.count({ where }),
       this.prisma.activity.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
     ])
-    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...(row.publishedRevision.publicSnapshot as object), available: true, registrationOpen: isActivityRegistrationOpen(row, new Date()), registrationOverride: row.registrationOverride }] : []) }
+    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicListSnapshot(row.publishedRevision.publicSnapshot), available: true, registrationOpen: isActivityRegistrationOpen(row, new Date()), registrationOverride: row.registrationOverride }] : []) }
   }
   async listForAdmin(actorId: string) {
     return this.prisma.$transaction(async (tx) => {
@@ -155,6 +155,12 @@ export class ActivitiesService {
   private revisionData(input: CreateActivityDto | Record<string, any>) { return { title: input.title ?? '', type: input.type ?? '', date: input.date ?? '', time: input.time ?? '', location: input.location ?? '', summary: input.summary ?? '', content: input.content ?? '', agenda: (input.agenda ?? []) as Prisma.InputJsonValue, registrationEndAt: input.registrationEndAt ? new Date(input.registrationEndAt) : null, coverAttachmentId: input.coverAttachmentId ?? null, detailAttachmentIds: (input.detailAttachmentIds ?? []) as Prisma.InputJsonValue } }
   private assertComplete(revision: any) { for (const value of [revision.title, revision.type, revision.date, revision.location, revision.summary, revision.content, revision.registrationEndAt]) if (!value || (typeof value === 'string' && !value.trim())) throw new DomainError('ACTIVITY_INCOMPLETE', 'Activity draft is incomplete', 422); if (!isValidActivityTime(revision.time)) throw new DomainError('ACTIVITY_TIME_INVALID', 'Activity time range is invalid', 422); if (!this.stringArray(revision.agenda).length) throw new DomainError('ACTIVITY_INCOMPLETE', 'Activity agenda is required', 422) }
   private publicSnapshot(slug: string, revision: any, cover: object, details: object[]) { return { slug, title: revision.title, type: revision.type, date: revision.date, time: revision.time, location: revision.location, summary: revision.summary, content: revision.content, agenda: this.stringArray(revision.agenda), registrationEndAt: revision.registrationEndAt.toISOString(), cover, details } }
+  private publicListSnapshot(value: unknown) {
+    const snapshot = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+    const details = Array.isArray(snapshot.details) ? snapshot.details : []
+    const { details: _details, ...summary } = snapshot
+    return { ...summary, detailCount: details.length }
+  }
   private async adminResponse(tx: Prisma.TransactionClient, activity: any) {
     const revision = activity.workingRevision
     const detailAttachmentIds = revision ? this.stringArray(revision.detailAttachmentIds) : []

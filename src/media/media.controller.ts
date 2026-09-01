@@ -30,15 +30,24 @@ export class MediaController {
 @Controller('public/media')
 export class PublicMediaController {
   constructor(private readonly media: MediaService, private readonly reader: ObjectStorageReader) {}
-  @Get(':publicToken') redirect(@Param('publicToken') token: string, @Res() reply: FastifyReply) { return this.send(token, false, reply) }
-  @Get(':publicToken/thumbnail') thumbnail(@Param('publicToken') token: string, @Res() reply: FastifyReply) { return this.send(token, true, reply) }
-  private async send(token: string, thumbnail: boolean, reply: FastifyReply) {
+  @Get(':publicToken') redirect(@Param('publicToken') token: string, @Req() request: FastifyRequest, @Res() reply: FastifyReply) { return this.send(token, false, request, reply) }
+  @Get(':publicToken/thumbnail') thumbnail(@Param('publicToken') token: string, @Req() request: FastifyRequest, @Res() reply: FastifyReply) { return this.send(token, true, request, reply) }
+  private async send(token: string, thumbnail: boolean, request: FastifyRequest, reply: FastifyReply) {
     const variant = await this.media.publicVariant(token, thumbnail)
     const object = await this.reader.read(variant.objectKey)
-    return reply.header('Cache-Control', 'public, max-age=300')
+    const cacheControl = 'public, max-age=31536000, immutable'
+    const etag = object.etag
+    const ifNoneMatch = request.headers['if-none-match']
+    if (etag && typeof ifNoneMatch === 'string' && ifNoneMatch.split(',').map((value) => value.trim()).includes(etag)) {
+      object.stream.destroy()
+      return reply.code(304).header('Cache-Control', cacheControl).header('ETag', etag).send()
+    }
+    let response = reply.header('Cache-Control', cacheControl)
       .header('Cross-Origin-Resource-Policy', 'cross-origin')
       .header('Content-Length', object.contentLength)
       .type(variant.mimeType || object.mimeType)
-      .send(object.stream)
+    if (etag) response = response.header('ETag', etag)
+    if (object.lastModified) response = response.header('Last-Modified', object.lastModified)
+    return response.send(object.stream)
   }
 }

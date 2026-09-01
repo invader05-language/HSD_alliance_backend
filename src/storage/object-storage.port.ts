@@ -41,6 +41,8 @@ export interface StoredObjectStream {
   stream: Readable
   mimeType: string
   contentLength: number
+  etag?: string
+  lastModified?: string
 }
 
 export interface ObjectStoragePort {

@@ -30,7 +30,11 @@ export class S3CompatibleObjectStorageAdapter implements ObjectStoragePort {
         await response.body.cancel()
         throw this.unavailable()
       }
-      return { stream: Readable.fromWeb(response.body as any), mimeType, contentLength }
+      return {
+        stream: Readable.fromWeb(response.body as any), mimeType, contentLength,
+        etag: response.headers.get('etag') ?? undefined,
+        lastModified: response.headers.get('last-modified') ?? undefined,
+      }
     } catch (error) {
       if (error instanceof DomainError) throw error
       throw this.unavailable()
@@ -68,6 +72,7 @@ export class S3CompatibleObjectStorageAdapter implements ObjectStoragePort {
     if (code === 'UPLOAD_SIZE_LIMIT_EXCEEDED') return new DomainError(code, 'Upload exceeds size limit', 413)
     if (code === 'UPLOAD_MIME_MISMATCH') return new DomainError(code, 'Upload content does not match declared MIME type', 422)
     if (code === 'UPLOAD_CHECKSUM_MISMATCH') return new DomainError(code, 'Upload checksum or size does not match', 422)
+    if (code === 'IMAGE_THUMBNAIL_FAILED') return new DomainError(code, 'Image thumbnail generation failed', 422)
     return this.unavailable()
   }
 
