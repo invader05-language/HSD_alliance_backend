@@ -13,7 +13,7 @@ export class CreateMediaAttachmentDto {
   @ApiProperty({ enum: ['image', 'video'] }) @IsIn(['image', 'video']) kind!: 'image' | 'video'
   @ApiProperty({ maxLength: 200 }) @IsString() @MaxLength(200) title!: string
   @ApiProperty({ maxLength: 500 }) @IsString() @MaxLength(500) caption!: string
-  @ApiProperty({ maxLength: 300 }) @IsString() @MaxLength(300) alt!: string
+  @ApiPropertyOptional({ maxLength: 300 }) @IsOptional() @IsString() @MaxLength(300) alt?: string
   @ApiProperty({ enum: ['landscape', 'portrait', 'wide'] }) @IsIn(['landscape', 'portrait', 'wide']) aspect!: 'landscape' | 'portrait' | 'wide'
   @ApiProperty({ minimum: 0 }) @IsInt() @Min(0) sortOrder!: number
 }
@@ -36,7 +36,7 @@ export class MediaAttachmentResponseDto {
   @ApiProperty({ enum: ['image', 'video'] }) kind!: string
   @ApiProperty() title!: string
   @ApiProperty() caption!: string
-  @ApiProperty() alt!: string
+  @ApiPropertyOptional({ type: String, maxLength: 300, nullable: true }) alt?: string | null
   @ApiProperty({ enum: ['landscape', 'portrait', 'wide'] }) aspect!: string
   @ApiProperty({ minimum: 0 }) sortOrder!: number
   @ApiProperty({ enum: ['ready', 'failed'] }) status!: string

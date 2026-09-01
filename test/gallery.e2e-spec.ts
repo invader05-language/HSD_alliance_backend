@@ -41,10 +41,10 @@ describe('galleries HTTP API', () => {
     expect(response.statusCode).toBe(201)
     return { cookie: authCookies(response.headers['set-cookie']), origin: testOrigin, 'x-csrf-token': response.json().csrfToken as string, 'x-request-id': `gallery-${username}` }
   }
-  async function readyDetail(headers: Awaited<ReturnType<typeof login>>, centerId: string, ownerId: string, sortOrder: number, role: 'cover' | 'detail' = 'detail') {
+  async function readyDetail(headers: Awaited<ReturnType<typeof login>>, centerId: string, ownerId: string, sortOrder: number, role: 'cover' | 'detail' = 'detail', optionalMetadata = false) {
     const intent = await app.inject({ method: 'POST', url: '/api/v1/admin/uploads/intents', headers, payload: { expectedVersion: 0, centerId, fileName: `gallery-${sortOrder}.png`, mimeType: 'image/png', byteSize: png.length, checksumSha256: checksum, kind: 'image' } })
     const complete = await app.inject({ method: 'POST', url: `/api/v1/admin/uploads/${intent.json().id}/complete`, headers, payload: { expectedVersion: intent.json().version, parts: [{ partNumber: 1, etag: 'gallery' }], testContentBase64: png.toString('base64') } })
-    const attachment = await app.inject({ method: 'POST', url: '/api/v1/admin/media/attachments', headers, payload: { uploadId: complete.json().id, expectedUploadVersion: complete.json().version, ownerType: 'gallery', ownerId, centerId, role, kind: 'image', title: role === 'cover' ? 'Independent cover' : `Moment ${sortOrder}`, caption: '', alt: role === 'cover' ? 'Independent cover' : `Moment ${sortOrder}`, aspect: 'wide', sortOrder } })
+    const attachment = await app.inject({ method: 'POST', url: '/api/v1/admin/media/attachments', headers, payload: { uploadId: complete.json().id, expectedUploadVersion: complete.json().version, ownerType: 'gallery', ownerId, centerId, role, kind: 'image', title: optionalMetadata ? '' : role === 'cover' ? 'Independent cover' : `Moment ${sortOrder}`, caption: '', ...(optionalMetadata ? {} : { alt: role === 'cover' ? 'Independent cover' : `Moment ${sortOrder}` }), aspect: 'wide', sortOrder } })
     expect(attachment.statusCode, attachment.body).toBe(201)
     return attachment.json()
   }
@@ -72,6 +72,24 @@ describe('galleries HTTP API', () => {
     const paged = await app.inject({ method: 'GET', url: '/api/v1/public/galleries?page=1&pageSize=1&category=event_documentary' })
     expect(paged.statusCode).toBe(200)
     expect(paged.json()).toMatchObject({ page: 1, pageSize: 1, total: 1, items: [expect.objectContaining({ slug: 'independent-cover' })] })
+  })
+
+  it('publishes gallery media without optional title, caption, or alt metadata', async () => {
+    const center = await prisma.center.create({ data: { slug: 'gallery-optional-metadata', name: 'Gallery optional metadata' } })
+    const owner = await createLoginAccount(prisma, 'gallery-optional-metadata-owner', { adminLevel: 'OWNER', studentId: '202608120019' })
+    const headers = await login(owner.username)
+    const created = await app.inject({ method: 'POST', url: '/api/v1/admin/galleries', headers, payload: {
+      expectedVersion: 0, centerId: center.id, slug: 'optional-metadata', title: 'Optional metadata', category: 'event_documentary', year: '2025', description: 'Gallery description', team: 'Public team',
+    } })
+    expect(created.statusCode, created.body).toBe(201)
+    const cover = await readyDetail(headers, center.id, created.json().id, 0, 'cover', true)
+    const detail = await readyDetail(headers, center.id, created.json().id, 1, 'detail', true)
+    expect(cover).not.toHaveProperty('alt')
+    const updated = await app.inject({ method: 'PATCH', url: `/api/v1/admin/galleries/${created.json().id}`, headers, payload: { expectedVersion: created.json().version, coverAttachmentId: cover.id, detailAttachmentIds: [detail.id] } })
+    expect(updated.statusCode, updated.body).toBe(200)
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/galleries/${created.json().id}/publish`, headers, payload: { expectedVersion: updated.json().version } })
+    expect(published.statusCode, published.body).toBe(201)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/public/galleries/optional-metadata' })).json().cover).not.toHaveProperty('alt')
   })
 
   it('returns a gallery draft by id for the authenticated administrator', async () => {

@@ -65,6 +65,8 @@ export class OutboxWorker {
     const candidates = await this.prisma.upload.findMany({
       where: { status: 'UPLOADING', expiresAt: { lte: now } },
       select: { id: true, version: true },
+      orderBy: { expiresAt: 'asc' },
+      take: 100,
     })
     let expired = 0
     for (const candidate of candidates) {

@@ -38,7 +38,8 @@ export class MediaService {
           uploadId: upload.id, assetId: upload.asset.id, centerId: input.centerId,
           ownerType: ownerTypes[input.ownerType], ownerId: input.ownerId,
           role: roles[input.role], kind: upload.kind, title: input.title.trim(), caption: input.caption.trim(),
-          alt: input.alt.trim(), aspect: aspects[input.aspect], sortOrder: input.sortOrder,
+          alt: input.ownerType === 'activity' || input.ownerType === 'gallery' ? null : this.requiredAlt(input.alt),
+          aspect: aspects[input.aspect], sortOrder: input.sortOrder,
         },
         include: { asset: true },
       })
@@ -69,7 +70,8 @@ export class MediaService {
         data: {
           ...(input.title !== undefined ? { title: input.title.trim() } : {}),
           ...(input.caption !== undefined ? { caption: input.caption.trim() } : {}),
-          ...(input.alt !== undefined ? { alt: input.alt.trim() } : {}),
+          ...(input.alt !== undefined && attachment.ownerType !== MediaOwnerType.ACTIVITY && attachment.ownerType !== MediaOwnerType.GALLERY
+            ? { alt: input.alt.trim() } : {}),
           ...(input.aspect !== undefined ? { aspect: aspects[input.aspect] } : {}),
           ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
           version: { increment: 1 },
@@ -257,11 +259,12 @@ export class MediaService {
     }
     const cover = byId.get(coverAttachmentId)!
     if (cover.role !== MediaRole.COVER || cover.kind !== MediaKind.IMAGE) throw new DomainError('MEDIA_COVER_INVALID', 'Cover must be an image cover attachment', 422)
-    if (!cover.alt.trim()) throw new DomainError('MEDIA_COVER_INCOMPLETE', 'Cover media alt text is required', 422)
+    const requiresAccessibilityMetadata = ownerType !== MediaOwnerType.ACTIVITY && ownerType !== MediaOwnerType.GALLERY
+    if (requiresAccessibilityMetadata && !cover.alt?.trim()) throw new DomainError('MEDIA_COVER_INCOMPLETE', 'Cover media alt text is required', 422)
     for (const detailId of detailAttachmentIds) {
       const detail = byId.get(detailId)!
-      const requiresTitle = ownerType !== MediaOwnerType.ACTIVITY
-      if (detail.role !== MediaRole.DETAIL || (requiresTitle && !detail.title.trim()) || !detail.alt.trim()) {
+      const requiresTitle = ownerType === MediaOwnerType.PROJECT
+      if (detail.role !== MediaRole.DETAIL || (requiresTitle && !detail.title.trim()) || (requiresAccessibilityMetadata && !detail.alt?.trim())) {
         throw new DomainError('MEDIA_DETAIL_INCOMPLETE', 'Detail media metadata is incomplete', 422)
       }
     }
@@ -274,7 +277,7 @@ export class MediaService {
     const attachment = await tx.mediaAttachment.findUnique({ where: { id: attachmentId }, include: { asset: true } })
     if (!attachment || attachment.ownerType !== MediaOwnerType.RESOURCE || attachment.ownerId !== resourceId || attachment.centerId !== centerId) throw this.ownerScope()
     if (requireReady && (attachment.status !== 'READY' || attachment.asset.status !== 'READY')) throw new DomainError('MEDIA_NOT_READY', 'Resource safe variant is not ready', 422)
-    if (attachment.role !== MediaRole.DETAIL || !attachment.title.trim() || !attachment.alt.trim()) throw new DomainError('RESOURCE_VARIANT_INVALID', 'Resource safe variant metadata is incomplete', 422)
+    if (attachment.role !== MediaRole.DETAIL || !attachment.title.trim() || !attachment.alt?.trim()) throw new DomainError('RESOURCE_VARIANT_INVALID', 'Resource safe variant metadata is incomplete', 422)
     return attachment
   }
 
@@ -282,7 +285,8 @@ export class MediaService {
     return {
       kind: attachment.kind === MediaKind.IMAGE ? 'image' : 'video',
       role: attachment.role === MediaRole.COVER ? 'cover' : 'detail',
-      title: attachment.title, caption: attachment.caption, alt: attachment.alt,
+      title: attachment.title, caption: attachment.caption,
+      ...((attachment.ownerType !== MediaOwnerType.ACTIVITY && attachment.ownerType !== MediaOwnerType.GALLERY && attachment.alt != null) ? { alt: attachment.alt } : {}),
       aspect: attachment.aspect.toLowerCase(), sortOrder: attachment.sortOrder,
       url: `/api/v1/public/media/${attachment.asset.publicToken}`,
       ...(attachment.asset.thumbnailObjectKey ? { thumbnailUrl: `/api/v1/public/media/${attachment.asset.publicToken}/thumbnail` } : {}),
@@ -381,7 +385,9 @@ export class MediaService {
     return {
       id: attachment.id, ownerType: attachment.ownerType.toLowerCase(), ownerId: attachment.ownerId,
       centerId: attachment.centerId, role: attachment.role.toLowerCase(), kind: attachment.kind.toLowerCase(),
-      title: attachment.title, caption: attachment.caption, alt: attachment.alt, aspect: attachment.aspect.toLowerCase(),
+      title: attachment.title, caption: attachment.caption,
+      ...((attachment.ownerType !== MediaOwnerType.ACTIVITY && attachment.ownerType !== MediaOwnerType.GALLERY && attachment.alt != null) ? { alt: attachment.alt } : {}),
+      aspect: attachment.aspect.toLowerCase(),
       sortOrder: attachment.sortOrder, status: attachment.status.toLowerCase(), version: attachment.version,
       uploadVersion: attachment.upload?.version ?? 1,
       url: `/api/v1/admin/uploads/${attachment.uploadId}/preview`,
@@ -395,4 +401,9 @@ export class MediaService {
 
   private forbidden() { return new DomainError('PORTAL_CONTENT_PERMISSION_REQUIRED', 'Media permission is required', 403) }
   private ownerScope() { return new DomainError('MEDIA_OWNER_SCOPE_MISMATCH', 'Media owner is outside the permitted scope', 403) }
+  private requiredAlt(value: string | undefined) {
+    const alt = value?.trim()
+    if (!alt) throw new DomainError('MEDIA_ALT_REQUIRED', 'Accessibility alt text is required for this media owner', 422)
+    return alt
+  }
 }
