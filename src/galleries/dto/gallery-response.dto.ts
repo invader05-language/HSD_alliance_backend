@@ -43,7 +43,8 @@ export class PublicGalleryResponseDto {
   @ApiProperty() year!: string
   @ApiProperty() description!: string
   @ApiProperty({ type: () => PublicGalleryMediaResponseDto }) cover!: PublicGalleryMediaResponseDto
-  @ApiProperty({ type: () => [PublicGalleryMediaResponseDto] }) details!: PublicGalleryMediaResponseDto[]
+  @ApiPropertyOptional({ type: () => [PublicGalleryMediaResponseDto] }) details?: PublicGalleryMediaResponseDto[]
+  @ApiPropertyOptional({ description: '仅列表响应返回的详情素材数量' }) detailCount?: number
   @ApiProperty() available!: boolean
 }
 

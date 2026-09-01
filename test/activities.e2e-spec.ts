@@ -122,6 +122,8 @@ describe('activities HTTP API', () => {
     const paged = await app.inject({ method: 'GET', url: '/api/v1/public/activities?page=1&pageSize=1' })
     expect(paged.statusCode).toBe(200)
     expect(paged.json()).toMatchObject({ page: 1, pageSize: 1, total: 1, items: [expect.objectContaining({ slug: 'public-activity' })] })
+    expect(paged.json().items[0]).not.toHaveProperty('details')
+    expect(paged.json().items[0].detailCount).toBe(0)
     expect(JSON.stringify(first.json())).not.toMatch(/\b(id|centerId|account|audit|objectKey|attachmentId|draft|capacity|waitlist)\b/i)
     const edited = await app.inject({ method: 'PATCH', url: `/api/v1/admin/activities/${draft.json().id}`, headers, payload: { expectedVersion: published.json().version, title: 'Private activity draft' } })
     expect(edited.statusCode).toBe(200)
