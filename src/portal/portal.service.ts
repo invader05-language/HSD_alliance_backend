@@ -380,9 +380,9 @@ export class PortalService {
       version: document.version,
       entries: document.workingRevision ? await Promise.all(document.workingRevision.entries.map(async (entry) => {
         const content = await this.resolveReference(tx, entry.entityType, entry.sourceId, new Date())
-        return toPortalEntry(entry, content, content ? undefined : {
+        return toPortalEntry(entry, content, {
           reference: { entityType: entry.entityType.toLowerCase(), sourceId: entry.sourceId },
-          invalidReason: 'SOURCE_UNAVAILABLE',
+          ...(content ? {} : { invalidReason: 'SOURCE_UNAVAILABLE' }),
         })
       })) : [],
       visuals: this.normalizeVisuals(document.workingRevision?.visuals),

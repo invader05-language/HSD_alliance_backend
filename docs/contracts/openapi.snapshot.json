@@ -18862,6 +18862,10 @@
               "type": "object"
             }
           },
+          "detailCount": {
+            "type": "number",
+            "description": "仅列表响应返回的详情素材数量"
+          },
           "available": {
             "type": "boolean"
           },
@@ -18884,7 +18888,6 @@
           "agenda",
           "registrationEndAt",
           "cover",
-          "details",
           "available",
           "registrationOpen"
         ]
@@ -19811,6 +19814,10 @@
               "$ref": "#/components/schemas/PublicGalleryMediaResponseDto"
             }
           },
+          "detailCount": {
+            "type": "number",
+            "description": "仅列表响应返回的详情素材数量"
+          },
           "available": {
             "type": "boolean"
           }
@@ -19822,7 +19829,6 @@
           "year",
           "description",
           "cover",
-          "details",
           "available"
         ]
       },

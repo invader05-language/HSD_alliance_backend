@@ -398,6 +398,10 @@ describe('portal configuration HTTP integration', () => {
     })
 
     expect(saved.statusCode, saved.body).toBe(200)
+    expect(saved.json().entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slot: 'news', reference: { entityType: 'article', sourceId: news.id } }),
+      expect.objectContaining({ slot: 'flash', reference: { entityType: 'flash', sourceId: flash.id } }),
+    ]))
   })
 
   it('rejects typed catalog candidates that are not published and available', async () => {
