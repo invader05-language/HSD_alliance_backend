@@ -33,6 +33,14 @@ export class PortalCatalogSnapshotResponseDto {
   @ApiPropertyOptional({ type: Object }) variant?: Record<string, unknown>
 }
 
+export class PortalReferenceResponseDto {
+  @ApiProperty({ enum: ['flash', 'article', 'notice', 'project', 'activity', 'gallery', 'resource'] })
+  entityType!: 'flash' | 'article' | 'notice' | 'project' | 'activity' | 'gallery' | 'resource'
+
+  @ApiProperty({ description: 'The persisted source identifier for the configured entry' })
+  sourceId!: string
+}
+
 export class PortalResolvedEntryResponseDto {
   @ApiProperty({ enum: ['flash', 'news', 'projects', 'activities', 'gallery', 'resources'] })
   slot!: 'flash' | 'news' | 'projects' | 'activities' | 'gallery' | 'resources'
@@ -45,6 +53,10 @@ export class PortalResolvedEntryResponseDto {
     ],
   })
   content!: PublicContentResponseDto | PortalCatalogSnapshotResponseDto | null
+  @ApiPropertyOptional({ type: () => PortalReferenceResponseDto, description: 'Original reference when the configured source is unavailable' })
+  reference?: PortalReferenceResponseDto
+  @ApiPropertyOptional({ description: 'Machine-readable reason why the configured source could not be resolved' })
+  invalidReason?: string
 }
 
 export class AdminPortalConfigurationResponseDto {
@@ -66,6 +78,7 @@ export class PublicPortalResponseDto {
 
 export const PORTAL_RESPONSE_MODELS = [
   PortalCatalogSnapshotResponseDto,
+  PortalReferenceResponseDto,
   PortalResolvedEntryResponseDto,
   AdminPortalConfigurationResponseDto,
   PublishedPortalConfigurationResponseDto,

@@ -228,11 +228,15 @@ describe('portal configuration HTTP integration', () => {
     expect(saved.statusCode).toBe(200)
     expect(saved.json()).toMatchObject({
       version: 1,
-      entries: [{ slot: 'news', position: 1, content: { slug: 'portal-news', kind: 'article' } }],
+      entries: [{
+        slot: 'news',
+        position: 1,
+        reference: { entityType: 'article', sourceId: expect.any(String) },
+        content: { slug: 'portal-news', kind: 'article' },
+      }],
       visuals: {},
     })
     expect(saved.json()).not.toHaveProperty('centerSlug')
-    expect(JSON.stringify(saved.json())).not.toMatch(/[0-9a-f]{8}-[0-9a-f-]{27,}/i)
     const preview = await app.inject({
       method: 'GET', url: '/api/v1/admin/portal/configuration/preview', headers: ownerHeaders,
     })
@@ -398,6 +402,10 @@ describe('portal configuration HTTP integration', () => {
     })
 
     expect(saved.statusCode, saved.body).toBe(200)
+    expect(saved.json().entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slot: 'news', reference: { entityType: 'article', sourceId: news.id } }),
+      expect.objectContaining({ slot: 'flash', reference: { entityType: 'flash', sourceId: flash.id } }),
+    ]))
   })
 
   it('rejects typed catalog candidates that are not published and available', async () => {
@@ -426,6 +434,36 @@ describe('portal configuration HTTP integration', () => {
       expect(rejected.statusCode, rejected.body).toBe(422)
       expect(rejected.json().code).toBe('PORTAL_CONFIG_INVALID_REFERENCE')
     }
+  })
+
+  it('keeps the persisted typed reference and reports why an admin entry is no longer available', async () => {
+    const center = await prisma.center.create({ data: { slug: 'invalid-reference-center', name: 'Invalid reference center' } })
+    const owner = await createLoginAccount(prisma, 'portal-invalid-reference-owner', {
+      adminLevel: 'OWNER', studentId: 'portal-1024',
+    })
+    const candidate = await publishedContent({
+      actorId: owner.id, centerId: center.id, slug: 'invalid-reference-news', kind: 'ARTICLE',
+      publishedAt: '2030-01-01T00:00:00.000Z',
+    })
+    const headers = await login(owner.username)
+    const saved = await app.inject({
+      method: 'PUT', url: '/api/v1/admin/portal/configuration/draft', headers,
+      payload: {
+        expectedVersion: 0,
+        entries: [{ slot: 'news', position: 1, entityType: 'article', sourceId: candidate.id }],
+      },
+    })
+    expect(saved.statusCode, saved.body).toBe(200)
+    expect(saved.json().entries[0].content).toMatchObject({ slug: candidate.slug })
+
+    await prisma.contentDocument.update({ where: { id: candidate.id }, data: { status: ContentStatus.OFFLINE } })
+    const draft = await app.inject({ method: 'GET', url: '/api/v1/admin/portal/configuration/draft', headers })
+    expect(draft.statusCode, draft.body).toBe(200)
+    expect(draft.json().entries).toEqual([{
+      slot: 'news', position: 1, content: null,
+      reference: { entityType: 'article', sourceId: candidate.id },
+      invalidReason: 'SOURCE_UNAVAILABLE',
+    }])
   })
 
   it('enforces every typed slot capacity and prohibits duplicate references across the catalog', async () => {
@@ -725,7 +763,7 @@ describe('portal configuration HTTP integration', () => {
   })
 
   it('publishes safe home visuals and preserves the previous public visual when a replacement is not ready', async () => {
-    const center = await prisma.center.create({ data: { slug: 'portal-visuals', name: '门户视觉中心' } })
+    const center = await prisma.center.create({ data: { slug: 'baize-development', name: '门户视觉中心' } })
     const owner = await createLoginAccount(prisma, 'portal-visual-owner', { adminLevel: 'OWNER', studentId: 'portal-visual-1001' })
     const headers = await login(owner.username)
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')

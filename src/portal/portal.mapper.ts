@@ -8,8 +8,13 @@ export const toPortalContent = (content: ResolvedContent | null) => content ? to
 export const toPortalEntry = (entry: {
   slot: PortalConfigurationSlot
   position: number
-}, content: unknown | null) => ({
+}, content: unknown | null, options?: {
+  reference?: { entityType: string; sourceId: string }
+  invalidReason?: string
+}) => ({
   slot: entry.slot.toLowerCase(),
   position: entry.position,
+  ...(options?.reference ? { reference: options.reference } : {}),
+  ...(options?.invalidReason ? { invalidReason: options.invalidReason } : {}),
   content,
 })
