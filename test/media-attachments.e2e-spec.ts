@@ -136,6 +136,58 @@ describe('media attachment ownership HTTP API', () => {
     expect(crossCenter.json().code).toBe('MEDIA_OWNER_SCOPE_MISMATCH')
   })
 
+  it('derives the global portal visual center on the server and keeps portal ownership restricted', async () => {
+    const systemCenter = await prisma.center.create({ data: { slug: 'baize-development', name: '门户系统中心' } })
+    const forgedCenter = await prisma.center.create({ data: { slug: 'forged-portal-center', name: '伪造门户中心' } })
+    const owner = await createLoginAccount(prisma, 'media-portal-owner', { adminLevel: 'OWNER', studentId: '202608100207' })
+    const scopedAdmin = await createLoginAccount(prisma, 'media-portal-admin', {
+      adminLevel: 'ADMIN', adminCenterId: systemCenter.id, studentId: '202608100208',
+    })
+    const ownerHeaders = await login(owner.username)
+    const adminHeaders = await login(scopedAdmin.username)
+    const ownerUpload = await readyUpload(ownerHeaders, systemCenter.id)
+
+    const bound = await app.inject({
+      method: 'POST', url: '/api/v1/admin/media/attachments', headers: ownerHeaders,
+      payload: {
+        uploadId: ownerUpload.id, expectedUploadVersion: ownerUpload.version,
+        ownerType: 'portal_home', ownerId: 'global', centerId: forgedCenter.id,
+        role: 'visual', kind: 'image', title: '首页视觉', caption: '', alt: '门户首页视觉',
+        aspect: 'wide', sortOrder: 0,
+      },
+    })
+    expect(bound.statusCode, bound.body).toBe(201)
+    expect(bound.json()).toMatchObject({ ownerType: 'portal_home', ownerId: 'global', centerId: systemCenter.id })
+    expect(await prisma.mediaAttachment.findUniqueOrThrow({ where: { id: bound.json().id } }))
+      .toMatchObject({ centerId: systemCenter.id, ownerType: 'PORTAL_HOME', ownerId: 'global' })
+
+    const adminUpload = await readyUpload(adminHeaders, systemCenter.id)
+    const denied = await app.inject({
+      method: 'POST', url: '/api/v1/admin/media/attachments', headers: adminHeaders,
+      payload: {
+        uploadId: adminUpload.id, expectedUploadVersion: adminUpload.version,
+        ownerType: 'portal_join', ownerId: 'global', centerId: forgedCenter.id,
+        role: 'visual', kind: 'image', title: '加入视觉', caption: '', alt: '门户加入视觉',
+        aspect: 'wide', sortOrder: 0,
+      },
+    })
+    expect(denied.statusCode).toBe(403)
+    expect(denied.json().code).toBe('MEDIA_OWNER_SCOPE_MISMATCH')
+
+    const wrongOwnerUpload = await readyUpload(ownerHeaders, systemCenter.id)
+    const wrongOwner = await app.inject({
+      method: 'POST', url: '/api/v1/admin/media/attachments', headers: ownerHeaders,
+      payload: {
+        uploadId: wrongOwnerUpload.id, expectedUploadVersion: wrongOwnerUpload.version,
+        ownerType: 'portal_join', ownerId: 'not-global', centerId: forgedCenter.id,
+        role: 'visual', kind: 'image', title: '错误视觉', caption: '', alt: '错误门户视觉',
+        aspect: 'wide', sortOrder: 0,
+      },
+    })
+    expect(wrongOwner.statusCode).toBe(403)
+    expect(wrongOwner.json().code).toBe('MEDIA_OWNER_SCOPE_MISMATCH')
+  })
+
   it('requires the exact content owner tuple even for another document in the same center and for global content', async () => {
     const center = await prisma.center.create({ data: { slug: 'media-exact-owner', name: 'Exact owner center' } })
     const owner = await createLoginAccount(prisma, 'media-exact-owner-account', { adminLevel: 'OWNER', studentId: '202608100205' })

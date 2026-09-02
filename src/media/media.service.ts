@@ -11,6 +11,8 @@ const ownerTypes = {
   content: MediaOwnerType.CONTENT, portal_home: MediaOwnerType.PORTAL_HOME, portal_join: MediaOwnerType.PORTAL_JOIN,
   project: MediaOwnerType.PROJECT, activity: MediaOwnerType.ACTIVITY, gallery: MediaOwnerType.GALLERY, resource: MediaOwnerType.RESOURCE,
 }
+const portalOwnerTypes = new Set(['portal_home', 'portal_join'])
+const portalSystemCenterSlug = () => process.env.PORTAL_SYSTEM_CENTER_SLUG?.trim() || 'baize-development'
 const roles = { cover: MediaRole.COVER, detail: MediaRole.DETAIL, visual: MediaRole.VISUAL }
 const aspects = { landscape: MediaAspect.LANDSCAPE, portrait: MediaAspect.PORTRAIT, wide: MediaAspect.WIDE }
 
@@ -29,13 +31,16 @@ export class MediaService {
       if (upload.attachment) throw new DomainError('MEDIA_ATTACHMENT_ALREADY_BOUND', 'Upload is already bound', 409)
       if (upload.version !== input.expectedUploadVersion) throw new DomainError('UPLOAD_VERSION_CONFLICT', 'Upload changed; refresh and retry', 409)
       if (upload.status !== 'READY' || upload.asset?.status !== 'READY') throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
-      if (input.centerId !== upload.centerId || (account.adminLevel !== AdminLevel.OWNER && account.adminCenterId !== input.centerId)) throw this.ownerScope()
-      await this.assertOwner(tx, account, input)
+      const centerId = portalOwnerTypes.has(input.ownerType)
+        ? await this.portalSystemCenterId(tx)
+        : input.centerId
+      if (!centerId || upload.centerId !== centerId || (account.adminLevel !== AdminLevel.OWNER && account.adminCenterId !== centerId)) throw this.ownerScope()
+      await this.assertOwner(tx, account, input, centerId)
       if ((upload.kind === MediaKind.IMAGE ? 'image' : 'video') !== input.kind) throw new DomainError('MEDIA_KIND_MISMATCH', 'Attachment kind does not match upload', 422)
 
       const attachment = await tx.mediaAttachment.create({
         data: {
-          uploadId: upload.id, assetId: upload.asset.id, centerId: input.centerId,
+          uploadId: upload.id, assetId: upload.asset.id, centerId,
           ownerType: ownerTypes[input.ownerType], ownerId: input.ownerId,
           role: roles[input.role], kind: upload.kind, title: input.title.trim(), caption: input.caption.trim(),
           alt: input.ownerType === 'activity' || input.ownerType === 'gallery' ? null : this.requiredAlt(input.alt),
@@ -328,6 +333,9 @@ export class MediaService {
     requireReady: boolean,
   ) {
     const result: Record<string, { url: string; thumbnailUrl?: string; alt: string }> = {}
+    const centerId = Object.values(visuals).some((visual) => Boolean(visual.attachmentId))
+      ? await this.portalSystemCenterId(tx)
+      : null
     for (const slot of ['home', 'join'] as const) {
       const visual = visuals[slot]
       if (!visual?.attachmentId) {
@@ -336,7 +344,8 @@ export class MediaService {
       }
       const attachment = await tx.mediaAttachment.findUnique({ where: { id: visual.attachmentId }, include: { asset: true } })
       const expectedOwner = slot === 'home' ? MediaOwnerType.PORTAL_HOME : MediaOwnerType.PORTAL_JOIN
-      if (!attachment || attachment.ownerType !== expectedOwner || attachment.ownerId !== 'global') throw this.ownerScope()
+      if (!attachment || attachment.ownerType !== expectedOwner || attachment.ownerId !== 'global'
+        || attachment.centerId !== centerId || attachment.role !== MediaRole.VISUAL) throw this.ownerScope()
       if (requireReady && (attachment.status !== 'READY' || attachment.asset.status !== 'READY' || !visual.alt?.trim())) {
         throw new DomainError('MEDIA_NOT_READY', 'Portal visual is not ready', 422)
       }
@@ -351,33 +360,40 @@ export class MediaService {
     return result
   }
 
-  private async assertOwner(tx: Prisma.TransactionClient, account: any, input: CreateMediaAttachmentDto) {
+  private async assertOwner(tx: Prisma.TransactionClient, account: any, input: CreateMediaAttachmentDto, centerId: string) {
     if (input.ownerType === 'content') {
       const document = await tx.contentDocument.findUnique({ where: { id: input.ownerId }, select: { centerId: true } })
-      if (!document || document.centerId !== input.centerId) throw this.ownerScope()
+      if (!document || document.centerId !== centerId) throw this.ownerScope()
       return
     }
     if (input.ownerType === 'project') {
       const project = await tx.project.findUnique({ where: { id: input.ownerId }, select: { centerId: true } })
-      if (!project || project.centerId !== input.centerId) throw this.ownerScope()
+      if (!project || project.centerId !== centerId) throw this.ownerScope()
       return
     }
     if (input.ownerType === 'activity') {
       const activity = await tx.activity.findUnique({ where: { id: input.ownerId }, select: { centerId: true } })
-      if (!activity || activity.centerId !== input.centerId) throw this.ownerScope()
+      if (!activity || activity.centerId !== centerId) throw this.ownerScope()
       return
     }
     if (input.ownerType === 'gallery') {
       const gallery = await tx.gallery.findUnique({ where: { id: input.ownerId }, select: { centerId: true } })
-      if (!gallery || gallery.centerId !== input.centerId) throw this.ownerScope()
+      if (!gallery || gallery.centerId !== centerId) throw this.ownerScope()
       return
     }
     if (input.ownerType === 'resource') {
       const resource = await tx.resource.findUnique({ where: { id: input.ownerId }, select: { centerId: true } })
-      if (!resource || resource.centerId !== input.centerId) throw this.ownerScope()
+      if (!resource || resource.centerId !== centerId) throw this.ownerScope()
       return
     }
     if (input.ownerId !== 'global' || !accountCapabilities(account).includes('portal.configure')) throw this.ownerScope()
+    if (input.role !== 'visual') throw this.ownerScope()
+  }
+
+  private async portalSystemCenterId(tx: Prisma.TransactionClient): Promise<string> {
+    const center = await tx.center.findUnique({ where: { slug: portalSystemCenterSlug() }, select: { id: true, active: true } })
+    if (!center?.active) throw new DomainError('PORTAL_SYSTEM_CENTER_NOT_CONFIGURED', 'Portal system center is not configured', 503)
+    return center.id
   }
 
   adminAttachment(attachment: any) {

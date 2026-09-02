@@ -378,10 +378,13 @@ export class PortalService {
   private async toAdminConfiguration(document: WorkingConfiguration, tx: Prisma.TransactionClient) {
     return {
       version: document.version,
-      entries: document.workingRevision
-        ? await Promise.all(document.workingRevision.entries.map(async (entry) =>
-          toPortalEntry(entry, await this.resolveReference(tx, entry.entityType, entry.sourceId, new Date()))))
-        : [],
+      entries: document.workingRevision ? await Promise.all(document.workingRevision.entries.map(async (entry) => {
+        const content = await this.resolveReference(tx, entry.entityType, entry.sourceId, new Date())
+        return toPortalEntry(entry, content, content ? undefined : {
+          reference: { entityType: entry.entityType.toLowerCase(), sourceId: entry.sourceId },
+          invalidReason: 'SOURCE_UNAVAILABLE',
+        })
+      })) : [],
       visuals: this.normalizeVisuals(document.workingRevision?.visuals),
     }
   }

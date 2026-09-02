@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator'
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateIf } from 'class-validator'
 
 export class CreateMediaAttachmentDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() uploadId!: string
@@ -8,7 +8,10 @@ export class CreateMediaAttachmentDto {
   @IsIn(['content', 'portal_home', 'portal_join', 'project', 'activity', 'gallery', 'resource'])
   ownerType!: 'content' | 'portal_home' | 'portal_join' | 'project' | 'activity' | 'gallery' | 'resource'
   @ApiProperty() @IsString() @MaxLength(120) ownerId!: string
-  @ApiProperty({ format: 'uuid' }) @IsUUID() centerId!: string
+  @ApiPropertyOptional({ format: 'uuid', description: 'Ignored for portal_home and portal_join; the server assigns the portal system center' })
+  @ValidateIf((input: CreateMediaAttachmentDto) => input.ownerType !== 'portal_home' && input.ownerType !== 'portal_join')
+  @IsUUID()
+  centerId?: string
   @ApiProperty({ enum: ['cover', 'detail', 'visual'] }) @IsIn(['cover', 'detail', 'visual']) role!: 'cover' | 'detail' | 'visual'
   @ApiProperty({ enum: ['image', 'video'] }) @IsIn(['image', 'video']) kind!: 'image' | 'video'
   @ApiProperty({ maxLength: 200 }) @IsString() @MaxLength(200) title!: string
