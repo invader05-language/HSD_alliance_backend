@@ -228,11 +228,15 @@ describe('portal configuration HTTP integration', () => {
     expect(saved.statusCode).toBe(200)
     expect(saved.json()).toMatchObject({
       version: 1,
-      entries: [{ slot: 'news', position: 1, content: { slug: 'portal-news', kind: 'article' } }],
+      entries: [{
+        slot: 'news',
+        position: 1,
+        reference: { entityType: 'article', sourceId: expect.any(String) },
+        content: { slug: 'portal-news', kind: 'article' },
+      }],
       visuals: {},
     })
     expect(saved.json()).not.toHaveProperty('centerSlug')
-    expect(JSON.stringify(saved.json())).not.toMatch(/[0-9a-f]{8}-[0-9a-f-]{27,}/i)
     const preview = await app.inject({
       method: 'GET', url: '/api/v1/admin/portal/configuration/preview', headers: ownerHeaders,
     })
