@@ -19,6 +19,7 @@ export class ContentImageBlockResponseDto {
   @ApiProperty() url!: string
   @ApiProperty() alt!: string
   @ApiPropertyOptional() caption?: string
+  @ApiPropertyOptional({ description: '公开内容图片的缩略图地址' }) thumbnailUrl?: string
 }
 
 export class ContentAttachmentImageBlockResponseDto {

@@ -56,10 +56,10 @@ export class PortalService {
       await this.requireCapability(tx, actor.id, 'portal.configure')
       const current = await tx.portalConfigurationDocument.findUnique({
         where: { key: 'global' },
-        include: { workingRevision: true },
+        include: workingConfiguration,
       })
       this.assertVersion(current?.version ?? 0, input.expectedVersion)
-      const entries = await this.resolveAndValidateEntries(tx, input, now)
+      const entries = await this.resolveAndValidateEntries(tx, input, now, current?.workingRevision?.entries ?? [])
       const visuals = this.normalizeVisuals(input.visuals)
       if (this.media) await this.media.portalVisuals(tx, visuals, false)
 
@@ -240,9 +240,11 @@ export class PortalService {
     tx: Prisma.TransactionClient,
     input: SavePortalConfigurationDto,
     now: Date,
+    persistedEntries: readonly RevisionEntry[] = [],
   ) {
     const seenReferences = new Set<string>()
     const seenPositions = new Set<string>()
+    const persistedEntryKeys = new Set(persistedEntries.map((entry) => this.entryIdentity(entry)))
     const normalized: PortalReference[] = []
     for (const entry of input.entries) {
       const slot = this.slotFromInput(entry.slot)
@@ -255,7 +257,8 @@ export class PortalService {
       if (seenPositions.has(positionKey)) throw this.invalidReference()
       seenReferences.add(referenceKey)
       seenPositions.add(positionKey)
-      if (!await this.resolveReference(tx, reference.entityType, reference.sourceId, now)) throw this.invalidReference()
+      if (!await this.resolveReference(tx, reference.entityType, reference.sourceId, now)
+        && !persistedEntryKeys.has(this.entryIdentity({ slot, position: entry.position, ...reference }))) throw this.invalidReference()
       normalized.push({ slot, position: entry.position, ...reference })
     }
     return normalized.sort((left, right) => this.slotOrder(left.slot) - this.slotOrder(right.slot) || left.position - right.position)
@@ -266,6 +269,10 @@ export class PortalService {
       if (!this.slotAllows(entry.slot, entry.entityType)
         || !await this.resolveReference(tx, entry.entityType, entry.sourceId, now)) throw this.invalidReference()
     }
+  }
+
+  private entryIdentity(entry: Pick<RevisionEntry, 'slot' | 'position' | 'entityType' | 'sourceId'>) {
+    return `${entry.slot}:${entry.position}:${entry.entityType}:${entry.sourceId}`
   }
 
   private isContentAvailable(content: { status: ContentStatus; publishedRevision: { expiresAt: Date | null } | null }, now: Date) {
