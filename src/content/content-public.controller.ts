@@ -16,7 +16,7 @@ export class ContentPublicController {
   }
 
   @Get(':slug')
-  @ApiOperation({ summary: 'Read the selected published revision for an article or notice' })
+  @ApiOperation({ summary: 'Read the selected published revision for a flash, article, or notice' })
   @ApiOkResponse({ description: 'De-sensitized published content detail', type: PublicContentResponseDto })
   @ApiNotFoundResponse({ description: 'Content is not public' })
   detail(@Param('slug') slug: string) {

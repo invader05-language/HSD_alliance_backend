@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
-import { AccountStatus, AdminLevel, ContentKind, ContentStatus, Prisma, type ContentRevision } from '@prisma/client'
+import { AccountStatus, AdminLevel, ContentKind, ContentStatus, MediaOwnerType, Prisma, type ContentRevision } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
 import { AuditService } from '../audit/audit.service'
 import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
@@ -95,7 +96,8 @@ export class ContentService {
     return this.prisma.$transaction(async (tx) => {
       const access = await this.requireActor(tx, actor.id, false)
       this.assertCreateScope(access, input.centerId)
-      return this.createDraft(tx, actor, 'ACCOUNT', input.centerId, input)
+      const slug = input.slug?.trim() || await this.generateSlug(tx, input.title)
+      return this.createDraft(tx, actor, 'ACCOUNT', input.centerId, { ...input, slug })
     })
   }
 
@@ -301,12 +303,66 @@ export class ContentService {
     })
   }
 
+  publishContentDirect(actor: MutationActor, documentId: string, input: PublishContentDto, now = new Date()) {
+    return this.prisma.$transaction(async (tx) => {
+      const access = await this.requireActor(tx, actor.id, true)
+      const document = await tx.contentDocument.findUnique({
+        where: { id: documentId },
+        include: { workingRevision: true },
+      })
+      if (!document?.workingRevision) throw this.notFound()
+      this.assertDocumentScope(access, document.centerId)
+      this.assertVersion(document.version, input.expectedVersion)
+      if (!input.confirmed || document.status !== ContentStatus.DRAFT || document.createdByAccountId !== actor.id) {
+        throw new DomainError('PORTAL_CONTENT_INVALID_TRANSITION', 'Only the owner-created draft can be published directly', 422)
+      }
+      const attachments = await this.media.validateOwnedAttachments(
+        tx, document.centerId, document.id, document.workingRevision.blocks as unknown[], true,
+      )
+      const publishedBlocks = this.media.publicBlocks(document.workingRevision.blocks as unknown[], attachments)
+      await tx.contentRevision.update({
+        where: { id: document.workingRevision.id },
+        data: { publishedBlocks: publishedBlocks as Prisma.InputJsonValue },
+      })
+      await this.media.recordContentPublication(tx, document.workingRevision.id, attachments)
+      const updated = await tx.contentDocument.updateMany({
+        where: { id: document.id, version: document.version, status: ContentStatus.DRAFT },
+        data: {
+          status: ContentStatus.PUBLISHED,
+          version: { increment: 1 },
+          publishedRevisionId: document.workingRevision.id,
+          publishedAt: now,
+          publishedByAccountId: actor.id,
+          rejectionReason: null,
+          offlineAt: null,
+          offlineByAccountId: null,
+          offlineReason: null,
+        },
+      })
+      if (updated.count !== 1) throw this.versionConflict()
+      const saved = await tx.contentDocument.findUniqueOrThrow({
+        where: { id: document.id }, include: { workingRevision: true, publishedRevision: true },
+      })
+      await this.audit.record(tx, {
+        actorAccountId: actor.id,
+        actorType: 'ACCOUNT',
+        action: 'content.published.direct',
+        targetType: 'ContentDocument',
+        targetId: document.id,
+        before: this.auditSnapshot(document, document.workingRevision),
+        after: this.auditSnapshot(saved, saved.workingRevision!),
+        requestId: actor.requestId,
+      })
+      return this.adminResponse(tx, saved)
+    })
+  }
+
   async publicDetail(slug: string, now = new Date()) {
     const document = await this.prisma.contentDocument.findFirst({
       where: {
         slug,
         status: { not: ContentStatus.OFFLINE },
-        kind: { in: [ContentKind.ARTICLE, ContentKind.NOTICE] },
+        kind: { in: [ContentKind.FLASH, ContentKind.ARTICLE, ContentKind.NOTICE] },
         publishedRevisionId: { not: null },
         publishedRevision: { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
       },
@@ -400,6 +456,23 @@ export class ContentService {
     return this.adminResponse(tx, saved)
   }
 
+  private async generateSlug(tx: Prisma.TransactionClient, title: string) {
+    const base = title
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 96) || 'item'
+    const prefix = `content-${base}`
+    for (let suffix = 0; suffix < 100; suffix += 1) {
+      const candidate = `${prefix}${suffix ? `-${suffix}` : ''}`.slice(0, 120)
+      const existing = await tx.contentDocument.findUnique({ where: { slug: candidate }, select: { id: true } })
+      if (!existing) return candidate
+    }
+    return `content-${randomUUID().replaceAll('-', '').slice(0, 24)}`
+  }
+
   private async findWorking(tx: Prisma.TransactionClient, documentId: string, access?: ContentAccess) {
     const document = await tx.contentDocument.findUnique({
       where: { id: documentId }, include: { workingRevision: true, publishedRevision: true },
@@ -469,10 +542,33 @@ export class ContentService {
 
   private async adminResponse(tx: Prisma.TransactionClient, document: Parameters<typeof toAdminContent>[0]) {
     const actors = await this.contentActors(tx, [document.createdByAccountId])
-    return toAdminContent(
+    const response = toAdminContent(
       document,
       toAdminContentActor(document.createdByAccountId, actors.get(document.createdByAccountId)),
     )
+    const workingRevision = response.workingRevision
+    const blocks = Array.isArray(workingRevision?.blocks) ? workingRevision.blocks as unknown[] : []
+    if (!workingRevision || blocks.length === 0) return response
+    const attachmentIds: string[] = blocks.flatMap((candidate: unknown): string[] => {
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return []
+      const block = candidate as { type?: unknown; attachmentId?: unknown }
+      return block.type === 'image' && typeof block.attachmentId === 'string' ? [block.attachmentId] : []
+    })
+    if (!attachmentIds.length) return response
+    const attachments = await tx.mediaAttachment.findMany({
+      where: { id: { in: [...new Set(attachmentIds)] }, ownerType: MediaOwnerType.CONTENT, ownerId: document.id },
+      include: { asset: true, upload: true },
+    })
+    const byId = new Map(attachments.map((attachment) => [attachment.id, attachment]))
+    workingRevision.blocks = blocks.map((candidate: unknown) => {
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return candidate
+      const block = candidate as { type?: unknown; attachmentId?: unknown }
+      if (block.type !== 'image' || typeof block.attachmentId !== 'string') return candidate
+      const attachment = byId.get(block.attachmentId)
+      const preview = attachment ? this.media.adminAttachment(attachment) : undefined
+      return preview ? { ...candidate, url: preview.url, ...(preview.thumbnailUrl ? { thumbnailUrl: preview.thumbnailUrl } : {}) } : candidate
+    }) as Prisma.JsonArray
+    return response
   }
 
   private assertCreateScope(access: ContentAccess, centerId: string) {
@@ -499,12 +595,12 @@ export class ContentService {
 
   private validateFields(input: ContentRevisionFields) {
     if (input.kind === 'flash') {
-      if (!input.tag?.trim() || !input.internalTarget?.trim() || input.summary !== undefined || input.blocks.length > 0) {
-        throw new DomainError('VALIDATION_FAILED', 'Flash content requires tag and internalTarget only', 400)
+      if (!input.tag?.trim() || !input.internalTarget?.trim() || (input.summary !== undefined && !input.summary.trim())) {
+        throw new DomainError('VALIDATION_FAILED', 'Flash content requires tag, internalTarget and valid summary', 400)
       }
       return
     }
-    if (!input.summary?.trim() || input.blocks.length === 0 || input.tag !== undefined || input.internalTarget !== undefined) {
+    if (!input.summary?.trim() || input.blocks.length === 0 || input.tag?.trim() || input.internalTarget?.trim()) {
       throw new DomainError('VALIDATION_FAILED', 'Article and notice content require summary and safe blocks', 400)
     }
   }

@@ -14,11 +14,12 @@ export class CreateContentDto {
   @IsIn(contentKinds)
   kind!: ContentKindInput
 
-  @ApiProperty({ example: 'community-update' })
+  @ApiPropertyOptional({ example: 'community-update', description: '可选；留空时由服务端根据标题生成唯一地址' })
+  @IsOptional()
   @IsString()
   @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   @MaxLength(120)
-  slug!: string
+  slug?: string
 
   @ApiProperty({ maxLength: 120 })
   @IsString()

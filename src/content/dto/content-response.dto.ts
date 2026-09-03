@@ -26,6 +26,8 @@ export class ContentAttachmentImageBlockResponseDto {
   @ApiProperty({ format: 'uuid' }) attachmentId!: string
   @ApiProperty() alt!: string
   @ApiPropertyOptional() caption?: string
+  @ApiPropertyOptional({ description: '管理端工作版本预览地址，仅对已绑定素材返回' }) url?: string
+  @ApiPropertyOptional({ description: '管理端工作版本缩略图地址，仅对已绑定素材返回' }) thumbnailUrl?: string
 }
 
 const blocksProperty = {

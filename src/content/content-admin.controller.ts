@@ -105,6 +105,19 @@ export class ContentAdminController {
     return this.content.publishContent({ id: actor.id, requestId: request.requestId }, contentId, input)
   }
 
+  @Post(':contentId/publish-direct')
+  @ApiHeader({ name: 'X-CSRF-Token', required: true })
+  @ApiOperation({ summary: '让联盟总负责人直接发布自己创建的草稿，跳过自审流程' })
+  @ApiCreatedResponse({ type: AdminContentResponseDto })
+  publishDirect(
+    @CurrentAccount() actor: AuthenticatedAccount,
+    @Param('contentId', ParseUUIDPipe) contentId: string,
+    @Body() input: PublishContentDto,
+    @Req() request: FastifyRequest,
+  ) {
+    return this.content.publishContentDirect({ id: actor.id, requestId: request.requestId }, contentId, input)
+  }
+
   @Post(':contentId/offline')
   @HttpCode(200)
   @ApiHeader({ name: 'X-CSRF-Token', required: true })
