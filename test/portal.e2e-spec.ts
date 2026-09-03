@@ -472,11 +472,13 @@ describe('portal configuration HTTP integration', () => {
       adminLevel: 'OWNER', studentId: 'portal-1023',
     })
     const flash = await publishedContent({ actorId: owner.id, centerId: center.id, slug: 'limits-flash', kind: 'FLASH', publishedAt: '2030-01-01T00:00:00.000Z' })
+    const flashTwo = await publishedContent({ actorId: owner.id, centerId: center.id, slug: 'limits-flash-two', kind: 'FLASH', publishedAt: '2030-01-02T00:00:00.000Z' })
+    const flashThree = await publishedContent({ actorId: owner.id, centerId: center.id, slug: 'limits-flash-three', kind: 'FLASH', publishedAt: '2030-01-03T00:00:00.000Z' })
     const news = await publishedContent({ actorId: owner.id, centerId: center.id, slug: 'limits-news', kind: 'ARTICLE', publishedAt: '2030-01-02T00:00:00.000Z' })
     const { project, activity, gallery, resource } = await publishedCatalogCandidates({ actorId: owner.id, centerId: center.id })
     const headers = await login(owner.username)
     const overflowEntries = [
-      { slot: 'flash', position: 2, entityType: 'flash', sourceId: flash.id },
+      { slot: 'flash', position: 4, entityType: 'flash', sourceId: flash.id },
       { slot: 'news', position: 4, entityType: 'article', sourceId: news.id },
       { slot: 'projects', position: 5, entityType: 'project', sourceId: project.slug },
       { slot: 'activities', position: 4, entityType: 'activity', sourceId: activity.slug },
@@ -493,10 +495,23 @@ describe('portal configuration HTTP integration', () => {
       expect(rejected.json().code).toBe('PORTAL_CONFIG_INVALID_REFERENCE')
     }
 
-    const duplicate = await app.inject({
+    const withinFlashCapacity = await app.inject({
       method: 'PUT', url: '/api/v1/admin/portal/configuration/draft', headers,
       payload: {
         expectedVersion: 0,
+        entries: [
+          { slot: 'flash', position: 1, entityType: 'flash', sourceId: flash.id },
+          { slot: 'flash', position: 2, entityType: 'flash', sourceId: flashTwo.id },
+          { slot: 'flash', position: 3, entityType: 'flash', sourceId: flashThree.id },
+        ],
+      },
+    })
+    expect(withinFlashCapacity.statusCode, withinFlashCapacity.body).toBe(200)
+
+    const duplicate = await app.inject({
+      method: 'PUT', url: '/api/v1/admin/portal/configuration/draft', headers,
+      payload: {
+        expectedVersion: 1,
         entries: [
           { slot: 'projects', position: 1, entityType: 'project', sourceId: project.slug },
           { slot: 'projects', position: 2, entityType: 'project', sourceId: project.slug },

@@ -160,7 +160,7 @@ describe('QA seed safety guards', () => {
     }).localMigrationManifest()
 
     expect(manifest.length).toBeGreaterThan(40)
-    expect(manifest.at(-1)?.name).toBe('20260901000100_optional_activity_gallery_media_metadata')
+    expect(manifest.at(-1)?.name).toBe('20260903000100_portal_flash_capacity_three')
     expect(manifest.every((entry) => /^[a-f0-9]{64}$/.test(entry.checksum))).toBe(true)
   })
 

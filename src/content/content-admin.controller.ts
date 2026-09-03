@@ -55,13 +55,6 @@ export class ContentAdminController {
     return this.content.updateContentDraft({ id: actor.id, requestId: request.requestId }, contentId, input)
   }
 
-  @Get(':contentId/preview')
-  @ApiOperation({ summary: 'Preview the current working revision' })
-  @ApiOkResponse({ type: AdminContentResponseDto })
-  preview(@CurrentAccount() actor: AuthenticatedAccount, @Param('contentId', ParseUUIDPipe) contentId: string) {
-    return this.content.preview(actor.id, contentId)
-  }
-
   @Post(':contentId/submit-review')
   @HttpCode(200)
   @ApiHeader({ name: 'X-CSRF-Token', required: true })
