@@ -6,6 +6,7 @@ type CapabilityAccount = {
 export const CENTER_ADMIN_CAPABILITIES = [
   'recruitment.assessment.edit',
   'content.create',
+  'content.submit_review',
 ] as const
 
 export const OWNER_CAPABILITIES = [
@@ -13,6 +14,7 @@ export const OWNER_CAPABILITIES = [
   'recruitment.assessment.edit',
   'recruitment.result.publish',
   'content.create',
+  'content.submit_review',
   'content.review',
   'content.publish',
   'portal.configure',

@@ -108,6 +108,71 @@ describe('content HTTP API', () => {
     expect((await app.inject({ method: 'GET', url: '/api/v1/public/content/state-machine-article' })).statusCode).toBe(404)
   })
 
+  it('lets the alliance owner publish their own draft directly without self-review', async () => {
+    const center = await prisma.center.create({ data: { slug: 'content-direct-publish', name: '直发中心' } })
+    const owner = await createLoginAccount(prisma, 'content-direct-publish-owner', {
+      adminLevel: 'OWNER',
+      studentId: '2026005110',
+    })
+    const headers = await login(owner.username)
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/content',
+      headers,
+      payload: {
+        centerId: center.id,
+        kind: 'article',
+        title: '负责人直发内容',
+        summary: '负责人创建并直接发布。',
+        blocks: [{ type: 'paragraph', text: '正文内容' }],
+      },
+    })
+
+    expect(created.statusCode).toBe(201)
+    expect(created.json().slug).toMatch(/^content-[a-z0-9-]+$/)
+
+    const published = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/content/${created.json().id}/publish-direct`,
+      headers,
+      payload: { expectedVersion: created.json().version, confirmed: true },
+    })
+
+    expect(published.statusCode).toBe(201)
+    expect(published.json()).toMatchObject({ status: 'published', slug: created.json().slug })
+    expect((await app.inject({ method: 'GET', url: `/api/v1/public/content/${created.json().slug}` })).statusCode).toBe(200)
+  })
+
+  it('keeps flash content readable as a public detail and accepts optional body content', async () => {
+    const center = await prisma.center.create({ data: { slug: 'content-flash-detail', name: '快讯详情中心' } })
+    const owner = await createLoginAccount(prisma, 'content-flash-detail-owner', {
+      adminLevel: 'OWNER',
+      studentId: '2026005111',
+    })
+    const headers = await login(owner.username)
+    const item = await createAndPublish(headers, {
+      centerId: center.id,
+      kind: 'flash',
+      slug: 'flash-detail',
+      title: '可打开的快讯',
+      summary: '快讯正文摘要。',
+      tag: '公告',
+      internalTarget: '/updates/flash-detail',
+      blocks: [{ type: 'paragraph', text: '快讯正文内容。' }],
+    })
+
+    const detail = await app.inject({ method: 'GET', url: '/api/v1/public/content/flash-detail' })
+    expect(detail.statusCode).toBe(200)
+    expect(detail.json()).toMatchObject({
+      kind: 'flash',
+      title: '可打开的快讯',
+      summary: '快讯正文摘要。',
+      tag: '公告',
+      blocks: [{ type: 'paragraph', text: '快讯正文内容。' }],
+    })
+    expect(item.published.status).toBe('published')
+  })
+
   it('rejects republishing a persisted legacy image URL instead of promoting it into a public snapshot', async () => {
     const center = await prisma.center.create({ data: { slug: 'legacy-image-publish', name: 'Legacy image center' } })
     const owner = await createLoginAccount(prisma, 'legacy-image-owner', { adminLevel: 'OWNER', studentId: '2026005199' })
@@ -554,6 +619,7 @@ describe('content HTTP API', () => {
       ['post', '/api/v1/admin/content/{contentId}/return-draft', '200', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/approve-publication', '200', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/publish', '201', 'AdminContentResponseDto'],
+      ['post', '/api/v1/admin/content/{contentId}/publish-direct', '201', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/offline', '200', 'AdminContentResponseDto'],
       ['get', '/api/v1/public/content', '200', 'PublicContentListResponseDto'],
       ['get', '/api/v1/public/content/{slug}', '200', 'PublicContentResponseDto'],
@@ -691,7 +757,9 @@ describe('content HTTP API', () => {
     })
     expect(JSON.stringify(beforeOffline.json())).not.toContain('/internal/live')
     expect(JSON.stringify(beforeOffline.json())).not.toContain('仅内部可见')
-    expect((await app.inject({ method: 'GET', url: '/api/v1/public/content/live-flash' })).statusCode).toBe(404)
+    const flashDetail = await app.inject({ method: 'GET', url: '/api/v1/public/content/live-flash' })
+    expect(flashDetail.statusCode).toBe(200)
+    expect(flashDetail.json()).toMatchObject({ kind: 'flash', title: '仍有效的快讯', tag: '更新' })
 
     const offline = await app.inject({
       method: 'POST', url: `/api/v1/admin/content/${live.contentId}/offline`, headers,

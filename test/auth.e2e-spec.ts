@@ -131,7 +131,7 @@ describe('authentication HTTP API', () => {
     const adminRoute = await app.inject({ method: 'GET', url: '/api/v1/admin/members', headers: { cookie: sessionCookie(centerLogin.headers['set-cookie']) } })
 
     expect(centerSession.statusCode).toBe(200)
-    expect(centerSession.json().account.capabilities).toEqual(['recruitment.assessment.edit', 'content.create'])
+    expect(centerSession.json().account.capabilities).toEqual(['recruitment.assessment.edit', 'content.create', 'content.submit_review'])
     expect(centerSession.json().account.capabilities).not.toContain('portal.configure')
     expect(ownerSession.statusCode).toBe(200)
     expect(ownerSession.json().account.capabilities).toEqual(expect.arrayContaining(['portal.configure', 'portal.publish']))

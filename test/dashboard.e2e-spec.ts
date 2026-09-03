@@ -152,7 +152,7 @@ describe('authoritative dashboard HTTP read model', () => {
       expect(snapshot.operator).toMatchObject({
         id: admin.id,
         level: 'admin',
-        capabilities: ['recruitment.assessment.edit', 'content.create'],
+        capabilities: ['recruitment.assessment.edit', 'content.create', 'content.submit_review'],
       })
       expect(snapshot.operator.capabilities).not.toEqual(expect.arrayContaining([
         'portal.configure', 'portal.publish',
