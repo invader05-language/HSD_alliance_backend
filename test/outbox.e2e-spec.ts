@@ -286,7 +286,7 @@ describe('transactional recruitment outbox automation', () => {
       tag: 'recruitment',
       internalTarget: '/recruitment',
       summary: null,
-      blocks: [],
+      blocks: [{ type: 'paragraph', text: '2026 Autumn Recruitment 报名已开启' }],
     })
     const systemActor = { id: RECRUITMENT_AUTOMATION_ACTOR_ID, requestId: 'system-transition-attempt' }
     await expect(content.submitContentForReview(

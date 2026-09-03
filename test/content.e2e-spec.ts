@@ -341,9 +341,7 @@ describe('content HTTP API', () => {
     expect(created.json().centerId).toBe(alpha.id)
     const contentId = created.json().id as string
 
-    for (const request of [
-      { method: 'GET' as const, url: `/api/v1/admin/content/${contentId}/preview` },
-      {
+    for (const request of [{
         method: 'PATCH' as const, url: `/api/v1/admin/content/${contentId}`,
         payload: { expectedVersion: created.json().version, title: '乙中心越权修改' },
       },
@@ -358,9 +356,6 @@ describe('content HTTP API', () => {
     }
     expect((await prisma.contentDocument.findUniqueOrThrow({ where: { id: contentId } })))
       .toMatchObject({ centerId: alpha.id, status: 'DRAFT', version: created.json().version })
-    expect((await app.inject({
-      method: 'GET', url: `/api/v1/admin/content/${contentId}/preview`, headers: ownerHeaders,
-    })).statusCode).toBe(200)
     expect((await app.inject({
       method: 'POST', url: `/api/v1/admin/content/${contentId}/submit-review`, headers: ownerHeaders,
       payload: { expectedVersion: created.json().version },
@@ -462,7 +457,7 @@ describe('content HTTP API', () => {
     const systemRevision = await prisma.contentRevision.create({
       data: {
         documentId: systemDocument.id, revisionNumber: 1, title: '系统全局快讯', tag: '系统',
-        internalTarget: '/internal/system', blocks: [], internalNote: '系统内部说明',
+        internalTarget: '/internal/system', blocks: [{ type: 'paragraph', text: '系统全局快讯' }], internalNote: '系统内部说明',
         createdByAccountId: RECRUITMENT_AUTOMATION_ACTOR_ID,
       },
     })
@@ -614,7 +609,6 @@ describe('content HTTP API', () => {
       ['post', '/api/v1/admin/content', '201', 'AdminContentResponseDto'],
       ['patch', '/api/v1/admin/content/{contentId}', '200', 'AdminContentResponseDto'],
       ['get', '/api/v1/admin/content/{contentId}', '200', 'AdminContentResponseDto'],
-      ['get', '/api/v1/admin/content/{contentId}/preview', '200', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/submit-review', '200', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/return-draft', '200', 'AdminContentResponseDto'],
       ['post', '/api/v1/admin/content/{contentId}/approve-publication', '200', 'AdminContentResponseDto'],
@@ -738,12 +732,12 @@ describe('content HTTP API', () => {
     const headers = await login(owner.username)
     const live = await createAndPublish(headers, {
       centerId: center.id, kind: 'flash', slug: 'live-flash', title: '仍有效的快讯', tag: '更新',
-      internalTarget: '/internal/live', expiresAt: '2040-01-01T00:00:00.000Z', blocks: [],
+      internalTarget: '/internal/live', expiresAt: '2040-01-01T00:00:00.000Z', blocks: [{ type: 'paragraph', text: '仍有效的快讯正文' }],
       internalNote: '仅内部可见',
     })
     await createAndPublish(headers, {
       centerId: center.id, kind: 'flash', slug: 'expired-flash', title: '已过期的快讯', tag: '旧闻',
-      internalTarget: '/internal/expired', expiresAt: '2000-01-01T00:00:00.000Z', blocks: [],
+      internalTarget: '/internal/expired', expiresAt: '2000-01-01T00:00:00.000Z', blocks: [{ type: 'paragraph', text: '已过期的快讯正文' }],
     })
 
     const beforeOffline = await app.inject({ method: 'GET', url: '/api/v1/public/content' })
@@ -751,7 +745,7 @@ describe('content HTTP API', () => {
     expect(beforeOffline.json()).toEqual({
       items: [{
         slug: 'live-flash', kind: 'flash', title: '仍有效的快讯',
-        summary: null, tag: '更新', expiresAt: '2040-01-01T00:00:00.000Z', blocks: [],
+        summary: null, tag: '更新', expiresAt: '2040-01-01T00:00:00.000Z', blocks: [{ type: 'paragraph', text: '仍有效的快讯正文' }],
         publishedAt: expect.any(String),
       }],
     })
