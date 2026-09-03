@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { MediaService } from '../media/media.service'
 import { RECRUITMENT_AUTOMATION_ACTOR_ID } from './content.constants'
 import { toAdminContent, toAdminContentActor, toAdminContentSummary, toPublicContent } from './content.mapper'
+import { validateContentFields } from './content-validation'
 import type { ContentCommandDto, PublishContentDto } from './dto/content-command.dto'
 import type { ContentKindInput, CreateContentDto } from './dto/create-content.dto'
 import type { ReasonedContentCommandDto } from './dto/content-command.dto'
@@ -92,7 +93,7 @@ export class ContentService {
   ) {}
 
   createManualContentDraft(actor: MutationActor, input: CreateContentDto) {
-    this.validateFields(input)
+    validateContentFields(input)
     return this.prisma.$transaction(async (tx) => {
       const access = await this.requireActor(tx, actor.id, false)
       this.assertCreateScope(access, input.centerId)
@@ -116,9 +117,9 @@ export class ContentService {
       title: input.title,
       tag: input.tag,
       internalTarget: input.internalTarget,
-      blocks: [],
+      blocks: [{ type: 'paragraph', text: input.title }],
     }
-    this.validateFields(draft)
+    validateContentFields(draft)
     return this.createDraft(tx, actor, 'SYSTEM', null, draft)
   }
 
@@ -131,7 +132,7 @@ export class ContentService {
         throw this.invalidTransition()
       }
       const merged = this.mergeRevision(document.kind, document.workingRevision, input)
-      this.validateFields(merged)
+      validateContentFields(merged)
       await this.media.validateOwnedAttachments(tx, document.centerId, document.id, merged.blocks, false)
       const claimed = await tx.contentDocument.updateMany({
         where: {
@@ -241,10 +242,6 @@ export class ContentService {
     })
   }
 
-  preview(actorId: string, documentId: string) {
-    return this.adminDetail(actorId, documentId)
-  }
-
   publishContent(actor: MutationActor, documentId: string, input: PublishContentDto, now = new Date()) {
     return this.prisma.$transaction(async (tx) => {
       const access = await this.requireActor(tx, actor.id, true)
@@ -261,6 +258,14 @@ export class ContentService {
       const attachments = await this.media.validateOwnedAttachments(
         tx, document.centerId, document.id, document.workingRevision.blocks as unknown[], true,
       )
+      validateContentFields({
+        kind: document.kind.toLowerCase() as 'flash' | 'article' | 'notice',
+        title: document.workingRevision.title,
+        summary: document.workingRevision.summary ?? undefined,
+        tag: document.workingRevision.tag ?? undefined,
+        internalTarget: document.workingRevision.internalTarget ?? undefined,
+        blocks: document.workingRevision.blocks as unknown[],
+      }, { forPublication: true })
       const publishedBlocks = this.media.publicBlocks(document.workingRevision.blocks as unknown[], attachments)
       await tx.contentRevision.update({
         where: { id: document.workingRevision.id },
@@ -319,6 +324,14 @@ export class ContentService {
       const attachments = await this.media.validateOwnedAttachments(
         tx, document.centerId, document.id, document.workingRevision.blocks as unknown[], true,
       )
+      validateContentFields({
+        kind: document.kind.toLowerCase() as 'flash' | 'article' | 'notice',
+        title: document.workingRevision.title,
+        summary: document.workingRevision.summary ?? undefined,
+        tag: document.workingRevision.tag ?? undefined,
+        internalTarget: document.workingRevision.internalTarget ?? undefined,
+        blocks: document.workingRevision.blocks as unknown[],
+      }, { forPublication: true })
       const publishedBlocks = this.media.publicBlocks(document.workingRevision.blocks as unknown[], attachments)
       await tx.contentRevision.update({
         where: { id: document.workingRevision.id },
@@ -403,6 +416,16 @@ export class ContentService {
       const document = await this.findWorking(tx, documentId, access)
       this.assertVersion(document.version, input.expectedVersion)
       if (document.status !== from) throw this.invalidTransition()
+      if (to === ContentStatus.REVIEW || to === ContentStatus.PENDING_PUBLICATION) {
+        validateContentFields({
+          kind: document.kind.toLowerCase() as 'flash' | 'article' | 'notice',
+          title: document.workingRevision.title,
+          summary: document.workingRevision.summary ?? undefined,
+          tag: document.workingRevision.tag ?? undefined,
+          internalTarget: document.workingRevision.internalTarget ?? undefined,
+          blocks: document.workingRevision.blocks as unknown[],
+        }, { forPublication: true })
+      }
       if (to === ContentStatus.REVIEW || to === ContentStatus.PENDING_PUBLICATION) {
         await this.media.validateOwnedAttachments(
           tx, document.centerId, document.id, document.workingRevision.blocks as unknown[], true,
@@ -591,18 +614,6 @@ export class ContentService {
 
   private versionConflict() {
     return new DomainError('PORTAL_CONTENT_VERSION_CONFLICT', 'Content changed; refresh and retry', 409)
-  }
-
-  private validateFields(input: ContentRevisionFields) {
-    if (input.kind === 'flash') {
-      if (!input.tag?.trim() || !input.internalTarget?.trim() || (input.summary !== undefined && !input.summary.trim())) {
-        throw new DomainError('VALIDATION_FAILED', 'Flash content requires tag, internalTarget and valid summary', 400)
-      }
-      return
-    }
-    if (!input.summary?.trim() || input.blocks.length === 0 || input.tag?.trim() || input.internalTarget?.trim()) {
-      throw new DomainError('VALIDATION_FAILED', 'Article and notice content require summary and safe blocks', 400)
-    }
   }
 
   private revisionData(

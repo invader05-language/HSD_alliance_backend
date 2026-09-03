@@ -360,7 +360,7 @@ export class PortalService {
 
   private validPosition(slot: PortalConfigurationSlot, position: number) {
     const capacity = {
-      [PortalConfigurationSlot.FLASH]: 1,
+      [PortalConfigurationSlot.FLASH]: 3,
       [PortalConfigurationSlot.NEWS]: 3,
       [PortalConfigurationSlot.PROJECTS]: 4,
       [PortalConfigurationSlot.ACTIVITIES]: 3,

@@ -245,7 +245,10 @@ describe('media attachment ownership HTTP API', () => {
       method: 'PATCH', url: `/api/v1/admin/content/${content.id}`, headers,
       payload: {
         expectedVersion: content.version, title: '含安全媒体的内容',
-        blocks: [{ type: 'image', attachmentId: attachment.json().id, alt: '公开替代文本', caption: '公开说明' }],
+        blocks: [
+          { type: 'paragraph', text: '正文内容' },
+          { type: 'image', attachmentId: attachment.json().id, alt: '公开替代文本', caption: '公开说明' },
+        ],
       },
     })
     expect(updated.statusCode).toBe(200)
@@ -258,11 +261,14 @@ describe('media attachment ownership HTTP API', () => {
 
     const publicResponse = await app.inject({ method: 'GET', url: '/api/v1/public/content/safe-owned-image' })
     expect(publicResponse.statusCode).toBe(200)
-    expect(publicResponse.json().blocks).toEqual([{
-      type: 'image', url: expect.stringMatching(/^\/api\/v1\/public\/media\/[A-Za-z0-9_-]+$/),
-      thumbnailUrl: expect.stringMatching(/^\/api\/v1\/public\/media\/[A-Za-z0-9_-]+\/thumbnail$/),
-      alt: '公开替代文本', caption: '公开说明',
-    }])
+    expect(publicResponse.json().blocks).toEqual([
+      { type: 'paragraph', text: '正文内容' },
+      {
+        type: 'image', url: expect.stringMatching(/^\/api\/v1\/public\/media\/[A-Za-z0-9_-]+$/),
+        thumbnailUrl: expect.stringMatching(/^\/api\/v1\/public\/media\/[A-Za-z0-9_-]+\/thumbnail$/),
+        alt: '公开替代文本', caption: '公开说明',
+      },
+    ])
     const publicJson = JSON.stringify(publicResponse.json())
     expect(publicJson).not.toMatch(/objectKey|checksum|attachmentId|mediaId|original/i)
     expect(publicJson).not.toContain(attachment.json().id)
