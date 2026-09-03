@@ -651,6 +651,9 @@ describe('content HTTP API', () => {
     expect(document.components.schemas.ContentImageBlockResponseDto.required)
       .toEqual(expect.arrayContaining(['type', 'url', 'alt']))
     expect(document.components.schemas.ContentImageBlockResponseDto.required).not.toContain('caption')
+    expect(document.components.schemas.ContentImageBlockResponseDto.properties.thumbnailUrl)
+      .toEqual(expect.objectContaining({ type: 'string' }))
+    expect(document.components.schemas.ContentImageBlockResponseDto.required).not.toContain('thumbnailUrl')
   })
 
   it('rejects missing and stale optimistic versions without changing revisions or audit history', async () => {
