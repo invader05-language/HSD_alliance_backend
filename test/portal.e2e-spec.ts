@@ -466,6 +466,46 @@ describe('portal configuration HTTP integration', () => {
     }])
   })
 
+  it('allows repairing one slot while preserving another stale reference for later cleanup', async () => {
+    const center = await prisma.center.create({ data: { slug: 'repair-reference-center', name: 'Repair Reference Center' } })
+    const owner = await createLoginAccount(prisma, 'portal-repair-reference-owner', {
+      adminLevel: 'OWNER', studentId: 'portal-1025',
+    })
+    const first = await publishedContent({ actorId: owner.id, centerId: center.id, slug: 'repair-first', kind: 'ARTICLE', publishedAt: '2030-01-01T00:00:00.000Z' })
+    const stale = await publishedContent({ actorId: owner.id, centerId: center.id, slug: 'repair-stale', kind: 'NOTICE', publishedAt: '2030-01-02T00:00:00.000Z' })
+    const replacement = await publishedContent({ actorId: owner.id, centerId: center.id, slug: 'repair-replacement', kind: 'ARTICLE', publishedAt: '2030-01-03T00:00:00.000Z' })
+    const headers = await login(owner.username)
+
+    const initial = await app.inject({
+      method: 'PUT', url: '/api/v1/admin/portal/configuration/draft', headers,
+      payload: {
+        expectedVersion: 0,
+        entries: [
+          { slot: 'news', position: 1, entityType: 'article', sourceId: first.id },
+          { slot: 'news', position: 2, entityType: 'notice', sourceId: stale.id },
+        ],
+      },
+    })
+    expect(initial.statusCode, initial.body).toBe(200)
+
+    await prisma.contentDocument.update({ where: { id: stale.id }, data: { status: ContentStatus.OFFLINE } })
+    const repaired = await app.inject({
+      method: 'PUT', url: '/api/v1/admin/portal/configuration/draft', headers,
+      payload: {
+        expectedVersion: initial.json().version,
+        entries: [
+          { slot: 'news', position: 1, entityType: 'article', sourceId: replacement.id },
+          { slot: 'news', position: 2, entityType: 'notice', sourceId: stale.id },
+        ],
+      },
+    })
+    expect(repaired.statusCode, repaired.body).toBe(200)
+    expect(repaired.json().entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ position: 1, content: expect.objectContaining({ slug: replacement.slug }) }),
+      expect.objectContaining({ position: 2, content: null, invalidReason: 'SOURCE_UNAVAILABLE' }),
+    ]))
+  })
+
   it('enforces every typed slot capacity and prohibits duplicate references across the catalog', async () => {
     const center = await prisma.center.create({ data: { slug: 'typed-limits-center', name: 'Typed limits center' } })
     const owner = await createLoginAccount(prisma, 'portal-typed-limits-owner', {
