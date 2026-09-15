@@ -47,6 +47,7 @@ const EXPECTED_APP_MODULES = [
   'GrowthModule',
   'HelpModule',
   'PublicTimelineModule',
+  'NotificationsModule',
   'HealthModule',
 ] as const
 
@@ -160,7 +161,7 @@ describe('QA seed safety guards', () => {
     }).localMigrationManifest()
 
     expect(manifest.length).toBeGreaterThan(40)
-    expect(manifest.at(-1)?.name).toBe('20260903000100_portal_flash_capacity_three')
+    expect(manifest.at(-1)?.name).toBe('20260915000100_recruitment_interview_slots_notifications')
     expect(manifest.every((entry) => /^[a-f0-9]{64}$/.test(entry.checksum))).toBe(true)
   })
 

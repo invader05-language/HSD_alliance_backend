@@ -167,7 +167,7 @@ describe('member avatar upload and binding HTTP API', () => {
 
     expect(profile.statusCode, profile.body).toBe(200)
     expect(uploaded.complete.centerId).toBe(center.id)
-    expect(profile.json().avatar).toEqual({ kind: 'default', variant: 'white-hsd' })
+    expect(profile.json().avatar).toEqual({ kind: 'asset', publicToken: expect.any(String) })
     expect(saved).toEqual({ status: 'PREPARATORY', avatarAssetId: uploaded.complete.assetId, avatarApproved: false })
     expect(publicMembers.json().items).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ name: member.person.name }),

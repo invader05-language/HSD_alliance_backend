@@ -178,12 +178,25 @@ describe('recruitment batch administration', () => {
   }
 
   async function createBatch(headers: LoginHeaders, payload: Record<string, unknown>) {
-    return app.inject({
+    const response = await app.inject({
       method: 'POST',
       url: '/api/v1/admin/recruitment/batches',
       headers,
       payload,
     })
+    if (response.statusCode === 201) {
+      const batch = response.json() as { id: string }
+      const endAt = new Date(String(payload.endAt))
+      await prisma.recruitmentInterviewSlot.create({
+        data: {
+          batchId: batch.id,
+          startAt: new Date(endAt.getTime() + 60 * 60 * 1_000),
+          endAt: new Date(endAt.getTime() + 90 * 60 * 1_000),
+          capacity: null,
+        },
+      })
+    }
+    return response
   }
 
   async function command(
@@ -614,6 +627,14 @@ describe('recruitment batch administration', () => {
         endAt: new Date(now.getTime() + 4 * 60 * 60 * 1_000),
       },
     })
+    await prisma.recruitmentInterviewSlot.create({
+      data: {
+        batchId: upcoming.id,
+        startAt: new Date(now.getTime() + 5 * 60 * 60 * 1_000),
+        endAt: new Date(now.getTime() + 6 * 60 * 60 * 1_000),
+        capacity: null,
+      },
+    })
     const forced = await prisma.recruitmentBatch.create({
       data: {
         name: 'Later forced recruitment',
@@ -934,7 +955,7 @@ describe('recruitment batch administration', () => {
     expect(csv.body).not.toContain('策划快照姓名')
   })
 
-  it('exports exactly nine authorized columns as safe UTF-8 CSV', async () => {
+  it('exports the authorized columns including interview slot details as safe UTF-8 CSV', async () => {
     const context = await seedScopedRoster()
 
     const response = await app.inject({
@@ -960,7 +981,7 @@ describe('recruitment batch administration', () => {
       .toMatch(/^HSD-O'Brien \(秋\)--报名名单-\d{8}-\d{4}\.csv$/)
     expect(response.body).not.toMatch(/passwordHash|csrfToken|applicationId|batchId|grade|className/)
     const rows = response.body.slice(1).split('\r\n')
-    expect(rows.every((row) => (row.match(/","/g) ?? []).length === 8)).toBe(true)
+    expect(rows.every((row) => (row.match(/","/g) ?? []).length === 11)).toBe(true)
   })
 
   it('returns current and upcoming discovery with no UUIDs or responsible identities', async () => {

@@ -362,6 +362,14 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
       },
     })
     const batchId = created.json().id as string
+    const interviewSlot = await prisma.recruitmentInterviewSlot.create({
+      data: {
+        batchId,
+        startAt: new Date(Date.now() + 72 * 60 * 60 * 1_000),
+        endAt: new Date(Date.now() + 73 * 60 * 60 * 1_000),
+        capacity: null,
+      },
+    })
     await capture('GET', '/api/v1/admin/recruitment/batches', '/api/v1/admin/recruitment/batches', '200', {
       headers: { cookie: ownerHeaders.cookie },
     })
@@ -411,6 +419,7 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
           preferences: [{ centerId: media.id, rank: 1 }, { centerId: baize.id, rank: 2 }],
           baizeDirection: 'BACKEND_ARCHITECTURE',
           acceptsAdjustment: true,
+          interviewSlotId: interviewSlot.publicToken,
         },
       },
     )
@@ -434,6 +443,7 @@ describe('Phase 2 recruitment OpenAPI contract', () => {
           contact: '13900000000',
           preferences: [{ centerId: planning.id, rank: 1 }],
           acceptsAdjustment: false,
+          interviewSlotId: interviewSlot.publicToken,
         },
       },
     )
