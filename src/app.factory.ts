@@ -35,6 +35,8 @@ import { GROWTH_RECORD_RESPONSE_MODELS } from './growth/dto/growth-record-respon
 import { HELP_RESPONSE_MODELS } from './help/dto/help-response.dto'
 import { PublicHomepageStatsResponseDto } from './homepage/dto/homepage-stats-response.dto'
 import { PUBLIC_TIMELINE_RESPONSE_MODELS } from './timeline/dto/public-timeline.dto'
+import { assertProductionTransportSecurity } from './common/security/production-transport-security'
+import { MemberNotificationDto, MemberNotificationListDto, NotificationActionResponseDto, NotificationUnreadCountDto } from './notifications/dto/notification-response.dto'
 
 export async function createApp(): Promise<NestFastifyApplication> {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -49,8 +51,16 @@ export async function createApp(): Promise<NestFastifyApplication> {
   )
   // Validate the deployment-only cookie override before the API can listen.
   // The controller calls the same resolver for every set/clear operation.
-  resolveSessionCookieSecure()
   const config = app.get(ConfigService)
+  assertProductionTransportSecurity({
+    NODE_ENV: config.get<string>('NODE_ENV'),
+    CORS_ORIGIN: config.get<string>('CORS_ORIGIN'),
+    SESSION_COOKIE_SECURE: config.get<string>('SESSION_COOKIE_SECURE'),
+  })
+  resolveSessionCookieSecure({
+    NODE_ENV: config.get<string>('NODE_ENV'),
+    SESSION_COOKIE_SECURE: config.get<string>('SESSION_COOKIE_SECURE'),
+  })
   const sessions = app.get(SessionService)
   const allowedOrigin = config.get<string>('CORS_ORIGIN', 'http://localhost:3000')
 
@@ -112,6 +122,10 @@ export async function createApp(): Promise<NestFastifyApplication> {
       ...HELP_RESPONSE_MODELS,
       PublicHomepageStatsResponseDto,
       ...PUBLIC_TIMELINE_RESPONSE_MODELS,
+      MemberNotificationDto,
+      MemberNotificationListDto,
+      NotificationUnreadCountDto,
+      NotificationActionResponseDto,
     ],
   })
   configurePhaseOneOpenApiContract(document)
@@ -140,6 +154,8 @@ const mutatingPhaseOnePaths = new Set([
   'POST /api/v1/members/me/avatar/uploads/{uploadId}/complete',
   'DELETE /api/v1/members/me/avatar',
   'POST /api/v1/members/me/honors',
+  'POST /api/v1/notifications/{notificationId}/read',
+  'POST /api/v1/notifications/read-all',
   'PATCH /api/v1/members/me/honors/{id}/consent',
   'POST /api/v1/members/me/growth-records',
   'PATCH /api/v1/members/me/growth-records/{id}',
@@ -165,6 +181,8 @@ const securedPhaseOnePaths = new Set([
   'GET /api/v1/auth/session',
   ...mutatingPhaseOnePaths,
   'GET /api/v1/members/me',
+  'GET /api/v1/notifications',
+  'GET /api/v1/notifications/unread-count',
   'GET /api/v1/members/me/honors',
   'GET /api/v1/members/me/growth-records',
   'GET /api/v1/members/me/growth-records/{id}',
@@ -182,6 +200,10 @@ const successfulPhaseOneResponses = new Map<string, { status: string; schema: st
   ['GET /api/v1/auth/session', { status: '200', schema: 'CurrentSessionResponseDto' }],
   ['POST /api/v1/auth/change-password', { status: '201', schema: 'AuthSessionResponseDto' }],
   ['GET /api/v1/members/me', { status: '200', schema: 'MemberProfileResponseDto' }],
+  ['GET /api/v1/notifications', { status: '200', schema: 'MemberNotificationListDto' }],
+  ['GET /api/v1/notifications/unread-count', { status: '200', schema: 'NotificationUnreadCountDto' }],
+  ['POST /api/v1/notifications/{notificationId}/read', { status: '200', schema: 'NotificationActionResponseDto' }],
+  ['POST /api/v1/notifications/read-all', { status: '200', schema: 'NotificationActionResponseDto' }],
   ['PATCH /api/v1/members/me', { status: '200', schema: 'MemberProfileResponseDto' }],
   ['POST /api/v1/members/me/avatar/uploads/intents', { status: '201', schema: 'UploadIntentResponseDto' }],
   ['POST /api/v1/members/me/avatar/uploads/{uploadId}/complete', { status: '200', schema: 'MemberAvatarUploadResponseDto' }],

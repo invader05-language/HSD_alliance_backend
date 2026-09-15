@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client'
 // TypeScript source tree, so use the same compiled password service that the
 // API uses at runtime. This keeps the QA utility runnable from a release.
 import { PasswordService } from '../dist/auth/password.service'
+import { assertPasswordPolicy } from '../dist/auth/password-policy'
 
 export const QA_PREPARATORY_ACCOUNTS = [
   ['202699990021', 'QA 预备成员 21'],
@@ -16,9 +17,7 @@ const expectedDatabase = 'hsd_test'
 
 function requiredPassword(): string {
   const password = process.env.QA_PREPARATORY_PASSWORD?.trim()
-  if (!password || password.length < 8) {
-    throw new Error('QA_PREPARATORY_PASSWORD must be provided and contain at least 8 characters')
-  }
+  assertPasswordPolicy(password)
   return password
 }
 

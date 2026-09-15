@@ -30,6 +30,12 @@ export class RecruitmentPreferenceInputDto {
 }
 
 export class SubmitApplicationDto {
+  @ApiPropertyOptional({ description: 'Opaque public interview slot token; required when the batch has interview slots' })
+  @IsOptional()
+  @IsString()
+  @Length(16, 128)
+  interviewSlotId?: string
+
   @ApiProperty({ minLength: 4, maxLength: 50 })
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString()

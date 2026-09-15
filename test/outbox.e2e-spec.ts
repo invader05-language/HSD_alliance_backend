@@ -84,7 +84,16 @@ describe('transactional recruitment outbox automation', () => {
       },
     })
     expect(response.statusCode).toBe(201)
-    return response.json() as { id: string; version: number }
+    const batch = response.json() as { id: string; version: number; endAt: string }
+    await prisma.recruitmentInterviewSlot.create({
+      data: {
+        batchId: batch.id,
+        startAt: new Date(new Date(batch.endAt).getTime() + 60 * 60 * 1_000),
+        endAt: new Date(new Date(batch.endAt).getTime() + 90 * 60 * 1_000),
+        capacity: null,
+      },
+    })
+    return batch
   }
 
   async function command(

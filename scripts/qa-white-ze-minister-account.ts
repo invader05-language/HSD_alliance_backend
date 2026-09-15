@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { PasswordService } from '../dist/auth/password.service'
+import { assertPasswordPolicy } from '../dist/auth/password-policy'
 
 export const QA_WHITE_ZE_MINISTER_TARGET = {
   username: '202699990010',
@@ -196,7 +197,7 @@ function requiredArgument(name: string): string {
 
 function requiredPassword(environmentName: string): string {
   const password = process.env[environmentName]?.trim()
-  if (!password || password.length < 8) throw new Error(`${environmentName} must be provided and contain at least 8 characters`)
+  assertPasswordPolicy(password)
   return password
 }
 

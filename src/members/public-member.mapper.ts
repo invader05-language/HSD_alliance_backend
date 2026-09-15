@@ -32,8 +32,12 @@ export interface MemberProjectionRecord {
   }>
 }
 
-export const safeAvatar = (avatarAsset: { publicToken: string } | null, avatarApproved: boolean) =>
-  avatarAsset && avatarApproved
+/** Runtime public visibility is determined by the current formal-member projection.
+ * `avatarApproved` is retained in storage for write-path compatibility, but it is
+ * no longer a second publication gate for an asset that is already bound to a
+ * public member. */
+export const safeAvatar = (avatarAsset: { publicToken: string } | null, _avatarApproved?: boolean) =>
+  avatarAsset
     ? { kind: 'asset' as const, publicToken: avatarAsset.publicToken }
     : { kind: 'default' as const, variant: 'white-hsd' as const }
 
@@ -46,7 +50,7 @@ export const publicMember = (person: MemberProjectionRecord) => {
     name: person.name,
     grade: person.grade,
     className: person.className,
-    avatar: safeAvatar(person.avatarAsset, person.avatarApproved),
+    avatar: safeAvatar(person.avatarAsset),
     center: { publicSlug: membership.center.slug, name: membership.center.name },
     duty: membership.duty,
     honors: person.honors.map((honor) => ({

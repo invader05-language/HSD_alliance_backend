@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -43,6 +44,7 @@ import { ListRecruitmentApplicationsDto } from './dto/list-recruitment-applicati
 import { ListRecruitmentLifecycleEventsDto } from './dto/list-recruitment-lifecycle-events.dto'
 import { RecruitmentBatchCommandDto, type BatchLifecycleCommand } from './dto/recruitment-batch-command.dto'
 import { UpdateRecruitmentBatchDto } from './dto/update-recruitment-batch.dto'
+import { ReconcileInterviewSlotsDto } from './dto/interview-slot.dto'
 import { RecruitmentService } from './recruitment.service'
 
 class ListRecruitmentBatchesDto {
@@ -164,7 +166,7 @@ export class RecruitmentAdminController {
     @Res() reply: FastifyReply,
   ) {
     const { batch, applications } = await this.recruitment.listApplicationsForCsv(actor.id, batchId, query)
-    const headers = ['姓名', '学号', '联系方式', '第一志愿', '第二志愿', '第三志愿', '白泽方向', '是否接受调剂', '提交时间']
+    const headers = ['姓名', '学号', '联系方式', '第一志愿', '第二志愿', '第三志愿', '白泽方向', '是否接受调剂', '面试时段开始', '面试时段结束', '面试时段状态', '提交时间']
     const rows = applications.map((application) => {
       const preference = (rank: number) => application.preferences.find((item) => item.rank === rank)?.center.name ?? ''
       return [
@@ -176,6 +178,9 @@ export class RecruitmentAdminController {
         preference(3),
         application.baizeDirection ?? '',
         application.acceptsAdjustment ? '接受' : '不接受',
+        application.interviewSelection?.startAt ?? '',
+        application.interviewSelection?.endAt ?? '',
+        application.interviewSelection?.status ?? '',
         application.submittedAt,
       ]
     })
@@ -228,6 +233,20 @@ export class RecruitmentAdminController {
       batchId,
       input,
     )
+  }
+
+  @Put(':batchId/interview-slots')
+  @Patch(':batchId/interview-slots')
+  @OwnerBatchMutation()
+  @ApiOperation({ summary: 'Reconcile a recruitment batch interview slot schedule' })
+  @ApiOkResponse({ type: AdminRecruitmentBatchDto })
+  reconcileInterviewSlots(
+    @CurrentAccount() actor: AuthenticatedAccount,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Body() input: ReconcileInterviewSlotsDto,
+    @Req() request: FastifyRequest,
+  ) {
+    return this.recruitment.reconcileInterviewSlots({ id: actor.id, requestId: request.requestId }, batchId, input)
   }
 
   @Post(':batchId/publish')

@@ -22,6 +22,7 @@ import {
 import { SubmitApplicationDto } from './dto/submit-application.dto'
 import { UpdateApplicationDto } from './dto/update-application.dto'
 import { WithdrawApplicationDto } from './dto/withdraw-application.dto'
+import { ChangeInterviewSlotDto } from './dto/interview-slot.dto'
 import { RecruitmentService, type RecruitmentActor } from './recruitment.service'
 
 const csrfHeader = {
@@ -79,6 +80,20 @@ export class RecruitmentMemberController {
       input,
       new Date(),
     )
+  }
+
+  @Patch(':batchId/applications/:applicationId/interview-slot')
+  @ApiHeader(csrfHeader)
+  @ApiOperation({ summary: 'Confirm or change the authenticated applicant interview slot' })
+  @ApiOkResponse({ type: MyRecruitmentApplicationResponseDto })
+  changeInterviewSlot(
+    @CurrentAccount() account: AuthenticatedAccount,
+    @Param('batchId') batchId: string,
+    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Body() input: ChangeInterviewSlotDto,
+    @Req() request: FastifyRequest,
+  ) {
+    return this.recruitment.changeInterviewSlot(this.actor(account, request), batchId, applicationId, input, new Date())
   }
 
   @Post(':batchId/applications/:applicationId/withdraw')

@@ -289,6 +289,22 @@ describe('authentication HTTP API', () => {
     expect(newSession.json()).toMatchObject({ mustChangePassword: false })
   })
 
+  it('rejects weak passwords at the HTTP boundary before changing the account', async () => {
+    await createLoginAccount(prisma, 'password-policy-member', { password: 'hsd1314', mustChangePassword: true })
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { account: 'password-policy-member', password: 'hsd1314' } })
+    const headers = { cookie: authCookies(login.headers['set-cookie']), origin: testOrigin, 'x-csrf-token': login.json().csrfToken }
+
+    const short = await app.inject({ method: 'POST', url: '/api/v1/auth/change-password', headers, payload: { newPassword: 'short-password' } })
+    const common = await app.inject({ method: 'POST', url: '/api/v1/auth/change-password', headers, payload: { newPassword: 'passwordpassword' } })
+    const tooLong = await app.inject({ method: 'POST', url: '/api/v1/auth/change-password', headers, payload: { newPassword: 'a'.repeat(129) } })
+
+    expect(short.statusCode).toBe(400)
+    expect(common.statusCode).toBe(422)
+    expect(common.json()).toMatchObject({ code: 'PASSWORD_POLICY_VIOLATION' })
+    expect(tooLong.statusCode).toBe(400)
+    expect(await prisma.account.findUniqueOrThrow({ where: { username: 'password-policy-member' } })).toMatchObject({ mustChangePassword: true })
+  })
+
   it('revokes the current cookie on logout and returns unauthenticated for it afterwards', async () => {
     await createLoginAccount(prisma, 'logout-member')
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { account: 'logout-member', password: 'safe-password' } })

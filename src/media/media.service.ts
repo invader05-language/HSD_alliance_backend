@@ -98,7 +98,6 @@ export class MediaService {
     const approvedAvatar = await this.prisma.person.findFirst({
       where: {
         avatarAssetId: asset.id,
-        avatarApproved: true,
         status: 'FORMAL_MEMBER',
         membership: { is: { endedAt: null, centerId: asset.centerId, center: { is: { active: true } } } },
       },

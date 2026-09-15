@@ -75,6 +75,7 @@ export class UploadsService {
 
   async createMemberAvatarIntent(actor: MemberAvatarActor, input: CreateMemberAvatarUploadIntentDto) {
     if (input.expectedVersion !== 0) throw this.versionConflict()
+    if (input.byteSize > 5 * 1024 * 1024) throw new DomainError('MEMBER_AVATAR_SIZE_LIMIT_EXCEEDED', 'Avatar upload exceeds the 5 MiB size limit', 413)
     const centerId = await this.resolveMemberAvatarCenter(actor, input.centerId)
     const normalized: CreateUploadIntentDto = { ...input, centerId }
     this.validateIntentInput(normalized)
@@ -271,7 +272,7 @@ export class UploadsService {
     })
     const center = await tx.center.findUnique({ where: { id: centerId }, select: { active: true } })
     if (!account || account.personId !== actor.personId || account.status !== AccountStatus.ENABLED
-      || account.mustChangePassword || account.adminLevel !== AdminLevel.MEMBER || !person
+      || account.mustChangePassword || ![AdminLevel.MEMBER, AdminLevel.ADMIN, AdminLevel.OWNER].includes(account.adminLevel) || !person
       || (person.status !== 'PREPARATORY' && person.status !== 'FORMAL_MEMBER') || !center?.active) {
       throw this.forbidden()
     }
@@ -288,7 +289,7 @@ export class UploadsService {
       select: { status: true, membership: { select: { centerId: true, endedAt: true, center: { select: { active: true } } } } },
     })
     if (!account || account.personId !== actor.personId || account.status !== AccountStatus.ENABLED
-      || account.mustChangePassword || account.adminLevel !== AdminLevel.MEMBER || !person
+      || account.mustChangePassword || ![AdminLevel.MEMBER, AdminLevel.ADMIN, AdminLevel.OWNER].includes(account.adminLevel) || !person
       || (person.status !== 'PREPARATORY' && person.status !== 'FORMAL_MEMBER')) throw this.forbidden()
 
     if (person.membership && !person.membership.endedAt && person.membership.center.active) {
