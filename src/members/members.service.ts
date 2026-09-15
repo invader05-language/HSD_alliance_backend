@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { BaizeDirection, Prisma } from '@prisma/client'
 import { AuditService } from '../audit/audit.service'
 import { PasswordService } from '../auth/password.service'
+import { INITIAL_PASSWORD } from '../auth/password-policy'
 import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
 import { CreateManagedMemberDto } from './dto/create-managed-member.dto'
@@ -10,7 +11,6 @@ import { UpdateMyProfileDto } from './dto/update-my-profile.dto'
 import { PromoteManagedMemberDto } from './dto/promote-managed-member.dto'
 import { publicMember, safeAvatar } from './public-member.mapper'
 
-const INITIAL_PASSWORD = 'hsd1314'
 const PROVISIONING_TRANSACTION_MAX_ATTEMPTS = 3
 const BAIZE_DIRECTIONS = new Set(Object.values(BaizeDirection))
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -391,7 +391,7 @@ export class MembersService {
       const before = await tx.person.findUnique({ where: { id: personId }, select: profileProjection })
       if (!before) throw new DomainError('MEMBER_NOT_FOUND', 'Member profile does not exist', 404)
       const account = await tx.account.findUnique({ where: { id: accountId }, select: { personId: true, status: true, adminLevel: true, mustChangePassword: true } })
-      if (!account || account.personId !== personId || account.status !== 'ENABLED' || account.adminLevel !== 'MEMBER' || account.mustChangePassword) {
+      if (!account || account.personId !== personId || account.status !== 'ENABLED' || !['MEMBER', 'ADMIN', 'OWNER'].includes(account.adminLevel) || account.mustChangePassword) {
         throw new DomainError('FORBIDDEN', 'Member avatar permission is required', 403)
       }
       if (!before.avatarAssetId && !before.avatarApproved) return before

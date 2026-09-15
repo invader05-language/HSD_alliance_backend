@@ -20,6 +20,15 @@ its separate repository and must be configured to use this API's public origin.
 `hsd_session` cookie plus a readable `hsd_csrf` cookie. In production both require HTTPS (`Secure`);
 state-changing authenticated requests must send `X-CSRF-Token`.
 
+Production startup fails closed unless `CORS_ORIGIN` is an `https://` origin and
+`SESSION_COOKIE_SECURE=true`. HTTP is supported only for explicitly non-production local/test
+environments. The reverse proxy must redirect browser GET requests to HTTPS and must not forward
+credential-bearing HTTP login requests to the API.
+
+Password changes are validated on both the HTTP DTO and service boundary: 15-128 Unicode
+characters, no initial password, common weak password, or repeated-character password. The policy
+does not require an arbitrary character-class mixture; users should prefer a long unique passphrase.
+
 ## Release procedure
 
 1. Build with the supported Node version (`>=22.19.0 <23`): `pnpm run build`.

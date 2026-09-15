@@ -67,6 +67,17 @@ enum RecruitmentApplicationStatus {
   COMPLETED
 }
 
+enum RecruitmentInterviewSlotStatus {
+  ACTIVE
+  RETIRED
+}
+
+enum RecruitmentInterviewSelectionStatus {
+  CONFIRMED
+  RESELECTION_REQUIRED
+  RELEASED
+}
+
 enum RecruitmentPreferenceRank {
   FIRST
   SECOND
@@ -187,6 +198,7 @@ model Account {
   person                         Person                               @relation(fields: [personId], references: [id], onDelete: Restrict)
   adminCenter                    Center?                              @relation("AdminCenter", fields: [adminCenterId], references: [id], onDelete: Restrict)
   sessions                       Session[]
+  notifications                  MemberNotification[]
   responsibleRecruitmentBatches  RecruitmentBatchResponsibleAccount[]
   uploads                        Upload[]                             @relation("UploadCreatedBy")
   createdProjects                Project[]                            @relation("ProjectCreatedBy")
@@ -349,6 +361,7 @@ model RecruitmentBatch {
   openCenters         RecruitmentBatchOpenCenter[]
   responsibleAccounts RecruitmentBatchResponsibleAccount[]
   applications        RecruitmentApplication[]
+  interviewSlots      RecruitmentInterviewSlot[]
   assessment          RecruitmentAssessmentBatch?
 
   @@index([lifecycleStatus, startAt, endAt])
@@ -381,11 +394,70 @@ model RecruitmentApplication {
   adjustmentProposal          RecruitmentAdjustmentProposal?
   adjustmentDecision          RecruitmentAdjustmentDecision?
   finalResult                 RecruitmentFinalResult?
+  interviewSelection          RecruitmentInterviewSelection?
 
   @@unique([batchId, personId])
   @@index([batchId, status])
   @@index([personId, submittedAt])
   @@map("recruitment_applications")
+}
+
+model RecruitmentInterviewSlot {
+  id                 String                           @id @default(uuid()) @db.Uuid
+  publicToken        String                           @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex')")) @map("public_token")
+  batchId            String                           @map("batch_id") @db.Uuid
+  startAt            DateTime                         @map("start_at") @db.Timestamptz(3)
+  endAt              DateTime                         @map("end_at") @db.Timestamptz(3)
+  capacity           Int?
+  status             RecruitmentInterviewSlotStatus  @default(ACTIVE)
+  version            Int                              @default(1)
+  replacementSlotId  String?                          @map("replacement_slot_id") @db.Uuid
+  retiredAt          DateTime?                        @map("retired_at") @db.Timestamptz(3)
+  createdAt          DateTime                         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  batch              RecruitmentBatch                 @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  replacementSlot    RecruitmentInterviewSlot?       @relation("InterviewSlotReplacement", fields: [replacementSlotId], references: [id], onDelete: Restrict)
+  replacedSlots      RecruitmentInterviewSlot[]       @relation("InterviewSlotReplacement")
+  selections         RecruitmentInterviewSelection[]
+
+  @@index([batchId, status, startAt])
+  @@map("recruitment_interview_slots")
+}
+
+model RecruitmentInterviewSelection {
+  applicationId         String                              @id @map("application_id") @db.Uuid
+  slotId                String                              @map("slot_id") @db.Uuid
+  status                RecruitmentInterviewSelectionStatus @default(CONFIRMED)
+  slotVersionAtSelection Int                                @map("slot_version_at_selection")
+  startAtSnapshot       DateTime                            @map("start_at_snapshot") @db.Timestamptz(3)
+  endAtSnapshot         DateTime                            @map("end_at_snapshot") @db.Timestamptz(3)
+  timezoneSnapshot      String                              @default("Asia/Shanghai") @map("timezone_snapshot")
+  selectedAt            DateTime                            @default(now()) @map("selected_at") @db.Timestamptz(3)
+  invalidatedAt         DateTime?                           @map("invalidated_at") @db.Timestamptz(3)
+  invalidationReason    String?                             @map("invalidation_reason")
+  version               Int                                 @default(1)
+  application           RecruitmentApplication              @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  slot                  RecruitmentInterviewSlot            @relation(fields: [slotId], references: [id], onDelete: Restrict)
+
+  @@index([slotId, status])
+  @@map("recruitment_interview_selections")
+}
+
+model MemberNotification {
+  id                 String   @id @default(uuid()) @db.Uuid
+  recipientAccountId String   @map("recipient_account_id") @db.Uuid
+  type               String
+  title              String
+  body               String
+  actionPath         String?  @map("action_path")
+  metadata           Json?
+  dedupeKey          String   @unique @map("dedupe_key")
+  readAt             DateTime? @map("read_at") @db.Timestamptz(3)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  recipientAccount   Account  @relation(fields: [recipientAccountId], references: [id], onDelete: Restrict)
+
+  @@index([recipientAccountId, readAt, createdAt])
+  @@map("member_notifications")
 }
 
 model RecruitmentBatchOpenCenter {

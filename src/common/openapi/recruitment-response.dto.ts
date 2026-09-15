@@ -45,6 +45,24 @@ export class PublicRecruitmentBatchDto extends RecruitmentBatchStatusDto {
   @ApiProperty({ format: 'date-time' }) endAt!: string
   @ApiProperty({ enum: ['Asia/Shanghai'] }) timezone!: string
   @ApiProperty({ type: () => [PublicRecruitmentCenterDto] }) openCenters!: PublicRecruitmentCenterDto[]
+  @ApiProperty({ type: () => [PublicRecruitmentInterviewSlotDto] }) interviewSlots!: PublicRecruitmentInterviewSlotDto[]
+}
+
+export class PublicRecruitmentInterviewSlotDto {
+  @ApiProperty({ description: 'Opaque public slot token' }) id!: string
+  @ApiProperty({ format: 'date-time' }) startAt!: string
+  @ApiProperty({ format: 'date-time' }) endAt!: string
+  @ApiProperty({ enum: ['Asia/Shanghai'] }) timezone!: string
+  @ApiProperty({ type: Number, nullable: true }) capacity!: number | null
+  @ApiProperty({ type: Number, nullable: true }) remainingCapacity!: number | null
+}
+
+export class RecruitmentInterviewSelectionDto {
+  @ApiProperty({ description: 'Opaque public slot token' }) id!: string
+  @ApiProperty({ enum: ['CONFIRMED', 'RESELECTION_REQUIRED', 'RELEASED'] }) status!: string
+  @ApiProperty({ format: 'date-time' }) startAt!: string
+  @ApiProperty({ format: 'date-time' }) endAt!: string
+  @ApiProperty({ enum: ['Asia/Shanghai'] }) timezone!: string
 }
 
 export class PublicRecruitmentBatchEnvelopeDto {
@@ -76,6 +94,8 @@ export class MyRecruitmentApplicationResponseDto {
   @ApiProperty() locked!: boolean
   @ApiProperty({ type: () => [RecruitmentApplicationPreferenceDto] })
   preferences!: RecruitmentApplicationPreferenceDto[]
+  @ApiProperty({ type: () => RecruitmentInterviewSelectionDto, nullable: true })
+  interviewSelection!: RecruitmentInterviewSelectionDto | null
 }
 
 export class MyRecruitmentApplicationEnvelopeDto {
@@ -119,6 +139,17 @@ export class AdminRecruitmentBatchDto extends AdminRecruitmentBatchStatusDto {
   @ApiProperty({ type: () => [AdminRecruitmentCenterDto] }) openCenters!: AdminRecruitmentCenterDto[]
   @ApiProperty({ type: () => [AdminRecruitmentResponsibleAccountDto] })
   responsibleAccounts!: AdminRecruitmentResponsibleAccountDto[]
+  @ApiProperty({ type: () => [AdminRecruitmentInterviewSlotDto] }) interviewSlots!: AdminRecruitmentInterviewSlotDto[]
+}
+
+export class AdminRecruitmentInterviewSlotDto {
+  @ApiProperty() id!: string
+  @ApiProperty({ format: 'date-time' }) startAt!: string
+  @ApiProperty({ format: 'date-time' }) endAt!: string
+  @ApiProperty({ type: Number, nullable: true }) capacity!: number | null
+  @ApiProperty({ enum: ['ACTIVE', 'RETIRED'] }) status!: string
+  @ApiProperty() version!: number
+  @ApiProperty() confirmedCount!: number
 }
 
 export class AdminRecruitmentBatchListDto {
@@ -195,6 +226,8 @@ export class AdminRecruitmentApplicationDto {
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) withdrawnAt!: string | null
   @ApiProperty({ type: () => [AdminRecruitmentApplicationPreferenceDto] })
   preferences!: AdminRecruitmentApplicationPreferenceDto[]
+  @ApiProperty({ type: () => RecruitmentInterviewSelectionDto, nullable: true })
+  interviewSelection!: RecruitmentInterviewSelectionDto | null
 }
 
 export class AdminRecruitmentApplicationListDto {
@@ -229,4 +262,7 @@ export const PHASE_TWO_RESPONSE_MODELS = [
   AdminRecruitmentApplicationPreferenceDto,
   AdminRecruitmentApplicationDto,
   AdminRecruitmentApplicationListDto,
+  PublicRecruitmentInterviewSlotDto,
+  RecruitmentInterviewSelectionDto,
+  AdminRecruitmentInterviewSlotDto,
 ] as const

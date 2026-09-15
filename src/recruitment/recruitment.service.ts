@@ -12,6 +12,7 @@ import { UpdateRecruitmentBatchDto } from './dto/update-recruitment-batch.dto'
 import { SubmitApplicationDto } from './dto/submit-application.dto'
 import { UpdateApplicationDto } from './dto/update-application.dto'
 import { WithdrawApplicationDto } from './dto/withdraw-application.dto'
+import { ChangeInterviewSlotDto, ReconcileInterviewSlotsDto } from './dto/interview-slot.dto'
 import {
   assertBaizeDirectionRequirement,
   assertDistinctCenterIds,
@@ -21,6 +22,14 @@ import {
   type BatchLifecycleCommand,
   type BatchStatusInput,
 } from './recruitment-status'
+import {
+  assertCapacityChangeAllowed,
+  assertInterviewSlotInput,
+  assertNormalInterviewSelectionChangeAllowed,
+  assertPublishInterviewSlotsReady,
+  hasDisruptiveInterviewSlotChange,
+  isInterviewSlotSelectable,
+} from './interview-slot-rules'
 
 interface OwnerActor {
   id: string
@@ -61,6 +70,10 @@ const batchInclude = {
     },
     orderBy: { account: { username: 'asc' as const } },
   },
+  interviewSlots: {
+    include: { selections: { where: { status: 'CONFIRMED' as const }, select: { applicationId: true } } },
+    orderBy: { startAt: 'asc' as const },
+  },
 } satisfies Prisma.RecruitmentBatchInclude
 
 const applicationBatchInclude = {
@@ -68,10 +81,15 @@ const applicationBatchInclude = {
     include: { center: true },
     orderBy: { center: { name: 'asc' as const } },
   },
+  interviewSlots: {
+    include: { selections: { where: { status: 'CONFIRMED' as const }, select: { applicationId: true } } },
+    orderBy: { startAt: 'asc' as const },
+  },
 } satisfies Prisma.RecruitmentBatchInclude
 
 const applicationInclude = {
   batch: true,
+  interviewSelection: { include: { slot: true } },
   preferences: {
     include: { center: true },
     orderBy: { rank: 'asc' as const },
@@ -171,7 +189,7 @@ export class RecruitmentService {
           throw new DomainError('APPLICATION_ALREADY_EXISTS', 'An application already exists for this batch', 409)
         }
 
-        const prepared = await this.prepareApplicationInput(tx, batch, person, input)
+        const prepared = await this.prepareApplicationInput(tx, batch, person, input, now, undefined, getEffectiveRecruitmentBatchStatus(batch, now).status)
         const application = await tx.recruitmentApplication.create({
           data: {
             batchId: internalBatchId,
@@ -187,6 +205,11 @@ export class RecruitmentService {
             centerConfigurationSnapshot: prepared.centerConfigurationSnapshot,
             submittedAt: now,
             preferences: { create: prepared.preferences },
+            ...(prepared.interviewSlot ? {
+              interviewSelection: {
+                create: this.selectionCreateData(prepared.interviewSlot, now),
+              },
+            } : {}),
           },
           include: applicationInclude,
         })
@@ -233,7 +256,7 @@ export class RecruitmentService {
       this.assertApplicationMutable(batch, application.status, now)
       this.assertApplicationVersion(application.version, input.expectedVersion)
 
-      const prepared = await this.prepareApplicationInput(tx, batch, person, input)
+      const prepared = await this.prepareApplicationInput(tx, batch, person, input, now, application.interviewSelection, getEffectiveRecruitmentBatchStatus(batch, now).status)
       const wasWithdrawn = application.status === 'WITHDRAWN'
       const updated = await tx.recruitmentApplication.update({
         where: { batchId_personId: { batchId: internalBatchId, personId: actor.personId } },
@@ -256,6 +279,9 @@ export class RecruitmentService {
         },
         include: applicationInclude,
       })
+      if (prepared.interviewSlot && (!application.interviewSelection || application.interviewSelection.slotId !== prepared.interviewSlot.id || application.interviewSelection.status !== 'CONFIRMED')) {
+        await this.saveInterviewSelection(tx, updated.id, prepared.interviewSlot, now, application.interviewSelection?.version ?? 0)
+      }
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -309,6 +335,12 @@ export class RecruitmentService {
         },
         include: applicationInclude,
       })
+      if (application.interviewSelection) {
+        await tx.recruitmentInterviewSelection.update({
+          where: { applicationId: application.id },
+          data: { status: 'RELEASED', version: { increment: 1 }, invalidatedAt: now, invalidationReason: 'APPLICATION_WITHDRAWN' },
+        })
+      }
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -462,6 +494,19 @@ export class RecruitmentService {
         const now = new Date()
         const current = getEffectiveRecruitmentBatchStatus(batch, now).status
         assertLifecycleTransition(current, command)
+        if (command === 'publish') {
+          const publishSlots = await tx.recruitmentInterviewSlot.findMany({
+            where: { batchId: batch.id },
+            include: { selections: { where: { status: 'CONFIRMED' }, select: { applicationId: true } } },
+          })
+          assertPublishInterviewSlotsReady(publishSlots.map((slot) => ({
+            startAt: slot.startAt,
+            endAt: slot.endAt,
+            status: slot.status,
+            capacity: slot.capacity,
+            confirmedCount: slot.selections.length,
+          })), batch.endAt)
+        }
         if (command === 'reopen' && batch.endAt <= now) {
           throw new DomainError(
             'BATCH_INVALID_TRANSITION',
@@ -785,6 +830,9 @@ export class RecruitmentService {
       status: string
     },
     input: SubmitApplicationDto,
+    now: Date,
+    existingSelection?: { slotId: string; status: string; version: number; startAtSnapshot?: Date } | null,
+    batchStatus?: string,
   ) {
     if (person.status === 'FORMAL_MEMBER') {
       throw new DomainError('APPLICANT_NOT_ELIGIBLE', 'Formal members cannot submit recruitment applications', 422)
@@ -813,6 +861,10 @@ export class RecruitmentService {
     `)
     assertBaizeDirectionRequirement(selectedCenters.map(({ slug }) => slug), input.baizeDirection)
 
+    const interviewSlot = await this.prepareInterviewSlotSelection(tx, batch.id, input.interviewSlotId, now, existingSelection)
+    if (existingSelection?.status === 'CONFIRMED' && interviewSlot && interviewSlot.id !== existingSelection.slotId) {
+      assertNormalInterviewSelectionChangeAllowed(batchStatus ?? 'open', now, existingSelection.startAtSnapshot ?? now)
+    }
     return {
       applicantProfileSnapshot: {
         name: person.name,
@@ -836,7 +888,215 @@ export class RecruitmentService {
           name: selectedCenters[index].name,
         },
       })),
+      interviewSlot,
     }
+  }
+
+  async changeInterviewSlot(
+    actor: RecruitmentActor,
+    batchId: string,
+    applicationId: string,
+    input: ChangeInterviewSlotDto,
+    now = new Date(),
+  ) {
+    this.assertRequestId(actor.requestId)
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockBatchConfiguration(tx)
+      await this.assertLiveApplicant(tx, actor)
+      const batch = await this.lockApplicationBatch(tx, batchId)
+      await this.lockOwnApplication(tx, batch.id, actor.personId)
+      const application = await tx.recruitmentApplication.findUnique({
+        where: { batchId_personId: { batchId: batch.id, personId: actor.personId } },
+        include: applicationInclude,
+      })
+      if (!application) throw new DomainError('RECRUITMENT_APPLICATION_NOT_FOUND', 'Recruitment application does not exist', 404)
+      if (application.id !== applicationId) throw new DomainError('APPLICATION_OWNERSHIP_FORBIDDEN', 'The application is not owned by this session', 403)
+      if (application.status !== 'SUBMITTED') throw new DomainError('APPLICATION_LOCKED', 'Only a submitted application can confirm an interview slot', 409)
+      this.assertApplicationVersion(application.version, input.expectedApplicationVersion)
+      if (!application.interviewSelection) throw new DomainError('INTERVIEW_SLOT_REQUIRED', 'Choose an interview slot', 422)
+      const batchStatus = getEffectiveRecruitmentBatchStatus(batch, now).status
+      if (application.interviewSelection.status !== 'RESELECTION_REQUIRED') {
+        assertNormalInterviewSelectionChangeAllowed(batchStatus, now, application.interviewSelection.startAtSnapshot)
+      }
+      const slot = await tx.recruitmentInterviewSlot.findFirst({
+        where: { batchId: batch.id, publicToken: input.interviewSlotId },
+        include: { selections: { where: { status: 'CONFIRMED' }, select: { applicationId: true } } },
+      })
+      if (!slot) throw new DomainError('INTERVIEW_SLOT_NOT_FOUND', 'Interview slot does not exist for this batch', 404)
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "recruitment_interview_slots" WHERE "id" = ${slot.id}::uuid FOR UPDATE`)
+      const confirmedCount = slot.selections.filter(({ applicationId: id }) => id !== application.id).length
+      if (!isInterviewSlotSelectable({ ...slot, confirmedCount }, now)) throw new DomainError('INTERVIEW_SLOT_UNAVAILABLE', 'Interview slot is retired, started, or full', 409)
+      const updated = await tx.recruitmentApplication.update({
+        where: { id: application.id },
+        data: { version: { increment: 1 } },
+        include: applicationInclude,
+      })
+      await this.saveInterviewSelection(tx, application.id, slot, now, application.interviewSelection.version)
+      await this.audit.record(tx, {
+        actorAccountId: actor.id,
+        actorType: 'ACCOUNT',
+        action: 'recruitment.application.interview_slot_changed',
+        targetType: 'RecruitmentApplication',
+        targetId: application.id,
+        before: this.applicationAuditSnapshot(application),
+        after: this.applicationAuditSnapshot(updated),
+        requestId: actor.requestId,
+      })
+      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({ where: { id: application.id }, include: applicationInclude })
+      return this.toMyApplication(refreshed, now)
+    }, { timeout: 15_000 })
+  }
+
+  async reconcileInterviewSlots(actor: OwnerActor, batchId: string, input: ReconcileInterviewSlotsDto) {
+    this.assertRequestId(actor.requestId)
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockBatchConfiguration(tx)
+      await this.assertLiveOwner(tx, actor.id)
+      const batch = await this.lockApplicationBatch(tx, batchId)
+      this.assertVersion(batch.version, input.expectedBatchVersion)
+      if (batch.lifecycleStatus === 'ARCHIVED') throw new DomainError('BATCH_IMMUTABLE', 'Archived batches cannot change interview slots', 409)
+      const now = new Date()
+      const existing = await tx.recruitmentInterviewSlot.findMany({
+        where: { batchId: batch.id },
+        include: { selections: { where: { status: 'CONFIRMED' }, select: { applicationId: true } } },
+      })
+      const byToken = new Map(existing.map((slot) => [slot.publicToken, slot]))
+      const seen = new Set<string>()
+      for (const raw of input.slots) {
+        const parsed = assertInterviewSlotInput(raw)
+        const prior = raw.publicToken ? byToken.get(raw.publicToken) : undefined
+        if (raw.publicToken && !prior) throw new DomainError('INTERVIEW_SLOT_NOT_FOUND', 'Interview slot does not exist for this batch', 404)
+        if (prior) {
+          seen.add(prior.id)
+          assertCapacityChangeAllowed(parsed.capacity, prior.selections.length)
+          const disruptive = hasDisruptiveInterviewSlotChange(prior, { ...parsed, status: raw.status ?? prior.status })
+          if (disruptive && prior.selections.length > 0 && input.confirmed !== true) {
+            throw new DomainError('INTERVIEW_SLOT_CHANGE_REQUIRES_CONFIRMATION', 'Confirm disruptive interview slot changes', 409)
+          }
+          if (disruptive && prior.selections.length > 0 && (raw.status ?? 'ACTIVE') === 'ACTIVE') {
+            const replacement = await tx.recruitmentInterviewSlot.create({
+              data: {
+                batchId: batch.id,
+                startAt: parsed.startAt,
+                endAt: parsed.endAt,
+                capacity: parsed.capacity,
+                status: 'ACTIVE',
+              },
+            })
+            await tx.recruitmentInterviewSlot.update({
+              where: { id: prior.id },
+              data: { status: 'RETIRED', retiredAt: now, replacementSlotId: replacement.id, version: { increment: 1 } },
+            })
+            await this.invalidateInterviewSelections(tx, prior.id, now, 'INTERVIEW_SLOT_CHANGED')
+          } else {
+            await tx.recruitmentInterviewSlot.update({
+              where: { id: prior.id },
+              data: {
+                startAt: parsed.startAt,
+                endAt: parsed.endAt,
+                capacity: parsed.capacity,
+                status: raw.status ?? prior.status,
+                ...(raw.status === 'RETIRED' ? { retiredAt: now } : {}),
+                version: { increment: 1 },
+              },
+            })
+            if (disruptive && prior.selections.length > 0) await this.invalidateInterviewSelections(tx, prior.id, now, 'INTERVIEW_SLOT_CHANGED')
+          }
+        } else {
+          await tx.recruitmentInterviewSlot.create({ data: { batchId: batch.id, startAt: parsed.startAt, endAt: parsed.endAt, capacity: parsed.capacity, status: raw.status ?? 'ACTIVE' } })
+        }
+      }
+      for (const prior of existing) {
+        if (!seen.has(prior.id) && prior.status === 'ACTIVE') {
+          if (prior.selections.length > 0) await this.invalidateInterviewSelections(tx, prior.id, now, 'INTERVIEW_SLOT_RETIRED')
+          await tx.recruitmentInterviewSlot.update({ where: { id: prior.id }, data: { status: 'RETIRED', retiredAt: now, version: { increment: 1 } } })
+        }
+      }
+      const updated = await tx.recruitmentBatch.update({ where: { id: batch.id }, data: { version: { increment: 1 } }, include: batchInclude })
+      const applicationCount = await tx.recruitmentApplication.count({ where: { batchId: batch.id } })
+      return this.toAdminBatch(updated, applicationCount, now)
+    }, { timeout: 20_000 })
+  }
+
+  private async invalidateInterviewSelections(tx: Prisma.TransactionClient, slotId: string, now: Date, reason: string) {
+    const affected = await tx.recruitmentInterviewSelection.findMany({ where: { slotId, status: 'CONFIRMED' }, select: { applicationId: true, version: true, application: { select: { person: { select: { account: { select: { id: true } } } } } } } })
+    for (const selection of affected) {
+      await tx.recruitmentInterviewSelection.update({ where: { applicationId: selection.applicationId }, data: { status: 'RESELECTION_REQUIRED', invalidatedAt: now, invalidationReason: reason, version: { increment: 1 } } })
+      const accountId = selection.application.person.account?.id
+      if (accountId) {
+        const dedupeKey = `interview-reselection:${selection.applicationId}:${reason}:${selection.version}`
+        await tx.memberNotification.upsert({
+          where: { dedupeKey },
+          create: { recipientAccountId: accountId, type: 'INTERVIEW_RESELECTION_REQUIRED', title: '面试时段需要重新确认', body: '你选择的面试时段发生变化，请重新选择可用时段。', actionPath: '/member/applications', metadata: { applicationId: selection.applicationId, reason }, dedupeKey },
+          update: {},
+        })
+      }
+    }
+  }
+
+  private async prepareInterviewSlotSelection(
+    tx: Prisma.TransactionClient,
+    batchId: string,
+    token: string | undefined,
+    now: Date,
+    existingSelection?: { slotId: string; status: string; version: number } | null,
+  ) {
+    const [slotCount, activeSlotCount] = await Promise.all([
+      tx.recruitmentInterviewSlot.count({ where: { batchId } }),
+      tx.recruitmentInterviewSlot.count({ where: { batchId, status: 'ACTIVE' } }),
+    ])
+    if (activeSlotCount === 0) {
+      if (slotCount > 0 || existingSelection?.status === 'RESELECTION_REQUIRED') {
+        throw new DomainError('INTERVIEW_SLOT_REQUIRED', 'Choose an interview slot before resubmitting', 422)
+      }
+      return null
+    }
+    if (!token && existingSelection?.status === 'CONFIRMED') return null
+    if (!token) throw new DomainError('INTERVIEW_SLOT_REQUIRED', 'Choose exactly one interview slot', 422)
+    const slot = await tx.recruitmentInterviewSlot.findFirst({
+      where: { batchId, publicToken: token },
+      include: { selections: { where: { status: 'CONFIRMED' }, select: { applicationId: true } } },
+    })
+    if (!slot) throw new DomainError('INTERVIEW_SLOT_NOT_FOUND', 'Interview slot does not exist for this batch', 404)
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "recruitment_interview_slots" WHERE "id" = ${slot.id}::uuid FOR UPDATE`)
+    const sameConfirmedSlot = existingSelection?.status === 'CONFIRMED' && existingSelection.slotId === slot.id
+    const confirmedCount = slot.selections.length - (sameConfirmedSlot ? 1 : 0)
+    if (!sameConfirmedSlot && !isInterviewSlotSelectable({ ...slot, confirmedCount }, now)) {
+      throw new DomainError('INTERVIEW_SLOT_UNAVAILABLE', 'Interview slot is retired, started, or full', 409)
+    }
+    return slot
+  }
+
+  private selectionCreateData(slot: { id: string; version: number; startAt: Date; endAt: Date }, now: Date) {
+    return {
+      slotId: slot.id,
+      status: 'CONFIRMED' as const,
+      slotVersionAtSelection: slot.version,
+      startAtSnapshot: slot.startAt,
+      endAtSnapshot: slot.endAt,
+      timezoneSnapshot: 'Asia/Shanghai',
+      selectedAt: now,
+      version: 1,
+    }
+  }
+
+  private async saveInterviewSelection(
+    tx: Prisma.TransactionClient,
+    applicationId: string,
+    slot: { id: string; version: number; startAt: Date; endAt: Date },
+    now: Date,
+    currentVersion: number,
+  ) {
+    await tx.recruitmentInterviewSelection.upsert({
+      where: { applicationId },
+      create: { applicationId, ...this.selectionCreateData(slot, now) },
+      update: {
+        ...this.selectionCreateData(slot, now),
+        version: currentVersion + 1,
+        invalidatedAt: null,
+        invalidationReason: null,
+      },
+    })
   }
 
   private toPublicBatch(batch: ApplicationBatchAggregate, now: Date) {
@@ -855,6 +1115,14 @@ export class RecruitmentService {
           slug: center.slug,
           name: center.name,
         })),
+      interviewSlots: batch.interviewSlots.filter(({ status, startAt }) => status === 'ACTIVE' && startAt > now).map((slot) => ({
+        id: slot.publicToken,
+        startAt: slot.startAt.toISOString(),
+        endAt: slot.endAt.toISOString(),
+        timezone: 'Asia/Shanghai',
+        capacity: slot.capacity,
+        remainingCapacity: slot.capacity === null ? null : Math.max(0, slot.capacity - slot.selections.length),
+      })),
     }
   }
 
@@ -875,6 +1143,13 @@ export class RecruitmentService {
         rank: rankNumbers[rank],
         center: { id: center.id, slug: center.slug, name: center.name },
       })),
+      interviewSelection: application.interviewSelection ? {
+        id: application.interviewSelection.slot.publicToken,
+        status: application.interviewSelection.status,
+        startAt: application.interviewSelection.startAtSnapshot.toISOString(),
+        endAt: application.interviewSelection.endAtSnapshot.toISOString(),
+        timezone: application.interviewSelection.timezoneSnapshot,
+      } : null,
     }
   }
 
@@ -1210,6 +1485,15 @@ export class RecruitmentService {
         active: center.active,
       })),
       responsibleAccounts: batch.responsibleAccounts.map(({ account }) => account),
+      interviewSlots: batch.interviewSlots.map((slot) => ({
+        id: slot.publicToken,
+        startAt: slot.startAt.toISOString(),
+        endAt: slot.endAt.toISOString(),
+        capacity: slot.capacity,
+        status: slot.status,
+        version: slot.version,
+        confirmedCount: slot.selections.length,
+      })),
     }
   }
 
@@ -1245,6 +1529,13 @@ export class RecruitmentService {
           },
         }
       }),
+      interviewSelection: application.interviewSelection ? {
+        id: application.interviewSelection.slot.publicToken,
+        status: application.interviewSelection.status,
+        startAt: application.interviewSelection.startAtSnapshot.toISOString(),
+        endAt: application.interviewSelection.endAtSnapshot.toISOString(),
+        timezone: application.interviewSelection.timezoneSnapshot,
+      } : null,
     }
   }
 

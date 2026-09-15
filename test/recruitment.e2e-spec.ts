@@ -945,7 +945,7 @@ describe('recruitment batch administration', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.headers['content-type']).toContain('text/csv')
-    expect(response.body.startsWith('\uFEFF"姓名","学号","联系方式","第一志愿","第二志愿","第三志愿","白泽方向","是否接受调剂","提交时间"')).toBe(true)
+    expect(response.body.startsWith('\uFEFF"姓名","学号","联系方式","第一志愿","第二志愿","第三志愿","白泽方向","是否接受调剂","面试时段开始","面试时段结束","面试时段状态","提交时间"')).toBe(true)
     expect(response.body).toContain('"\'=2+2"')
     const disposition = response.headers['content-disposition']
     const dispositionParts = disposition?.match(

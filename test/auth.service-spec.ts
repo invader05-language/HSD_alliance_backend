@@ -152,7 +152,7 @@ describe('authentication domain', () => {
 
     const staleLogin = delayedAuth.login('member-password-race', 'old-password', contextAt(now))
     await delayedPasswords.waitForVerification()
-    await delayedAuth.changePassword(account.id, 'new-password', contextAt(now))
+    await delayedAuth.changePassword(account.id, 'new-password-long-enough', contextAt(now))
     delayedPasswords.release()
 
     await expect(staleLogin).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' })
@@ -189,7 +189,7 @@ describe('authentication domain', () => {
 
     const staleFailure = delayedAuth.login('member-failure-race', 'wrong-password', contextAt(now))
     await delayedPasswords.waitForVerification()
-    await delayedAuth.changePassword(account.id, 'new-password', contextAt(now))
+    await delayedAuth.changePassword(account.id, 'new-password-long-enough', contextAt(now))
     delayedPasswords.release()
 
     await expect(staleFailure).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' })

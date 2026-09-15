@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { assertPasswordPolicy } from '../auth/password-policy'
 
 export type QaManualAdminLevel = 'OWNER' | 'ADMIN' | 'MEMBER'
 export type QaManualPersonStatus = 'FORMAL_MEMBER' | 'PREPARATORY'
@@ -121,7 +122,6 @@ export interface QaManualAccountAccessResult {
   requestId: string
 }
 
-const MIN_PASSWORD_LENGTH = 8
 const CONFIRMATION_VALUE = 'hsd_test'
 
 export async function prepareQaManualAccountAccess({
@@ -190,9 +190,7 @@ function assertEnvironment(environment: QaManualAccountAccessEnvironment): void 
 }
 
 function assertPassword(password: string): void {
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    throw new Error('The supplied test password does not meet the account password policy')
-  }
+  assertPasswordPolicy(password)
 }
 
 function assertUsernames(usernames: readonly string[]): QaManualAccountUsername[] {

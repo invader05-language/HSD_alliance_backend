@@ -61,6 +61,7 @@ export class AssessmentsService {
         adjustmentProposal: { include: { targetCenter: true } },
         adjustmentDecision: { include: { targetCenter: true } },
         finalResult: { include: { finalCenter: true } },
+        interviewSelection: { select: { status: true } },
       },
       orderBy: { submittedAt: 'asc' },
     })
@@ -225,9 +226,11 @@ export class AssessmentsService {
         include: {
           preferences: { include: { center: true }, orderBy: { rank: 'asc' } },
           roundResults: { orderBy: { round: 'asc' } },
+          interviewSelection: { select: { status: true } },
         },
       })
       if (!application) throw new DomainError('ASSESSMENT_CANDIDATE_NOT_FOUND', 'Assessment candidate does not exist', 404)
+      this.assertInterviewSelectionConfirmed(application.interviewSelection?.status)
       const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
       if (!firstChoice) throw new DomainError('ASSESSMENT_FIRST_PREFERENCE_REQUIRED', 'First preference is required', 422)
       if (liveActor.adminLevel === 'ADMIN' && liveActor.adminCenterId !== firstChoice.centerId) {
@@ -391,9 +394,11 @@ export class AssessmentsService {
           preferences: { include: { center: true }, orderBy: { rank: 'asc' } },
           roundResults: true,
           adjustmentProposal: true,
+          interviewSelection: { select: { status: true } },
         },
       })
       if (!application) throw new DomainError('ASSESSMENT_CANDIDATE_NOT_FOUND', 'Assessment candidate does not exist', 404)
+      this.assertInterviewSelectionConfirmed(application.interviewSelection?.status)
       const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
       if (!firstChoice) throw new DomainError('ASSESSMENT_FIRST_PREFERENCE_REQUIRED', 'First preference is required', 422)
       if (liveActor.adminLevel === 'ADMIN' && liveActor.adminCenterId !== firstChoice.centerId) {
@@ -461,9 +466,10 @@ export class AssessmentsService {
       this.assertAssessmentVersion(state.version, input.expectedVersion)
       const application = await tx.recruitmentApplication.findFirst({
         where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
-        include: { roundResults: true, adjustmentProposal: true, adjustmentDecision: true },
+        include: { roundResults: true, adjustmentProposal: true, adjustmentDecision: true, interviewSelection: { select: { status: true } } },
       })
       if (!application) throw new DomainError('ASSESSMENT_CANDIDATE_NOT_FOUND', 'Assessment candidate does not exist', 404)
+      this.assertInterviewSelectionConfirmed(application.interviewSelection?.status)
       if (!application.acceptsAdjustment
         || !application.roundResults.some(({ outcome }) => outcome === 'FAILED')) {
         throw new DomainError('ADJUSTMENT_NOT_ALLOWED', 'Candidate is not eligible for a final adjustment decision', 422)
@@ -768,6 +774,12 @@ export class AssessmentsService {
   private assertAssessmentVersion(actual: number, expected: number): void {
     if (actual !== expected) {
       throw new DomainError('ASSESSMENT_VERSION_CONFLICT', 'Assessment state has changed; refresh and retry', 409)
+    }
+  }
+
+  private assertInterviewSelectionConfirmed(status: string | undefined): void {
+    if (status === 'RESELECTION_REQUIRED') {
+      throw new DomainError('INTERVIEW_RESELECTION_REQUIRED', 'Applicant must reconfirm an interview slot before assessment', 409)
     }
   }
 

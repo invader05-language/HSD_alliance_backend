@@ -367,7 +367,7 @@ describe('profile ownership and public privacy HTTP API', () => {
     expect(JSON.stringify({ list: list.json(), detail: detail.json() })).not.toContain(center.id)
   })
 
-  it('serves an approved avatar through its public token and revokes the same URL immediately when its public eligibility changes', async () => {
+  it('serves a bound avatar through its public token and revokes the same URL only when public eligibility changes', async () => {
     const center = await prisma.center.create({ data: { slug: 'avatar-capability-center', name: 'Avatar capability center' } })
     const owner = await createLoginAccount(prisma, 'avatar-capability-owner', {
       studentId: '2026100401', adminLevel: 'OWNER',
@@ -416,7 +416,7 @@ describe('profile ownership and public privacy HTTP API', () => {
     expect(available.rawPayload).toEqual(avatarPng)
 
     await prisma.person.update({ where: { id: member.personId }, data: { avatarApproved: false } })
-    expect((await app.inject({ method: 'GET', url: publicUrl })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: publicUrl })).statusCode).toBe(200)
 
     await prisma.person.update({ where: { id: member.personId }, data: { avatarApproved: true, publicProfileEnabled: false } })
     expect((await app.inject({ method: 'GET', url: publicUrl })).statusCode).toBe(200)

@@ -191,4 +191,53 @@ describe('member avatar upload and binding HTTP API', () => {
       .toEqual({ avatarAssetId: null, avatarApproved: false, version: 3 })
     expect(await prisma.mediaAsset.findUnique({ where: { id: uploaded.complete.assetId }, select: { id: true } })).toEqual({ id: uploaded.complete.assetId })
   })
+
+  it.each([
+    ['ADMIN', 'member-avatar-admin', '202608260006'],
+    ['OWNER', 'member-avatar-owner-admin', '202608260007'],
+  ] as const)('allows %s to upload and bind an avatar for their own profile', async (adminLevel, username, studentId) => {
+    const center = await prisma.center.create({ data: { slug: `member-avatar-${adminLevel.toLowerCase()}`, name: `${adminLevel} Avatar Center` } })
+    const account = await createLoginAccount(prisma, username, { adminLevel, adminCenterId: adminLevel === 'ADMIN' ? center.id : undefined, studentId })
+    await prisma.person.update({ where: { id: account.personId }, data: { status: 'FORMAL_MEMBER' } })
+    await prisma.centerMembership.create({ data: { personId: account.personId, centerId: center.id, source: 'DIRECT_ENTRY' } })
+    const session = await login(account.username)
+    const uploaded = await uploadAvatar(session, center.id, `member-avatar-${adminLevel.toLowerCase()}`)
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/members/me',
+      headers: headers(session, `member-avatar-${adminLevel.toLowerCase()}-bind`),
+      payload: { expectedVersion: 1, avatarAssetId: uploaded.complete.assetId },
+    })
+
+    expect(response.statusCode, response.body).toBe(200)
+    expect(response.json().avatar).toEqual({ kind: 'asset', publicToken: expect.any(String) })
+  })
+
+  it.each([
+    ['ADMIN', 'member-avatar-admin-remove', '202608260008'],
+    ['OWNER', 'member-avatar-owner-remove', '202608260009'],
+  ] as const)('allows %s to remove an avatar from their own profile', async (adminLevel, username, studentId) => {
+    const center = await prisma.center.create({ data: { slug: `member-avatar-remove-${adminLevel.toLowerCase()}`, name: `${adminLevel} Remove Avatar Center` } })
+    const account = await createLoginAccount(prisma, username, { adminLevel, adminCenterId: adminLevel === 'ADMIN' ? center.id : undefined, studentId })
+    await prisma.person.update({ where: { id: account.personId }, data: { status: 'FORMAL_MEMBER' } })
+    await prisma.centerMembership.create({ data: { personId: account.personId, centerId: center.id, source: 'DIRECT_ENTRY' } })
+    const session = await login(account.username)
+    const uploaded = await uploadAvatar(session, center.id, `member-avatar-${adminLevel.toLowerCase()}-remove`)
+    const bound = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/members/me',
+      headers: headers(session, `member-avatar-${adminLevel.toLowerCase()}-remove-bind`),
+      payload: { expectedVersion: 1, avatarAssetId: uploaded.complete.assetId },
+    })
+    const removed = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/members/me/avatar',
+      headers: headers(session, `member-avatar-${adminLevel.toLowerCase()}-remove`),
+    })
+
+    expect(bound.statusCode, bound.body).toBe(200)
+    expect(removed.statusCode, removed.body).toBe(200)
+    expect(removed.json()).toMatchObject({ avatar: { kind: 'default', variant: 'white-hsd' } })
+  })
 })

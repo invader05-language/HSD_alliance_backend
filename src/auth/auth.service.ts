@@ -5,9 +5,9 @@ import { AuditService } from '../audit/audit.service'
 import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
 import { PasswordService } from './password.service'
+import { assertPasswordPolicy } from './password-policy'
 import { AuthRequestContext, CreatedSession, SessionService } from './session.service'
 
-const INITIAL_PASSWORD = 'hsd1314'
 const LOGIN_LOCK_DURATION_MS = 30 * 60 * 1000
 const LOGIN_IP_FAILURE_LIMIT = 10
 const LOGIN_IP_WINDOW_MS = 15 * 60 * 1000
@@ -94,9 +94,7 @@ export class AuthService {
     if (!context.requestId.trim()) {
       throw new DomainError('REQUEST_ID_REQUIRED', 'A password change requires a request ID', 400)
     }
-    if (!newPassword || newPassword === INITIAL_PASSWORD) {
-      throw new DomainError('INITIAL_PASSWORD_NOT_ALLOWED', 'The initial password cannot be used as a new password', 422)
-    }
+    assertPasswordPolicy(newPassword)
     const passwordHash = await this.passwords.hash(newPassword)
 
     return this.prisma.$transaction(async (tx) => {

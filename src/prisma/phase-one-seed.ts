@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client'
 import { PasswordService } from '../auth/password.service'
+import { assertPasswordPolicy, INITIAL_PASSWORD } from '../auth/password-policy'
 
 export const PHASE_ONE_CENTERS = [
   { slug: 'baize-development', name: '白泽开发中心' },
@@ -19,12 +20,16 @@ export interface BootstrapEnvironment extends Record<string, string | undefined>
 
 type PrismaDatabase = Pick<PrismaClient, '$transaction' | 'center'>
 
-const DEFAULT_INITIAL_PASSWORD = 'hsd1314'
-
 export async function bootstrapPhaseOne(
   prisma: PrismaDatabase,
   environment: BootstrapEnvironment = process.env,
 ): Promise<void> {
+  const password = ownerPassword(environment)
+  if (environment.NODE_ENV === 'production' && (!password || password === INITIAL_PASSWORD)) {
+    throw new Error('BOOTSTRAP_OWNER_PASSWORD must be explicitly set to a non-default value in production')
+  }
+  if (password) assertPasswordPolicy(password)
+
   await prisma.$transaction(async (transaction) => {
     for (const center of PHASE_ONE_CENTERS) {
       const bySlug = await transaction.center.findUnique({ where: { slug: center.slug } })
@@ -51,12 +56,8 @@ export async function bootstrapPhaseOne(
     const owner = ownerInput(environment)
     if (!owner) return
 
-    const password = ownerPassword(environment)
-    if (environment.NODE_ENV === 'production' && (!password || password === DEFAULT_INITIAL_PASSWORD)) {
-      throw new Error('BOOTSTRAP_OWNER_PASSWORD must be explicitly set to a non-default value in production')
-    }
-    const initialPassword = password ?? DEFAULT_INITIAL_PASSWORD
-    const mustChangePassword = initialPassword === DEFAULT_INITIAL_PASSWORD
+    const initialPassword = password ?? INITIAL_PASSWORD
+    const mustChangePassword = initialPassword === INITIAL_PASSWORD
 
     const existingPerson = await transaction.person.findUnique({
       where: { studentId: owner.studentId },
