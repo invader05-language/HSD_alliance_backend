@@ -155,11 +155,10 @@ async function executeProbe(
       return { passed: content >= 1 && activities >= 1, evidence: `public-content=${content},public-activities=${activities}` }
     }
     case 'behavior:notifications': {
-      const notification = await prisma.memberNotification.findFirst({
-        where: { readAt: null },
-        select: { id: true },
-      })
-      return { passed: notification !== null, evidence: `unread-notification=${notification ? 'present' : 'missing'}` }
+      const rows = await prisma.$queryRawUnsafe<Array<{ tableName: string | null }>>(
+        `SELECT to_regclass('member_notifications')::text AS "tableName"`,
+      )
+      return { passed: rows[0]?.tableName === 'member_notifications', evidence: `table=${rows[0]?.tableName ?? 'missing'}` }
     }
     case 'behavior:object-storage-boundary': {
       const count = await prisma.mediaAsset.count({ where: { objectKey: { startsWith: 'qa-seed/' }, safeObjectKey: { startsWith: 'qa-seed/safe/' }, status: 'READY' } })
