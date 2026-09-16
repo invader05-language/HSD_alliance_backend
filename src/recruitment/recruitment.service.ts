@@ -505,7 +505,7 @@ export class RecruitmentService {
             status: slot.status,
             capacity: slot.capacity,
             confirmedCount: slot.selections.length,
-          })), batch.endAt)
+          })), now)
         }
         if (command === 'reopen' && batch.endAt <= now) {
           throw new DomainError(

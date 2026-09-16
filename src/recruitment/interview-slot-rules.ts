@@ -43,14 +43,14 @@ export function assertInterviewSlotInput(input: InterviewSlotInput) {
 
 export function assertPublishInterviewSlotsReady(
   slots: InterviewSlotAvailability[],
-  registrationDeadline: Date,
+  now: Date,
 ) {
   const active = slots.filter((slot) => slot.status === 'ACTIVE')
   if (active.length === 0) {
     throw new DomainError('INTERVIEW_SLOT_REQUIRED', 'At least one active interview slot is required', 409)
   }
-  if (!active.some((slot) => slot.startAt > registrationDeadline)) {
-    throw new DomainError('INTERVIEW_SLOT_AFTER_REGISTRATION_REQUIRED', 'At least one active interview slot must start after registration closes', 409)
+  if (!active.some((slot) => slot.startAt > now)) {
+    throw new DomainError('INTERVIEW_SLOT_FUTURE_REQUIRED', 'At least one active interview slot must start in the future', 409)
   }
 }
 
