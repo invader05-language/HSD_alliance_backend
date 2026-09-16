@@ -1,4 +1,4 @@
-import { ValidationPipe } from '@nestjs/common'
+import { Logger, ValidationPipe } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
 import cookie from '@fastify/cookie'
@@ -52,11 +52,19 @@ export async function createApp(): Promise<NestFastifyApplication> {
   // Validate the deployment-only cookie override before the API can listen.
   // The controller calls the same resolver for every set/clear operation.
   const config = app.get(ConfigService)
-  assertProductionTransportSecurity({
+  const transportMode = assertProductionTransportSecurity({
     NODE_ENV: config.get<string>('NODE_ENV'),
     CORS_ORIGIN: config.get<string>('CORS_ORIGIN'),
     SESSION_COOKIE_SECURE: config.get<string>('SESSION_COOKIE_SECURE'),
+    ALLOW_INSECURE_HTTP_PRODUCTION: config.get<string>('ALLOW_INSECURE_HTTP_PRODUCTION'),
+    INSECURE_HTTP_PRODUCTION_EXPIRES_AT: config.get<string>('INSECURE_HTTP_PRODUCTION_EXPIRES_AT'),
   })
+  if (transportMode === 'temporary-http') {
+    Logger.warn(
+      `Temporary insecure HTTP production transport is enabled until ${config.get<string>('INSECURE_HTTP_PRODUCTION_EXPIRES_AT')}`,
+      'Bootstrap',
+    )
+  }
   resolveSessionCookieSecure({
     NODE_ENV: config.get<string>('NODE_ENV'),
     SESSION_COOKIE_SECURE: config.get<string>('SESSION_COOKIE_SECURE'),
