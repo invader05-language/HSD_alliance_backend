@@ -21,15 +21,15 @@ describe('recruitment interview slot rules', () => {
       .toThrowError(expect.objectContaining({ code: 'INTERVIEW_SLOT_TIMEZONE_INVALID' }))
   })
 
-  it('requires at least one future slot after the registration deadline before publication', () => {
+  it('requires at least one future slot before publication without comparing registration deadline', () => {
     expect(() => assertPublishInterviewSlotsReady([], new Date('2026-09-30T00:00:00Z')))
       .toThrowError(expect.objectContaining({ code: 'INTERVIEW_SLOT_REQUIRED' }))
     expect(() => assertPublishInterviewSlotsReady([
       { startAt: new Date('2026-09-29T00:00:00Z'), endAt: new Date('2026-09-29T01:00:00Z'), status: 'ACTIVE', capacity: null, confirmedCount: 0 },
-    ], new Date('2026-09-30T00:00:00Z'))).toThrowError(expect.objectContaining({ code: 'INTERVIEW_SLOT_AFTER_REGISTRATION_REQUIRED' }))
+    ], new Date('2026-09-28T00:00:00Z'))).not.toThrow()
     expect(() => assertPublishInterviewSlotsReady([
-      { startAt: new Date('2026-10-01T00:00:00Z'), endAt: new Date('2026-10-01T01:00:00Z'), status: 'ACTIVE', capacity: 2, confirmedCount: 0 },
-    ], new Date('2026-09-30T00:00:00Z'))).not.toThrow()
+      { startAt: new Date('2026-09-27T00:00:00Z'), endAt: new Date('2026-09-27T01:00:00Z'), status: 'ACTIVE', capacity: 2, confirmedCount: 0 },
+    ], new Date('2026-09-28T00:00:00Z'))).toThrowError(expect.objectContaining({ code: 'INTERVIEW_SLOT_FUTURE_REQUIRED' }))
   })
 
   it('calculates selection availability and unlimited capacity', () => {
