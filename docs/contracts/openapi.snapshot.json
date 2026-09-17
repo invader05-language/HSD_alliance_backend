@@ -3779,6 +3779,96 @@
         ]
       }
     },
+    "/api/v1/recruitment/batches/{batchId}/applications/{applicationId}/interview-slot": {
+      "patch": {
+        "operationId": "RecruitmentMemberController_changeInterviewSlot",
+        "parameters": [
+          {
+            "name": "batchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "applicationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "CSRF token returned by login or password-change responses",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeInterviewSlotDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRecruitmentApplicationResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Confirm or change the authenticated applicant interview slot",
+        "tags": [
+          "Recruitment applications"
+        ]
+      }
+    },
     "/api/v1/recruitment/batches/{batchId}/applications/{applicationId}/withdraw": {
       "post": {
         "operationId": "RecruitmentMemberController_withdraw",
@@ -4567,6 +4657,88 @@
           }
         ],
         "summary": "Read a recruitment application within first-choice administrator scope",
+        "tags": [
+          "Recruitment administration"
+        ]
+      }
+    },
+    "/api/v1/admin/recruitment/batches/{batchId}/interview-slots": {
+      "put": {
+        "operationId": "RecruitmentAdminController_reconcileInterviewSlots",
+        "parameters": [
+          {
+            "name": "batchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "CSRF token returned by login or password-change responses",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileInterviewSlotsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRecruitmentBatchDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Reconcile a recruitment batch interview slot schedule",
         "tags": [
           "Recruitment administration"
         ]
@@ -7088,6 +7260,79 @@
           }
         ],
         "summary": "Update an active center membership within administrator scope",
+        "tags": [
+          "Administration"
+        ]
+      }
+    },
+    "/api/v1/admin/organization/memberships/{personId}/transfer": {
+      "post": {
+        "operationId": "OrganizationAdminController_transferMembership",
+        "parameters": [
+          {
+            "name": "personId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferMembershipDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationMembershipResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Transfer a formal member to another active center",
         "tags": [
           "Administration"
         ]
@@ -12819,276 +13064,6 @@
         ]
       }
     },
-    "/api/v1/health/live": {
-      "get": {
-        "operationId": "HealthController_liveness",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthLiveResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "summary": "Check whether the API process is alive",
-        "tags": [
-          "health"
-        ]
-      }
-    },
-    "/api/v1/health/ready": {
-      "get": {
-        "operationId": "HealthController_readiness",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthReadyResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "summary": "Check whether the API can reach its database",
-        "tags": [
-          "health"
-        ]
-      }
-    },
-    "/api/v1/recruitment/batches/{batchId}/applications/{applicationId}/interview-slot": {
-      "patch": {
-        "operationId": "RecruitmentMemberController_changeInterviewSlot",
-        "parameters": [
-          {
-            "name": "batchId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "applicationId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "description": "CSRF token returned by login or password-change responses",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChangeInterviewSlotDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MyRecruitmentApplicationResponseDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "Confirm or change the authenticated applicant interview slot",
-        "tags": [
-          "Recruitment applications"
-        ]
-      }
-    },
-    "/api/v1/admin/recruitment/batches/{batchId}/interview-slots": {
-      "put": {
-        "operationId": "RecruitmentAdminController_reconcileInterviewSlots",
-        "parameters": [
-          {
-            "name": "batchId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "description": "CSRF token returned by login or password-change responses",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReconcileInterviewSlotsDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminRecruitmentBatchDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "423": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "Reconcile a recruitment batch interview slot schedule",
-        "tags": [
-          "Recruitment administration"
-        ]
-      }
-    },
     "/api/v1/notifications": {
       "get": {
         "operationId": "NotificationsController_list",
@@ -13345,6 +13320,104 @@
         "summary": "Mark one own notification as read",
         "tags": [
           "Notifications"
+        ]
+      }
+    },
+    "/api/v1/health/live": {
+      "get": {
+        "operationId": "HealthController_liveness",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthLiveResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Check whether the API process is alive",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/v1/health/ready": {
+      "get": {
+        "operationId": "HealthController_readiness",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReadyResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Check whether the API can reach its database",
+        "tags": [
+          "health"
         ]
       }
     }
@@ -14823,6 +14896,45 @@
           "name"
         ]
       },
+      "PublicRecruitmentInterviewSlotDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Opaque public slot token"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string",
+            "enum": [
+              "Asia/Shanghai"
+            ]
+          },
+          "capacity": {
+            "type": "number",
+            "nullable": true
+          },
+          "remainingCapacity": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "startAt",
+          "endAt",
+          "timezone",
+          "capacity",
+          "remainingCapacity"
+        ]
+      },
       "PublicRecruitmentBatchDto": {
         "type": "object",
         "properties": {
@@ -14951,6 +15063,44 @@
         "required": [
           "rank",
           "center"
+        ]
+      },
+      "RecruitmentInterviewSelectionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Opaque public slot token"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "RESELECTION_REQUIRED",
+              "RELEASED"
+            ]
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string",
+            "enum": [
+              "Asia/Shanghai"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "startAt",
+          "endAt",
+          "timezone"
         ]
       },
       "MyRecruitmentApplicationResponseDto": {
@@ -15154,6 +15304,23 @@
           "expectedVersion"
         ]
       },
+      "ChangeInterviewSlotDto": {
+        "type": "object",
+        "properties": {
+          "expectedApplicationVersion": {
+            "type": "number",
+            "minimum": 1
+          },
+          "interviewSlotId": {
+            "type": "string",
+            "description": "Opaque public interview slot token"
+          }
+        },
+        "required": [
+          "expectedApplicationVersion",
+          "interviewSlotId"
+        ]
+      },
       "WithdrawApplicationDto": {
         "type": "object",
         "properties": {
@@ -15292,6 +15459,48 @@
           "status",
           "adminLevel",
           "person"
+        ]
+      },
+      "AdminRecruitmentInterviewSlotDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "capacity": {
+            "type": "number",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "RETIRED"
+            ]
+          },
+          "version": {
+            "type": "number"
+          },
+          "confirmedCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "startAt",
+          "endAt",
+          "capacity",
+          "status",
+          "version",
+          "confirmedCount"
         ]
       },
       "AdminRecruitmentBatchDto": {
@@ -16164,6 +16373,65 @@
         },
         "required": [
           "expectedVersion"
+        ]
+      },
+      "InterviewSlotInputDto": {
+        "type": "object",
+        "properties": {
+          "publicToken": {
+            "type": "string",
+            "description": "Existing opaque public token; omit to create a slot"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "capacity": {
+            "type": "object",
+            "minimum": 1,
+            "nullable": true,
+            "description": "Null means unlimited capacity"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "RETIRED"
+            ]
+          }
+        },
+        "required": [
+          "startAt",
+          "endAt"
+        ]
+      },
+      "ReconcileInterviewSlotsDto": {
+        "type": "object",
+        "properties": {
+          "expectedBatchVersion": {
+            "type": "number",
+            "minimum": 1
+          },
+          "slots": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InterviewSlotInputDto"
+            }
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Required for disruptive changes affecting confirmed applicants"
+          }
+        },
+        "required": [
+          "expectedBatchVersion",
+          "slots"
         ]
       },
       "RecruitmentBatchCommandDto": {
@@ -17648,6 +17916,112 @@
         },
         "required": [
           "expectedVersion"
+        ]
+      },
+      "TransferMembershipDto": {
+        "type": "object",
+        "properties": {
+          "targetCenterId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The active center that will own the member after the transfer"
+          },
+          "expectedMembershipVersion": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Current center-membership version"
+          },
+          "expectedPersonVersion": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Current person version"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200,
+            "description": "Required reason recorded in the audit trail"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "example": true
+          },
+          "baizeDirection": {
+            "type": "string",
+            "enum": [
+              "HARMONYOS_DEVELOPMENT",
+              "BACKEND_ARCHITECTURE",
+              "AIGC_LARGE_MODEL",
+              "UI_UX_DESIGN",
+              "EMBEDDED_DEVELOPMENT"
+            ]
+          }
+        },
+        "required": [
+          "targetCenterId",
+          "expectedMembershipVersion",
+          "expectedPersonVersion",
+          "reason",
+          "confirmed"
+        ]
+      },
+      "OrganizationMembershipResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "personId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "centerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "duty": {
+            "type": "string",
+            "enum": [
+              "REGULAR",
+              "CORE"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "DIRECT_ENTRY",
+              "RECRUITMENT",
+              "ADJUSTMENT"
+            ]
+          },
+          "version": {
+            "type": "number",
+            "minimum": 1
+          },
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "center": {
+            "$ref": "#/components/schemas/CenterSummaryResponseDto"
+          }
+        },
+        "required": [
+          "id",
+          "personId",
+          "centerId",
+          "duty",
+          "source",
+          "version",
+          "joinedAt",
+          "endedAt",
+          "center"
         ]
       },
       "RetireMembershipDto": {
@@ -21578,6 +21952,93 @@
           "total"
         ]
       },
+      "MemberNotificationDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "actionPath": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "readAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "body",
+          "createdAt"
+        ]
+      },
+      "MemberNotificationListDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberNotificationDto"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "pageSize",
+          "total",
+          "items"
+        ]
+      },
+      "NotificationUnreadCountDto": {
+        "type": "object",
+        "properties": {
+          "unreadCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "unreadCount"
+        ]
+      },
+      "NotificationActionResponseDto": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
       "HealthLiveResponseDto": {
         "type": "object",
         "properties": {
@@ -22111,65 +22572,6 @@
         "required": [
           "allianceOwners",
           "items"
-        ]
-      },
-      "OrganizationMembershipResponseDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "personId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "centerId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "duty": {
-            "type": "string",
-            "enum": [
-              "REGULAR",
-              "CORE"
-            ]
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "DIRECT_ENTRY",
-              "RECRUITMENT",
-              "ADJUSTMENT"
-            ]
-          },
-          "version": {
-            "type": "number",
-            "minimum": 1
-          },
-          "joinedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "endedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "center": {
-            "$ref": "#/components/schemas/CenterSummaryResponseDto"
-          }
-        },
-        "required": [
-          "id",
-          "personId",
-          "centerId",
-          "duty",
-          "source",
-          "version",
-          "joinedAt",
-          "endedAt",
-          "center"
         ]
       },
       "RetiredOrganizationMembershipResponseDto": {
@@ -23135,288 +23537,6 @@
         "required": [
           "slug",
           "title"
-        ]
-      },
-      "PublicRecruitmentInterviewSlotDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Opaque public slot token"
-          },
-          "startAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "endAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "timezone": {
-            "type": "string",
-            "enum": [
-              "Asia/Shanghai"
-            ]
-          },
-          "capacity": {
-            "type": "number",
-            "nullable": true
-          },
-          "remainingCapacity": {
-            "type": "number",
-            "nullable": true
-          }
-        },
-        "required": [
-          "id",
-          "startAt",
-          "endAt",
-          "timezone",
-          "capacity",
-          "remainingCapacity"
-        ]
-      },
-      "RecruitmentInterviewSelectionDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Opaque public slot token"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "CONFIRMED",
-              "RESELECTION_REQUIRED",
-              "RELEASED"
-            ]
-          },
-          "startAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "endAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "timezone": {
-            "type": "string",
-            "enum": [
-              "Asia/Shanghai"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "status",
-          "startAt",
-          "endAt",
-          "timezone"
-        ]
-      },
-      "ChangeInterviewSlotDto": {
-        "type": "object",
-        "properties": {
-          "expectedApplicationVersion": {
-            "type": "number",
-            "minimum": 1
-          },
-          "interviewSlotId": {
-            "type": "string",
-            "description": "Opaque public interview slot token"
-          }
-        },
-        "required": [
-          "expectedApplicationVersion",
-          "interviewSlotId"
-        ]
-      },
-      "AdminRecruitmentInterviewSlotDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "startAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "endAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "capacity": {
-            "type": "number",
-            "nullable": true
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ACTIVE",
-              "RETIRED"
-            ]
-          },
-          "version": {
-            "type": "number"
-          },
-          "confirmedCount": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "startAt",
-          "endAt",
-          "capacity",
-          "status",
-          "version",
-          "confirmedCount"
-        ]
-      },
-      "InterviewSlotInputDto": {
-        "type": "object",
-        "properties": {
-          "publicToken": {
-            "type": "string",
-            "description": "Existing opaque public token; omit to create a slot"
-          },
-          "startAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "endAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "capacity": {
-            "type": "object",
-            "minimum": 1,
-            "nullable": true,
-            "description": "Null means unlimited capacity"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ACTIVE",
-              "RETIRED"
-            ]
-          }
-        },
-        "required": [
-          "startAt",
-          "endAt"
-        ]
-      },
-      "ReconcileInterviewSlotsDto": {
-        "type": "object",
-        "properties": {
-          "expectedBatchVersion": {
-            "type": "number",
-            "minimum": 1
-          },
-          "slots": {
-            "minItems": 1,
-            "maxItems": 100,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/InterviewSlotInputDto"
-            }
-          },
-          "confirmed": {
-            "type": "boolean",
-            "description": "Required for disruptive changes affecting confirmed applicants"
-          }
-        },
-        "required": [
-          "expectedBatchVersion",
-          "slots"
-        ]
-      },
-      "MemberNotificationDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "body": {
-            "type": "string"
-          },
-          "actionPath": {
-            "type": "string",
-            "nullable": true
-          },
-          "metadata": {
-            "type": "object"
-          },
-          "readAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "createdAt": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "type",
-          "title",
-          "body",
-          "createdAt"
-        ]
-      },
-      "MemberNotificationListDto": {
-        "type": "object",
-        "properties": {
-          "page": {
-            "type": "number"
-          },
-          "pageSize": {
-            "type": "number"
-          },
-          "total": {
-            "type": "number"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MemberNotificationDto"
-            }
-          }
-        },
-        "required": [
-          "page",
-          "pageSize",
-          "total",
-          "items"
-        ]
-      },
-      "NotificationUnreadCountDto": {
-        "type": "object",
-        "properties": {
-          "unreadCount": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "unreadCount"
-        ]
-      },
-      "NotificationActionResponseDto": {
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
         ]
       }
     },

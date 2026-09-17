@@ -5,6 +5,7 @@ import { DomainError } from '../common/errors/domain-error'
 import { PrismaService } from '../prisma/prisma.service'
 import { CreateCoreMemberDto, RetireCoreMemberDto, UpdateCoreMemberDto } from './dto/core-member.dto'
 import { CreateMembershipDto, RetireMembershipDto, UpdateMembershipDto } from './dto/create-membership.dto'
+import { TransferMembershipDto } from './dto/transfer-membership.dto'
 
 export interface OrganizationActor {
   id: string
@@ -165,6 +166,89 @@ export class OrganizationService {
         targetId: updated.id,
         before: membershipAudit(before),
         after: membershipAudit(updated),
+        requestId: actor.requestId,
+      })
+      return updated
+    })
+  }
+
+  async transferMembership(actor: OrganizationActor, personId: string, input: TransferMembershipDto) {
+    this.requireRequestId(actor)
+    if (input.confirmed !== true) throw new DomainError('CONFIRMATION_REQUIRED', 'Center transfer requires confirmation', 422)
+    const reason = input.reason.trim()
+    if (reason.length < 2) throw new DomainError('TRANSFER_REASON_REQUIRED', 'A transfer reason is required', 422)
+
+    return this.prisma.$transaction(async (tx) => {
+      const currentActor = await this.resolveLiveActor(tx, actor.id)
+      await this.lockPerson(tx, personId)
+      const person = await tx.person.findUnique({
+        where: { id: personId },
+        select: {
+          id: true,
+          status: true,
+          version: true,
+          baizeDirection: true,
+          avatarAssetId: true,
+          account: { select: { id: true, adminLevel: true, adminCenterId: true } },
+        },
+      })
+      if (!person) throw new DomainError('MEMBER_NOT_FOUND', 'Member does not exist', 404)
+      if (person.status !== 'FORMAL_MEMBER') throw new DomainError('FORMAL_MEMBER_REQUIRED', 'Only formal members can be transferred', 422)
+      if (person.version !== input.expectedPersonVersion) throw new DomainError('PERSON_VERSION_CONFLICT', 'Member data changed; refresh and retry', 409)
+      const before = await tx.centerMembership.findUnique({ where: { personId }, select: membershipResponseSelect })
+      if (!before || before.endedAt) throw new DomainError('ACTIVE_MEMBERSHIP_NOT_FOUND', 'Active center membership does not exist', 404)
+      if (before.version !== input.expectedMembershipVersion) throw new DomainError('MEMBERSHIP_VERSION_CONFLICT', 'Membership changed; refresh and retry', 409)
+      this.assertCenterScope(currentActor, before.centerId)
+      const target = await this.requireActiveCenter(tx, input.targetCenterId)
+      if (target.id === before.centerId) throw new DomainError('TRANSFER_TARGET_SAME_CENTER', 'The target center is the current center', 422)
+      this.assertCenterScope(currentActor, target.id)
+
+      if (person.account?.adminLevel === 'ADMIN' && person.account.adminCenterId) {
+        throw new DomainError('SCOPED_ADMIN_TRANSFER_BLOCKED', 'A center-scoped administrator must be reassigned before transfer', 409)
+      }
+      const minister = await tx.organizationPosition.findFirst({ where: { personId, type: 'CENTER_MINISTER', revokedAt: null }, select: { id: true } })
+      if (minister) throw new DomainError('CENTER_MINISTER_TRANSFER_BLOCKED', 'Reassign the active center-minister position before transfer', 409)
+      const projectLead = await tx.organizationPosition.findFirst({ where: { personId, type: 'PROJECT_LEAD', revokedAt: null }, select: { project: { select: { centerId: true } } } })
+      if (projectLead?.project && projectLead.project.centerId !== target.id) {
+        throw new DomainError('PROJECT_LEAD_TRANSFER_BLOCKED', 'Reassign project leadership before transferring across centers', 409)
+      }
+      this.assertBaizeDirectionForCenter(target.slug, input.baizeDirection ?? (target.slug === 'baize-development' ? person.baizeDirection : null))
+
+      await this.synchronizeAvatarCenter(tx, personId, before.centerId, target.id, person.avatarAssetId)
+      const updated = await tx.centerMembership.update({
+        where: { id: before.id },
+        data: { centerId: target.id, source: 'ADJUSTMENT', version: { increment: 1 } },
+        select: membershipResponseSelect,
+      })
+      await tx.person.update({
+        where: { id: personId },
+        data: { baizeDirection: target.slug === 'baize-development' ? (input.baizeDirection ?? person.baizeDirection) : null, version: { increment: 1 } },
+      })
+      await this.upsertPublicProjection(tx, personId, updated.id, target.id)
+      if (person.account) {
+        await tx.memberNotification.upsert({
+          where: { dedupeKey: `organization.membership.transferred:${updated.id}:${updated.version}` },
+          create: {
+            recipientAccountId: person.account.id,
+            type: 'ORGANIZATION_MEMBERSHIP_TRANSFERRED',
+            title: '所属中心已调整',
+            body: `你的所属中心已从${before.center.name}调整为${target.name}。`,
+            actionPath: '/member/profile',
+            metadata: { fromCenterId: before.centerId, toCenterId: target.id, reason },
+            dedupeKey: `organization.membership.transferred:${updated.id}:${updated.version}`,
+          },
+          update: {},
+        })
+      }
+      await this.audit.record(tx, {
+        actorAccountId: actor.id,
+        actorType: 'ACCOUNT',
+        action: 'organization.membership.transferred',
+        targetType: 'center_membership',
+        targetId: updated.id,
+        before: membershipAudit(before),
+        after: membershipAudit(updated),
+        reason,
         requestId: actor.requestId,
       })
       return updated
@@ -435,6 +519,27 @@ export class OrganizationService {
       return
     }
     await tx.publicMemberProjection.create({ data: { personId, membershipId, centerId, publishedAt: new Date() } })
+  }
+
+  private async synchronizeAvatarCenter(tx: Prisma.TransactionClient, personId: string, oldCenterId: string, targetCenterId: string, avatarAssetId: string | null): Promise<void> {
+    if (!avatarAssetId) return
+    const asset = await tx.mediaAsset.findUnique({
+      where: { id: avatarAssetId },
+      select: {
+        id: true,
+        centerId: true,
+        status: true,
+        uploadId: true,
+        upload: { select: { centerId: true, status: true } },
+        attachments: { select: { id: true }, take: 1 },
+        avatarForPeople: { where: { id: { not: personId } }, select: { id: true }, take: 1 },
+      },
+    })
+    if (!asset || asset.centerId !== oldCenterId || asset.upload.centerId !== oldCenterId || asset.status !== 'READY' || asset.upload.status !== 'READY' || asset.attachments.length || asset.avatarForPeople.length) {
+      throw new DomainError('AVATAR_TRANSFER_UNSAFE', 'The member avatar is shared or not ready for center transfer', 409)
+    }
+    await tx.mediaAsset.update({ where: { id: asset.id }, data: { centerId: targetCenterId } })
+    await tx.upload.update({ where: { id: asset.uploadId }, data: { centerId: targetCenterId } })
   }
 }
 
