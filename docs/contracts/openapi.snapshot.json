@@ -23047,6 +23047,30 @@
           "className"
         ]
       },
+      "AdminAccountCenterSummaryResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "active"
+        ]
+      },
       "AdminAccountResponseDto": {
         "type": "object",
         "properties": {
@@ -23104,7 +23128,7 @@
             "nullable": true,
             "allOf": [
               {
-                "$ref": "#/components/schemas/AdminCenterResponseDto"
+                "$ref": "#/components/schemas/AdminAccountCenterSummaryResponseDto"
               }
             ]
           }

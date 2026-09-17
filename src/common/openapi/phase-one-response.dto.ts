@@ -257,6 +257,18 @@ export class AdminCenterResponseDto extends CenterSummaryResponseDto {
   @ApiProperty({ type: () => [OrganizationPositionResponseDto] }) positions!: OrganizationPositionResponseDto[]
 }
 
+/**
+ * The account qualification list only returns the center identity. The
+ * positions collection belongs to the dedicated center list endpoint and is
+ * intentionally not fetched by the account projection.
+ */
+export class AdminAccountCenterSummaryResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty() slug!: string
+  @ApiProperty() name!: string
+  @ApiProperty() active!: boolean
+}
+
 export class AdminCenterListResponseDto {
   @ApiProperty({ type: () => CurrentOrganizationPermissionResponseDto }) currentPermission!: CurrentOrganizationPermissionResponseDto
   @ApiProperty({ type: () => [AdminCenterResponseDto] }) items!: AdminCenterResponseDto[]
@@ -267,7 +279,7 @@ export class AdminAccountResponseDto extends ManagedAccountSummaryResponseDto {
   @ApiProperty({ format: 'date-time' }) createdAt!: string
   @ApiProperty({ format: 'date-time' }) updatedAt!: string
   @ApiProperty({ type: () => AdminPersonSummaryResponseDto }) person!: AdminPersonSummaryResponseDto
-  @ApiProperty({ type: () => AdminCenterResponseDto, nullable: true }) adminCenter!: AdminCenterResponseDto | null
+  @ApiProperty({ type: () => AdminAccountCenterSummaryResponseDto, nullable: true }) adminCenter!: AdminAccountCenterSummaryResponseDto | null
 }
 
 export class AdminAccountListResponseDto {
@@ -323,6 +335,7 @@ export const PHASE_ONE_RESPONSE_MODELS = [
   ManagedMemberListResponseDto,
   AdminPersonSummaryResponseDto,
   AdminCenterResponseDto,
+  AdminAccountCenterSummaryResponseDto,
   OrganizationPositionResponseDto,
   CurrentOrganizationPermissionResponseDto,
   AdminCenterListResponseDto,
