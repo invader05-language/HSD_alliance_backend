@@ -6,9 +6,10 @@ import type { AuthenticatedAccount } from '../auth/guards/session.guard'
 import { SessionGuard } from '../auth/guards/session.guard'
 import { CreateCoreMemberDto, RetireCoreMemberDto, UpdateCoreMemberDto } from './dto/core-member.dto'
 import { CreateMembershipDto, RetireMembershipDto, UpdateMembershipDto } from './dto/create-membership.dto'
+import { TransferMembershipDto } from './dto/transfer-membership.dto'
 import { OrganizationService } from './organization.service'
 import { DomainError } from '../common/errors/domain-error'
-import { AdminCenterListResponseDto } from '../common/openapi/phase-one-response.dto'
+import { AdminCenterListResponseDto, OrganizationMembershipResponseDto } from '../common/openapi/phase-one-response.dto'
 import { ErrorResponse } from '../common/openapi/recruitment-response.dto'
 
 @ApiTags('Administration')
@@ -35,6 +36,13 @@ export class OrganizationAdminController {
   @ApiOperation({ summary: 'Update an active center membership within administrator scope' })
   updateMembership(@CurrentAccount() account: AuthenticatedAccount, @Param('personId', ParseUUIDPipe) personId: string, @Body() input: UpdateMembershipDto, @Req() request: FastifyRequest) {
     return this.organization.updateMembership({ ...account, requestId: request.requestId }, personId, input)
+  }
+
+  @Post('memberships/:personId/transfer')
+  @ApiOperation({ summary: 'Transfer a formal member to another active center' })
+  @ApiCreatedResponse({ type: OrganizationMembershipResponseDto })
+  transferMembership(@CurrentAccount() account: AuthenticatedAccount, @Param('personId', ParseUUIDPipe) personId: string, @Body() input: TransferMembershipDto, @Req() request: FastifyRequest) {
+    return this.organization.transferMembership({ ...account, requestId: request.requestId }, personId, input)
   }
 
   @Post('memberships/:personId/retire')

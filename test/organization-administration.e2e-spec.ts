@@ -76,6 +76,56 @@ describe('organization personnel HTTP API', () => {
       .toMatchObject({ publicProfileEnabled: true })
   })
 
+  it('transfers a formal member through the explicit owner-only command and records projection, audit, and notification facts', async () => {
+    const originalCenter = await prisma.center.create({ data: { slug: 'transfer-original', name: 'Transfer Original' } })
+    const targetCenter = await prisma.center.create({ data: { slug: 'transfer-target', name: 'Transfer Target' } })
+    const owner = await createLoginAccount(prisma, 'transfer-owner', { adminLevel: 'OWNER', studentId: '2026081470' })
+    const member = await createLoginAccount(prisma, 'transfer-member', { studentId: '2026081471' })
+    await prisma.person.updateMany({ where: { id: { in: [owner.personId, member.personId] } }, data: { status: 'FORMAL_MEMBER' } })
+    const membership = await prisma.centerMembership.create({ data: { personId: member.personId, centerId: originalCenter.id, duty: 'CORE', source: 'DIRECT_ENTRY' } })
+    await prisma.centerMembership.create({ data: { personId: owner.personId, centerId: originalCenter.id, duty: 'CORE', source: 'DIRECT_ENTRY' } })
+    await prisma.organizationPosition.create({ data: { personId: owner.personId, type: OrganizationPositionType.ALLIANCE_OWNER, appointedByAccountId: owner.id } })
+    await prisma.publicMemberProjection.create({ data: { personId: member.personId, membershipId: membership.id, centerId: originalCenter.id, publishedAt: new Date() } })
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { account: owner.username, password: 'safe-password' } })
+    const headers = { cookie: authCookies(login.headers['set-cookie']), origin: testOrigin, 'x-csrf-token': login.json().csrfToken as string, 'x-request-id': 'membership-transfer' }
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/organization/memberships/${member.personId}/transfer`,
+      headers,
+      payload: { targetCenterId: targetCenter.id, expectedMembershipVersion: membership.version, expectedPersonVersion: 1, reason: '组织安排调整', confirmed: true },
+    })
+
+    expect(response.statusCode).toBe(201)
+    expect(response.json()).toMatchObject({ personId: member.personId, centerId: targetCenter.id, duty: 'CORE', version: 2 })
+    expect(await prisma.centerMembership.findUniqueOrThrow({ where: { personId: member.personId } })).toMatchObject({ centerId: targetCenter.id, duty: 'CORE', source: 'ADJUSTMENT', version: 2 })
+    expect(await prisma.publicMemberProjection.findUniqueOrThrow({ where: { personId: member.personId } })).toMatchObject({ centerId: targetCenter.id })
+    expect(await prisma.auditEvent.findFirst({ where: { action: 'organization.membership.transferred', targetId: membership.id } })).not.toBeNull()
+    expect(await prisma.memberNotification.count({ where: { recipientAccountId: member.id } })).toBe(1)
+  })
+
+  it('rejects a transfer with stale versions and leaves all membership facts unchanged', async () => {
+    const originalCenter = await prisma.center.create({ data: { slug: 'stale-original', name: 'Stale Original' } })
+    const targetCenter = await prisma.center.create({ data: { slug: 'stale-target', name: 'Stale Target' } })
+    const owner = await createLoginAccount(prisma, 'stale-transfer-owner', { adminLevel: 'OWNER', studentId: '2026081472' })
+    const member = await createLoginAccount(prisma, 'stale-transfer-member', { studentId: '2026081473' })
+    await prisma.person.updateMany({ where: { id: { in: [owner.personId, member.personId] } }, data: { status: 'FORMAL_MEMBER' } })
+    const membership = await prisma.centerMembership.create({ data: { personId: member.personId, centerId: originalCenter.id, source: 'DIRECT_ENTRY' } })
+    await prisma.centerMembership.create({ data: { personId: owner.personId, centerId: originalCenter.id, duty: 'CORE', source: 'DIRECT_ENTRY' } })
+    await prisma.organizationPosition.create({ data: { personId: owner.personId, type: OrganizationPositionType.ALLIANCE_OWNER, appointedByAccountId: owner.id } })
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { account: owner.username, password: 'safe-password' } })
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/organization/memberships/${member.personId}/transfer`,
+      headers: { cookie: authCookies(login.headers['set-cookie']), origin: testOrigin, 'x-csrf-token': login.json().csrfToken as string, 'x-request-id': 'membership-transfer-stale' },
+      payload: { targetCenterId: targetCenter.id, expectedMembershipVersion: membership.version + 1, expectedPersonVersion: 1, reason: '并发版本校验', confirmed: true },
+    })
+
+    expect(response.statusCode).toBe(409)
+    expect(response.json()).toMatchObject({ code: 'MEMBERSHIP_VERSION_CONFLICT' })
+    expect(await prisma.centerMembership.findUniqueOrThrow({ where: { personId: member.personId } })).toMatchObject({ centerId: originalCenter.id, version: 1 })
+  })
+
   it('returns a deprecation error for authenticated OWNER legacy core-member writes without changing legacy facts', async () => {
     const center = await prisma.center.create({ data: { slug: 'legacy-core-center', name: 'Legacy Core Center' } })
     const owner = await createLoginAccount(prisma, 'legacy-core-owner', { adminLevel: 'OWNER', studentId: '2026081465' })
