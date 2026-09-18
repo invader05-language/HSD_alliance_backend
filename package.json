@@ -24,6 +24,7 @@
     "db:seed:qa": "dotenv -e .env -- tsx scripts/qa-seed.ts",
     "qa:manual-account-access": "tsx scripts/qa-manual-account-access.ts",
     "qa:preparatory-accounts": "tsx scripts/qa-preparatory-accounts.ts",
+    "account-password-recovery": "tsx scripts/reset-account-password.ts",
     "qa:white-ze-minister-account": "tsx scripts/qa-white-ze-minister-account.ts",
     "owner-activation": "dotenv -e .env -- tsx scripts/alliance-owner-activation.ts",
     "core-member-roster": "dotenv -e .env -- tsx scripts/core-member-roster-sync.ts",
