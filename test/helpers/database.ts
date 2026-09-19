@@ -2,6 +2,8 @@ import type { PrismaClient } from '@prisma/client'
 
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.loginRateLimit.deleteMany()
+  await prisma.passwordRecoveryRateLimit.deleteMany()
+  await prisma.passwordRecoveryRequest.deleteMany()
   await prisma.honor.deleteMany()
   await prisma.helpDocument.updateMany({ data: { workingRevisionId: null, publishedRevisionId: null } })
   await prisma.helpRevision.deleteMany()

@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import type { SafeAuditActorDto, SafeAuditEventDto, SafeAuditSnapshot } from './dto/audit-response.dto'
 
 const safeAuditKeys: Readonly<Record<string, readonly string[]>> = {
-  account: ['status', 'version', 'adminLevel', 'adminCenterId'],
+  account: ['status', 'version', 'adminLevel', 'adminCenterId', 'mustChangePassword', 'failedLoginCount', 'locked'],
   center: ['status', 'version', 'adminLevel', 'adminCenterId'],
   center_membership: ['centerId', 'duty', 'source', 'endedAt', 'version'],
   person: ['status', 'version', 'centerId', 'duty', 'source', 'endedAt', 'adminLevel', 'adminCenterId', 'publicConsent', 'deleted', 'physicallyDeleted'],
