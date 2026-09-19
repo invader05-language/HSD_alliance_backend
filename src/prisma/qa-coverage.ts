@@ -42,6 +42,7 @@ export const QA_COVERAGE_MANIFEST = {
   HelpModule: fixture('help-qa-getting-started', 'published QA help document and revision'),
   PublicTimelineModule: behavior('public-timeline', 'mixed activity, news, and notice records are available to the public timeline projection'),
   NotificationsModule: behavior('notifications', 'member notification persistence and unread/read state are available to authenticated members'),
+  PasswordRecoveryModule: behavior('password-recovery-schema', 'password recovery request and rate-limit tables are available for the public and owner workflows'),
   HealthModule: behavior('application-health', 'verified by application health tests; no meaningless row is seeded'),
 } as const satisfies Record<string, QaCoverageEntry>
 
@@ -87,6 +88,17 @@ async function executeProbe(
       return {
         passed: row?.database === 'hsd_test' && Number(row.migrationCount) > 0,
         evidence: `database=${row?.database ?? 'missing'},migrations=${row ? String(row.migrationCount) : '0'}`,
+      }
+    }
+    case 'behavior:password-recovery-schema': {
+      const rows = await prisma.$queryRawUnsafe<Array<{ requests: string; limits: string }>>(`
+        SELECT to_regclass('public.password_recovery_requests')::text AS requests,
+          to_regclass('public.password_recovery_rate_limits')::text AS limits
+      `)
+      const row = rows[0]
+      return {
+        passed: Boolean(row?.requests && row?.limits),
+        evidence: `requests=${row?.requests ?? 'missing'},limits=${row?.limits ?? 'missing'}`,
       }
     }
     case 'fixture:account-qa-owner':

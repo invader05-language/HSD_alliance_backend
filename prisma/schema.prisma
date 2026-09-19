@@ -18,6 +18,12 @@ enum AccountStatus {
   DISABLED
 }
 
+enum PasswordRecoveryRequestStatus {
+  PENDING
+  COMPLETED
+  REJECTED
+}
+
 enum AdminLevel {
   MEMBER
   ADMIN
@@ -183,42 +189,75 @@ model Center {
 }
 
 model Account {
-  id                             String                               @id @default(uuid()) @db.Uuid
-  username                       String                               @unique
-  passwordHash                   String                               @map("password_hash")
-  status                         AccountStatus                        @default(ENABLED)
-  adminLevel                     AdminLevel                           @default(MEMBER) @map("admin_level")
-  adminCenterId                  String?                              @map("admin_center_id") @db.Uuid
-  mustChangePassword             Boolean                              @default(true) @map("must_change_password")
-  failedLoginCount               Int                                  @default(0) @map("failed_login_count")
-  lockedUntil                    DateTime?                            @map("locked_until")
-  lastLoginAt                    DateTime?                            @map("last_login_at")
-  version                        Int                                  @default(1)
-  personId                       String                               @unique @map("person_id") @db.Uuid
-  person                         Person                               @relation(fields: [personId], references: [id], onDelete: Restrict)
-  adminCenter                    Center?                              @relation("AdminCenter", fields: [adminCenterId], references: [id], onDelete: Restrict)
+  id                             String                                 @id @default(uuid()) @db.Uuid
+  username                       String                                 @unique
+  passwordHash                   String                                 @map("password_hash")
+  status                         AccountStatus                          @default(ENABLED)
+  adminLevel                     AdminLevel                             @default(MEMBER) @map("admin_level")
+  adminCenterId                  String?                                @map("admin_center_id") @db.Uuid
+  mustChangePassword             Boolean                                @default(true) @map("must_change_password")
+  failedLoginCount               Int                                    @default(0) @map("failed_login_count")
+  lockedUntil                    DateTime?                              @map("locked_until")
+  lastLoginAt                    DateTime?                              @map("last_login_at")
+  version                        Int                                    @default(1)
+  personId                       String                                 @unique @map("person_id") @db.Uuid
+  person                         Person                                 @relation(fields: [personId], references: [id], onDelete: Restrict)
+  adminCenter                    Center?                                @relation("AdminCenter", fields: [adminCenterId], references: [id], onDelete: Restrict)
   sessions                       Session[]
+  passwordRecoveryTargets        PasswordRecoveryRequest[]              @relation("PasswordRecoveryTarget")
+  passwordRecoveryResolutions    PasswordRecoveryRequest[]              @relation("PasswordRecoveryResolver")
   notifications                  MemberNotification[]
   responsibleRecruitmentBatches  RecruitmentBatchResponsibleAccount[]
-  uploads                        Upload[]                             @relation("UploadCreatedBy")
-  createdProjects                Project[]                            @relation("ProjectCreatedBy")
-  createdActivities              Activity[]                           @relation("ActivityCreatedBy")
-  createdGalleries               Gallery[]                            @relation("GalleryCreatedBy")
-  createdGalleryRevisions        GalleryRevision[]                    @relation("GalleryRevisionCreatedBy")
-  createdResources               Resource[]                           @relation("ResourceCreatedBy")
+  uploads                        Upload[]                               @relation("UploadCreatedBy")
+  createdProjects                Project[]                              @relation("ProjectCreatedBy")
+  createdActivities              Activity[]                             @relation("ActivityCreatedBy")
+  createdGalleries               Gallery[]                              @relation("GalleryCreatedBy")
+  createdGalleryRevisions        GalleryRevision[]                      @relation("GalleryRevisionCreatedBy")
+  createdResources               Resource[]                             @relation("ResourceCreatedBy")
   activityRegistrations          ActivityRegistration[]
-  createdRegistrationTemplates   ActivityRegistrationTemplate[] @relation("RegistrationTemplateCreatedBy")
+  createdRegistrationTemplates   ActivityRegistrationTemplate[]         @relation("RegistrationTemplateCreatedBy")
   publishedRegistrationTemplates ActivityRegistrationTemplateRevision[] @relation("RegistrationTemplatePublishedBy")
-  reviewedHonors                 Honor[]                              @relation("HonorReviewedBy")
-  deletedHonors                  Honor[]                              @relation("HonorDeletedBy")
-  createdHelpDocuments           HelpDocument[]                       @relation("HelpDocumentCreatedBy")
-  createdHelpRevisions           HelpRevision[]                       @relation("HelpRevisionCreatedBy")
-  appointedOrganizationPositions OrganizationPosition[]               @relation("OrganizationPositionAppointedBy")
-  revokedOrganizationPositions   OrganizationPosition[]               @relation("OrganizationPositionRevokedBy")
-  createdAt                      DateTime                             @default(now()) @map("created_at")
-  updatedAt                      DateTime                             @updatedAt @map("updated_at")
+  reviewedHonors                 Honor[]                                @relation("HonorReviewedBy")
+  deletedHonors                  Honor[]                                @relation("HonorDeletedBy")
+  createdHelpDocuments           HelpDocument[]                         @relation("HelpDocumentCreatedBy")
+  createdHelpRevisions           HelpRevision[]                         @relation("HelpRevisionCreatedBy")
+  appointedOrganizationPositions OrganizationPosition[]                 @relation("OrganizationPositionAppointedBy")
+  revokedOrganizationPositions   OrganizationPosition[]                 @relation("OrganizationPositionRevokedBy")
+  createdAt                      DateTime                               @default(now()) @map("created_at")
+  updatedAt                      DateTime                               @updatedAt @map("updated_at")
 
   @@map("accounts")
+}
+
+model PasswordRecoveryRequest {
+  id                  String                        @id @default(uuid()) @db.Uuid
+  targetAccountId     String                        @map("target_account_id") @db.Uuid
+  targetAccount       Account                       @relation("PasswordRecoveryTarget", fields: [targetAccountId], references: [id], onDelete: Restrict)
+  status              PasswordRecoveryRequestStatus @default(PENDING)
+  version             Int                           @default(1)
+  requestedAt         DateTime                      @default(now()) @map("requested_at") @db.Timestamptz(3)
+  lastRequestedAt     DateTime                      @default(now()) @map("last_requested_at") @db.Timestamptz(3)
+  resolvedAt          DateTime?                     @map("resolved_at") @db.Timestamptz(3)
+  resolvedByAccountId String?                       @map("resolved_by_account_id") @db.Uuid
+  resolvedByAccount   Account?                      @relation("PasswordRecoveryResolver", fields: [resolvedByAccountId], references: [id], onDelete: SetNull)
+  resolutionReason    String?                       @map("resolution_reason")
+  requestIpHash       String                        @map("request_ip_hash")
+  createdAt           DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, lastRequestedAt])
+  @@map("password_recovery_requests")
+}
+
+model PasswordRecoveryRateLimit {
+  id              String   @id @default(uuid()) @db.Uuid
+  ipHash          String   @map("ip_hash")
+  windowStartedAt DateTime @map("window_started_at") @db.Timestamptz(3)
+  attemptCount    Int      @default(0) @map("attempt_count")
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([ipHash, windowStartedAt])
+  @@map("password_recovery_rate_limits")
 }
 
 model Session {
@@ -403,58 +442,58 @@ model RecruitmentApplication {
 }
 
 model RecruitmentInterviewSlot {
-  id                 String                           @id @default(uuid()) @db.Uuid
-  publicToken        String                           @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex')")) @map("public_token")
-  batchId            String                           @map("batch_id") @db.Uuid
-  startAt            DateTime                         @map("start_at") @db.Timestamptz(3)
-  endAt              DateTime                         @map("end_at") @db.Timestamptz(3)
-  capacity           Int?
-  status             RecruitmentInterviewSlotStatus  @default(ACTIVE)
-  version            Int                              @default(1)
-  replacementSlotId  String?                          @map("replacement_slot_id") @db.Uuid
-  retiredAt          DateTime?                        @map("retired_at") @db.Timestamptz(3)
-  createdAt          DateTime                         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime                         @updatedAt @map("updated_at") @db.Timestamptz(3)
-  batch              RecruitmentBatch                 @relation(fields: [batchId], references: [id], onDelete: Restrict)
-  replacementSlot    RecruitmentInterviewSlot?       @relation("InterviewSlotReplacement", fields: [replacementSlotId], references: [id], onDelete: Restrict)
-  replacedSlots      RecruitmentInterviewSlot[]       @relation("InterviewSlotReplacement")
-  selections         RecruitmentInterviewSelection[]
+  id                String                          @id @default(uuid()) @db.Uuid
+  publicToken       String                          @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex')")) @map("public_token")
+  batchId           String                          @map("batch_id") @db.Uuid
+  startAt           DateTime                        @map("start_at") @db.Timestamptz(3)
+  endAt             DateTime                        @map("end_at") @db.Timestamptz(3)
+  capacity          Int?
+  status            RecruitmentInterviewSlotStatus  @default(ACTIVE)
+  version           Int                             @default(1)
+  replacementSlotId String?                         @map("replacement_slot_id") @db.Uuid
+  retiredAt         DateTime?                       @map("retired_at") @db.Timestamptz(3)
+  createdAt         DateTime                        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  batch             RecruitmentBatch                @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  replacementSlot   RecruitmentInterviewSlot?       @relation("InterviewSlotReplacement", fields: [replacementSlotId], references: [id], onDelete: Restrict)
+  replacedSlots     RecruitmentInterviewSlot[]      @relation("InterviewSlotReplacement")
+  selections        RecruitmentInterviewSelection[]
 
   @@index([batchId, status, startAt])
   @@map("recruitment_interview_slots")
 }
 
 model RecruitmentInterviewSelection {
-  applicationId         String                              @id @map("application_id") @db.Uuid
-  slotId                String                              @map("slot_id") @db.Uuid
-  status                RecruitmentInterviewSelectionStatus @default(CONFIRMED)
-  slotVersionAtSelection Int                                @map("slot_version_at_selection")
-  startAtSnapshot       DateTime                            @map("start_at_snapshot") @db.Timestamptz(3)
-  endAtSnapshot         DateTime                            @map("end_at_snapshot") @db.Timestamptz(3)
-  timezoneSnapshot      String                              @default("Asia/Shanghai") @map("timezone_snapshot")
-  selectedAt            DateTime                            @default(now()) @map("selected_at") @db.Timestamptz(3)
-  invalidatedAt         DateTime?                           @map("invalidated_at") @db.Timestamptz(3)
-  invalidationReason    String?                             @map("invalidation_reason")
-  version               Int                                 @default(1)
-  application           RecruitmentApplication              @relation(fields: [applicationId], references: [id], onDelete: Restrict)
-  slot                  RecruitmentInterviewSlot            @relation(fields: [slotId], references: [id], onDelete: Restrict)
+  applicationId          String                              @id @map("application_id") @db.Uuid
+  slotId                 String                              @map("slot_id") @db.Uuid
+  status                 RecruitmentInterviewSelectionStatus @default(CONFIRMED)
+  slotVersionAtSelection Int                                 @map("slot_version_at_selection")
+  startAtSnapshot        DateTime                            @map("start_at_snapshot") @db.Timestamptz(3)
+  endAtSnapshot          DateTime                            @map("end_at_snapshot") @db.Timestamptz(3)
+  timezoneSnapshot       String                              @default("Asia/Shanghai") @map("timezone_snapshot")
+  selectedAt             DateTime                            @default(now()) @map("selected_at") @db.Timestamptz(3)
+  invalidatedAt          DateTime?                           @map("invalidated_at") @db.Timestamptz(3)
+  invalidationReason     String?                             @map("invalidation_reason")
+  version                Int                                 @default(1)
+  application            RecruitmentApplication              @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  slot                   RecruitmentInterviewSlot            @relation(fields: [slotId], references: [id], onDelete: Restrict)
 
   @@index([slotId, status])
   @@map("recruitment_interview_selections")
 }
 
 model MemberNotification {
-  id                 String   @id @default(uuid()) @db.Uuid
-  recipientAccountId String   @map("recipient_account_id") @db.Uuid
+  id                 String    @id @default(uuid()) @db.Uuid
+  recipientAccountId String    @map("recipient_account_id") @db.Uuid
   type               String
   title              String
   body               String
-  actionPath         String?  @map("action_path")
+  actionPath         String?   @map("action_path")
   metadata           Json?
-  dedupeKey          String   @unique @map("dedupe_key")
+  dedupeKey          String    @unique @map("dedupe_key")
   readAt             DateTime? @map("read_at") @db.Timestamptz(3)
-  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  recipientAccount   Account  @relation(fields: [recipientAccountId], references: [id], onDelete: Restrict)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  recipientAccount   Account   @relation(fields: [recipientAccountId], references: [id], onDelete: Restrict)
 
   @@index([recipientAccountId, readAt, createdAt])
   @@map("member_notifications")
@@ -728,29 +767,29 @@ enum HonorDatePrecision {
 }
 
 model Honor {
-  id                  String      @id @default(uuid()) @db.Uuid
-  publicId            String      @unique @map("public_id")
-  personId            String      @map("person_id") @db.Uuid
-  centerId            String      @map("center_id") @db.Uuid
-  title               String
-  type                String
-  description         String
-  awardedAt           DateTime    @map("awarded_at") @db.Date
+  id                   String             @id @default(uuid()) @db.Uuid
+  publicId             String             @unique @map("public_id")
+  personId             String             @map("person_id") @db.Uuid
+  centerId             String             @map("center_id") @db.Uuid
+  title                String
+  type                 String
+  description          String
+  awardedAt            DateTime           @map("awarded_at") @db.Date
   awardedDatePrecision HonorDatePrecision @default(DAY) @map("awarded_date_precision")
-  proofReference      String      @map("proof_reference")
-  publicConsent       Boolean     @default(false) @map("public_consent")
-  status              HonorStatus @default(PENDING)
-  version             Int         @default(1)
-  deletedAt           DateTime?   @map("deleted_at") @db.Timestamptz(3)
-  deletedByAccountId  String?     @map("deleted_by_account_id") @db.Uuid
-  reviewedByAccountId String?     @map("reviewed_by_account_id") @db.Uuid
-  reviewedAt          DateTime?   @map("reviewed_at") @db.Timestamptz(3)
-  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
-  person              Person      @relation(fields: [personId], references: [id], onDelete: Restrict)
-  center              Center      @relation(fields: [centerId], references: [id], onDelete: Restrict)
-  reviewedBy          Account?    @relation("HonorReviewedBy", fields: [reviewedByAccountId], references: [id], onDelete: Restrict)
-  deletedBy           Account?    @relation("HonorDeletedBy", fields: [deletedByAccountId], references: [id], onDelete: Restrict)
+  proofReference       String             @map("proof_reference")
+  publicConsent        Boolean            @default(false) @map("public_consent")
+  status               HonorStatus        @default(PENDING)
+  version              Int                @default(1)
+  deletedAt            DateTime?          @map("deleted_at") @db.Timestamptz(3)
+  deletedByAccountId   String?            @map("deleted_by_account_id") @db.Uuid
+  reviewedByAccountId  String?            @map("reviewed_by_account_id") @db.Uuid
+  reviewedAt           DateTime?          @map("reviewed_at") @db.Timestamptz(3)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  person               Person             @relation(fields: [personId], references: [id], onDelete: Restrict)
+  center               Center             @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  reviewedBy           Account?           @relation("HonorReviewedBy", fields: [reviewedByAccountId], references: [id], onDelete: Restrict)
+  deletedBy            Account?           @relation("HonorDeletedBy", fields: [deletedByAccountId], references: [id], onDelete: Restrict)
 
   @@index([personId, status, publicConsent, awardedAt])
   @@index([centerId, status, createdAt])
@@ -1057,25 +1096,25 @@ model MediaAttachment {
 }
 
 model Project {
-  id                  String            @id @default(uuid()) @db.Uuid
-  centerId            String            @map("center_id") @db.Uuid
-  slug                String            @unique
-  displayOrder        Int?              @map("display_order")
-  status              PublicationStatus @default(DRAFT)
-  version             Int               @default(1)
-  workingRevisionId   String?           @unique @map("working_revision_id") @db.Uuid
-  publishedRevisionId String?           @unique @map("published_revision_id") @db.Uuid
-  createdByAccountId  String            @map("created_by_account_id") @db.Uuid
-  publishedAt         DateTime?         @map("published_at") @db.Timestamptz(3)
-  offlineAt           DateTime?         @map("offline_at") @db.Timestamptz(3)
-  offlineReason       String?           @map("offline_reason")
-  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
-  center              Center            @relation(fields: [centerId], references: [id], onDelete: Restrict)
-  createdBy           Account           @relation("ProjectCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
-  revisions           ProjectRevision[] @relation("ProjectRevisions")
-  workingRevision     ProjectRevision?  @relation("ProjectWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
-  publishedRevision   ProjectRevision?  @relation("ProjectPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+  id                    String                 @id @default(uuid()) @db.Uuid
+  centerId              String                 @map("center_id") @db.Uuid
+  slug                  String                 @unique
+  displayOrder          Int?                   @map("display_order")
+  status                PublicationStatus      @default(DRAFT)
+  version               Int                    @default(1)
+  workingRevisionId     String?                @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId   String?                @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId    String                 @map("created_by_account_id") @db.Uuid
+  publishedAt           DateTime?              @map("published_at") @db.Timestamptz(3)
+  offlineAt             DateTime?              @map("offline_at") @db.Timestamptz(3)
+  offlineReason         String?                @map("offline_reason")
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center                Center                 @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  createdBy             Account                @relation("ProjectCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  revisions             ProjectRevision[]      @relation("ProjectRevisions")
+  workingRevision       ProjectRevision?       @relation("ProjectWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision     ProjectRevision?       @relation("ProjectPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
   organizationPositions OrganizationPosition[]
 
   @@unique([displayOrder])
@@ -1296,29 +1335,29 @@ model ResourceVersion {
 }
 
 model Activity {
-  id                  String                 @id @default(uuid()) @db.Uuid
-  centerId            String                 @map("center_id") @db.Uuid
-  slug                String                 @unique
-  status              PublicationStatus      @default(DRAFT)
-  version             Int                    @default(1)
-  registrationOpen    Boolean                @default(false) @map("registration_open")
-  registrationOverride Boolean               @default(false) @map("registration_override")
-  registrationTemplateRevisionId String?     @map("registration_template_revision_id") @db.Uuid
-  workingRevisionId   String?                @unique @map("working_revision_id") @db.Uuid
-  publishedRevisionId String?                @unique @map("published_revision_id") @db.Uuid
-  createdByAccountId  String                 @map("created_by_account_id") @db.Uuid
-  publishedAt         DateTime?              @map("published_at") @db.Timestamptz(3)
-  offlineAt           DateTime?              @map("offline_at") @db.Timestamptz(3)
-  offlineReason       String?                @map("offline_reason")
-  createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
-  center              Center                 @relation(fields: [centerId], references: [id], onDelete: Restrict)
-  createdBy           Account                @relation("ActivityCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
-  revisions           ActivityRevision[]     @relation("ActivityRevisions")
-  workingRevision     ActivityRevision?      @relation("ActivityWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
-  publishedRevision   ActivityRevision?      @relation("ActivityPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
-  registrations       ActivityRegistration[]
-  registrationTemplateRevision ActivityRegistrationTemplateRevision? @relation("ActivityRegistrationTemplateRevision", fields: [registrationTemplateRevisionId], references: [id], onDelete: Restrict)
+  id                             String                                @id @default(uuid()) @db.Uuid
+  centerId                       String                                @map("center_id") @db.Uuid
+  slug                           String                                @unique
+  status                         PublicationStatus                     @default(DRAFT)
+  version                        Int                                   @default(1)
+  registrationOpen               Boolean                               @default(false) @map("registration_open")
+  registrationOverride           Boolean                               @default(false) @map("registration_override")
+  registrationTemplateRevisionId String?                               @map("registration_template_revision_id") @db.Uuid
+  workingRevisionId              String?                               @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId            String?                               @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId             String                                @map("created_by_account_id") @db.Uuid
+  publishedAt                    DateTime?                             @map("published_at") @db.Timestamptz(3)
+  offlineAt                      DateTime?                             @map("offline_at") @db.Timestamptz(3)
+  offlineReason                  String?                               @map("offline_reason")
+  createdAt                      DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                      DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  center                         Center                                @relation(fields: [centerId], references: [id], onDelete: Restrict)
+  createdBy                      Account                               @relation("ActivityCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  revisions                      ActivityRevision[]                    @relation("ActivityRevisions")
+  workingRevision                ActivityRevision?                     @relation("ActivityWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision              ActivityRevision?                     @relation("ActivityPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+  registrations                  ActivityRegistration[]
+  registrationTemplateRevision   ActivityRegistrationTemplateRevision? @relation("ActivityRegistrationTemplateRevision", fields: [registrationTemplateRevisionId], references: [id], onDelete: Restrict)
 
   @@index([centerId, status, publishedAt])
   @@map("activities")
@@ -1365,23 +1404,23 @@ model ActivityPublishedMediaReference {
 }
 
 model ActivityRegistration {
-  id                 String                     @id @default(uuid()) @db.Uuid
-  activityId         String                     @map("activity_id") @db.Uuid
-  accountId          String                     @map("account_id") @db.Uuid
-  templateRevisionId String                     @map("template_revision_id") @db.Uuid
-  answers            Json                       @default("{}")
-  memberNameSnapshot String                     @map("member_name_snapshot")
-  studentIdSnapshot String                      @map("student_id_snapshot")
-  status             ActivityRegistrationStatus @default(REGISTERED)
-  version            Int                        @default(1)
-  decisionReason     String?                    @map("decision_reason")
-  decidedByAccountId String?                    @map("decided_by_account_id") @db.Uuid
-  decidedAt          DateTime?                  @map("decided_at") @db.Timestamptz(3)
-  cancelledAt        DateTime?                  @map("cancelled_at") @db.Timestamptz(3)
-  createdAt          DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
-  activity           Activity                   @relation(fields: [activityId], references: [id], onDelete: Restrict)
-  account            Account                    @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  id                 String                               @id @default(uuid()) @db.Uuid
+  activityId         String                               @map("activity_id") @db.Uuid
+  accountId          String                               @map("account_id") @db.Uuid
+  templateRevisionId String                               @map("template_revision_id") @db.Uuid
+  answers            Json                                 @default("{}")
+  memberNameSnapshot String                               @map("member_name_snapshot")
+  studentIdSnapshot  String                               @map("student_id_snapshot")
+  status             ActivityRegistrationStatus           @default(REGISTERED)
+  version            Int                                  @default(1)
+  decisionReason     String?                              @map("decision_reason")
+  decidedByAccountId String?                              @map("decided_by_account_id") @db.Uuid
+  decidedAt          DateTime?                            @map("decided_at") @db.Timestamptz(3)
+  cancelledAt        DateTime?                            @map("cancelled_at") @db.Timestamptz(3)
+  createdAt          DateTime                             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  activity           Activity                             @relation(fields: [activityId], references: [id], onDelete: Restrict)
+  account            Account                              @relation(fields: [accountId], references: [id], onDelete: Restrict)
   templateRevision   ActivityRegistrationTemplateRevision @relation("ActivityRegistrationAnswers", fields: [templateRevisionId], references: [id], onDelete: Restrict)
 
   @@unique([activityId, accountId])
@@ -1391,36 +1430,36 @@ model ActivityRegistration {
 }
 
 model ActivityRegistrationTemplate {
-  id                String                               @id @default(uuid()) @db.Uuid
-  key               String                               @unique @default("global")
-  version           Int                                  @default(1)
-  workingRevisionId String?                              @unique @map("working_revision_id") @db.Uuid
-  publishedRevisionId String?                            @unique @map("published_revision_id") @db.Uuid
-  createdByAccountId String?                             @map("created_by_account_id") @db.Uuid
-  createdAt         DateTime                             @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime                             @updatedAt @map("updated_at") @db.Timestamptz(3)
-  createdBy         Account?                             @relation("RegistrationTemplateCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
-  revisions         ActivityRegistrationTemplateRevision[] @relation("RegistrationTemplateRevisions")
-  workingRevision   ActivityRegistrationTemplateRevision? @relation("RegistrationTemplateWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
-  publishedRevision ActivityRegistrationTemplateRevision? @relation("RegistrationTemplatePublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+  id                  String                                 @id @default(uuid()) @db.Uuid
+  key                 String                                 @unique @default("global")
+  version             Int                                    @default(1)
+  workingRevisionId   String?                                @unique @map("working_revision_id") @db.Uuid
+  publishedRevisionId String?                                @unique @map("published_revision_id") @db.Uuid
+  createdByAccountId  String?                                @map("created_by_account_id") @db.Uuid
+  createdAt           DateTime                               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime                               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy           Account?                               @relation("RegistrationTemplateCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  revisions           ActivityRegistrationTemplateRevision[] @relation("RegistrationTemplateRevisions")
+  workingRevision     ActivityRegistrationTemplateRevision?  @relation("RegistrationTemplateWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: Restrict)
+  publishedRevision   ActivityRegistrationTemplateRevision?  @relation("RegistrationTemplatePublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
 
   @@map("activity_registration_templates")
 }
 
 model ActivityRegistrationTemplateRevision {
-  id             String                         @id @default(uuid()) @db.Uuid
-  templateId     String                         @map("template_id") @db.Uuid
-  revisionNumber Int                            @map("revision_number")
-  fields         Json                           @default("[]")
-  createdByAccountId String?                    @map("created_by_account_id") @db.Uuid
-  publishedAt    DateTime?                      @map("published_at") @db.Timestamptz(3)
-  createdAt      DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
-  template       ActivityRegistrationTemplate  @relation("RegistrationTemplateRevisions", fields: [templateId], references: [id], onDelete: Restrict)
-  workingFor     ActivityRegistrationTemplate? @relation("RegistrationTemplateWorkingRevision")
-  publishedFor   ActivityRegistrationTemplate? @relation("RegistrationTemplatePublishedRevision")
-  createdBy      Account?                       @relation("RegistrationTemplatePublishedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
-  activities     Activity[]                     @relation("ActivityRegistrationTemplateRevision")
-  registrations  ActivityRegistration[]        @relation("ActivityRegistrationAnswers")
+  id                 String                        @id @default(uuid()) @db.Uuid
+  templateId         String                        @map("template_id") @db.Uuid
+  revisionNumber     Int                           @map("revision_number")
+  fields             Json                          @default("[]")
+  createdByAccountId String?                       @map("created_by_account_id") @db.Uuid
+  publishedAt        DateTime?                     @map("published_at") @db.Timestamptz(3)
+  createdAt          DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
+  template           ActivityRegistrationTemplate  @relation("RegistrationTemplateRevisions", fields: [templateId], references: [id], onDelete: Restrict)
+  workingFor         ActivityRegistrationTemplate? @relation("RegistrationTemplateWorkingRevision")
+  publishedFor       ActivityRegistrationTemplate? @relation("RegistrationTemplatePublishedRevision")
+  createdBy          Account?                      @relation("RegistrationTemplatePublishedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  activities         Activity[]                    @relation("ActivityRegistrationTemplateRevision")
+  registrations      ActivityRegistration[]        @relation("ActivityRegistrationAnswers")
 
   @@unique([templateId, revisionNumber])
   @@index([templateId, createdAt])

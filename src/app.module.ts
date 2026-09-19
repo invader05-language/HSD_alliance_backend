@@ -28,6 +28,7 @@ import { AuditAdminModule } from './audit/audit-admin.module'
 import { HelpModule } from './help/help.module'
 import { PublicTimelineModule } from './timeline/public-timeline.module'
 import { NotificationsModule } from './notifications/notifications.module'
+import { PasswordRecoveryModule } from './password-recovery/password-recovery.module'
 
 @Module({
   imports: [
@@ -62,6 +63,7 @@ import { NotificationsModule } from './notifications/notifications.module'
     HelpModule,
     PublicTimelineModule,
     NotificationsModule,
+    PasswordRecoveryModule,
     HealthModule,
   ],
 })

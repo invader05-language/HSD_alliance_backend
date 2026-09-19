@@ -37,11 +37,22 @@ import { PublicHomepageStatsResponseDto } from './homepage/dto/homepage-stats-re
 import { PUBLIC_TIMELINE_RESPONSE_MODELS } from './timeline/dto/public-timeline.dto'
 import { assertProductionTransportSecurity } from './common/security/production-transport-security'
 import { MemberNotificationDto, MemberNotificationListDto, NotificationActionResponseDto, NotificationUnreadCountDto } from './notifications/dto/notification-response.dto'
+import {
+  PasswordRecoveryAcceptedResponseDto,
+  PasswordRecoveryPendingCountResponseDto,
+  PasswordRecoveryRequestListResponseDto,
+  PasswordRecoveryRequestResponseDto,
+  PasswordRecoveryResetResponseDto,
+  PasswordRecoveryRejectResponseDto,
+} from './password-recovery/dto/password-recovery-response.dto'
 
 export async function createApp(): Promise<NestFastifyApplication> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter(),
+    // Production is served behind the local Nginx reverse proxy. Trust only
+    // loopback proxy hops so request.ip can use the forwarded client address
+    // without allowing arbitrary public clients to spoof X-Forwarded-For.
+    new FastifyAdapter({ trustProxy: ['127.0.0.1', '::1'] }),
     {
       logger:
         process.env.NODE_ENV === 'test'
@@ -134,6 +145,12 @@ export async function createApp(): Promise<NestFastifyApplication> {
       MemberNotificationListDto,
       NotificationUnreadCountDto,
       NotificationActionResponseDto,
+      PasswordRecoveryAcceptedResponseDto,
+      PasswordRecoveryPendingCountResponseDto,
+      PasswordRecoveryRequestListResponseDto,
+      PasswordRecoveryRequestResponseDto,
+      PasswordRecoveryResetResponseDto,
+      PasswordRecoveryRejectResponseDto,
     ],
   })
   configurePhaseOneOpenApiContract(document)
@@ -154,6 +171,8 @@ function closeSafeLifecycleSnapshotSchema(document: OpenAPIObject): void {
 }
 
 const mutatingPhaseOnePaths = new Set([
+  'POST /api/v1/admin/password-recovery-requests/{requestId}/reset-to-initial-password',
+  'POST /api/v1/admin/password-recovery-requests/{requestId}/reject',
   'POST /api/v1/auth/change-password',
   'POST /api/v1/auth/logout',
   'POST /api/v1/auth/logout-all',
@@ -186,6 +205,9 @@ const mutatingPhaseOnePaths = new Set([
 ])
 
 const securedPhaseOnePaths = new Set([
+  'GET /api/v1/admin/password-recovery-requests',
+  'GET /api/v1/admin/password-recovery-requests/pending-count',
+  'GET /api/v1/admin/password-recovery-requests/{requestId}',
   'GET /api/v1/auth/session',
   ...mutatingPhaseOnePaths,
   'GET /api/v1/members/me',
@@ -202,6 +224,12 @@ const securedPhaseOnePaths = new Set([
 ])
 
 const successfulPhaseOneResponses = new Map<string, { status: string; schema: string }>([
+  ['POST /api/v1/auth/password-recovery-requests', { status: '202', schema: 'PasswordRecoveryAcceptedResponseDto' }],
+  ['GET /api/v1/admin/password-recovery-requests', { status: '200', schema: 'PasswordRecoveryRequestListResponseDto' }],
+  ['GET /api/v1/admin/password-recovery-requests/pending-count', { status: '200', schema: 'PasswordRecoveryPendingCountResponseDto' }],
+  ['GET /api/v1/admin/password-recovery-requests/{requestId}', { status: '200', schema: 'PasswordRecoveryRequestResponseDto' }],
+  ['POST /api/v1/admin/password-recovery-requests/{requestId}/reset-to-initial-password', { status: '200', schema: 'PasswordRecoveryResetResponseDto' }],
+  ['POST /api/v1/admin/password-recovery-requests/{requestId}/reject', { status: '200', schema: 'PasswordRecoveryRejectResponseDto' }],
   ['GET /api/v1/health/live', { status: '200', schema: 'HealthLiveResponseDto' }],
   ['GET /api/v1/health/ready', { status: '200', schema: 'HealthReadyResponseDto' }],
   ['POST /api/v1/auth/login', { status: '201', schema: 'AuthSessionResponseDto' }],
@@ -237,6 +265,20 @@ const successfulPhaseOneResponses = new Map<string, { status: string; schema: st
 ])
 
 export function configurePhaseOneOpenApiContract(document: OpenAPIObject): void {
+  for (const schemaName of [
+    'PasswordRecoveryAcceptedResponseDto',
+    'PasswordRecoveryPendingCountResponseDto',
+    'PasswordRecoveryTargetSummaryDto',
+    'PasswordRecoveryRequestResponseDto',
+    'PasswordRecoveryRequestListResponseDto',
+    'PasswordRecoveryResetResponseDto',
+    'PasswordRecoveryRejectResponseDto',
+  ]) {
+    const schema = document.components?.schemas?.[schemaName]
+    if (schema && typeof schema === 'object' && !('$ref' in schema)) {
+      (schema as { additionalProperties?: boolean }).additionalProperties = false
+    }
+  }
   document.components ??= {}
   document.components.schemas ??= {}
   document.components.responses ??= {}
