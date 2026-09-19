@@ -40,6 +40,11 @@ function requiredArgument(name: string): string {
   return value
 }
 
+function maskIdentifier(value: string): string {
+  if (value.length <= 4) return '****'
+  return `${value.slice(0, 3)}****${value.slice(-2)}`
+}
+
 function accountSelection(account?: string): Prisma.AccountWhereInput {
   return account ? { OR: [{ username: account }, { person: { studentId: account } }] } : { person: { name: EXPECTED_NAME } }
 }
@@ -96,7 +101,7 @@ function safePlanOutput(plan: AccountPasswordRecoveryPlan, snapshot: AccountPass
     database: snapshot.database,
     mode,
     status: plan.status,
-    target: { account: plan.targetUsername, name: plan.targetName, studentId: plan.targetStudentId, accountId: `${plan.targetAccountId.slice(0, 8)}…` },
+    target: { account: plan.targetUsername, name: plan.targetName, studentId: maskIdentifier(plan.targetStudentId), accountId: `${plan.targetAccountId.slice(0, 8)}…` },
     activeSessionCount: plan.activeSessionCount,
     expectedVersion: plan.expectedVersion,
     snapshotSha: plan.snapshotSha,
@@ -161,7 +166,7 @@ async function main(): Promise<void> {
     if (!account) {
       if (mode === 'apply') throw new Error('--account is required for --apply')
       const candidate = await readCandidate(db, undefined)
-      console.log(JSON.stringify({ database, mode, candidate: { account: candidate.username, studentId: candidate.person.studentId, name: candidate.person.name, status: candidate.status, accountId: `${candidate.id.slice(0, 8)}…` } }, null, 2))
+      console.log(JSON.stringify({ database, mode, candidate: { account: candidate.username, studentId: maskIdentifier(candidate.person.studentId), name: candidate.person.name, status: candidate.status, accountId: `${candidate.id.slice(0, 8)}…` } }, null, 2))
       return
     }
     const snapshot = await readSnapshot(db, account, actorUsername)
