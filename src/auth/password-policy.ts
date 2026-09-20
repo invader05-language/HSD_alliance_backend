@@ -1,6 +1,6 @@
 import { DomainError } from '../common/errors/domain-error'
 
-export const MIN_PASSWORD_LENGTH = 15
+export const MIN_PASSWORD_LENGTH = 6
 export const MAX_PASSWORD_LENGTH = 128
 export const INITIAL_PASSWORD = 'hsd1314'
 
@@ -24,7 +24,7 @@ export function assertPasswordPolicy(password: unknown): asserts password is str
   }
   const length = Array.from(password).length
   if (length < MIN_PASSWORD_LENGTH || length > MAX_PASSWORD_LENGTH) {
-    throw new DomainError('PASSWORD_POLICY_VIOLATION', 'password policy violation: password must be between 15 and 128 characters', 422)
+    throw new DomainError('PASSWORD_POLICY_VIOLATION', `password policy violation: password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters`, 422)
   }
   if (COMMON_PASSWORDS.has(password.toLocaleLowerCase()) || isRepeatedCharacter(password)) {
     throw new DomainError('PASSWORD_POLICY_VIOLATION', 'password policy violation: password is too common or predictable', 422)

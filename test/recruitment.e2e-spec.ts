@@ -314,6 +314,24 @@ describe('recruitment batch administration', () => {
         },
       },
     })
+    const mediaSlot = await prisma.recruitmentInterviewSlot.create({
+      data: {
+        batchId: batch.id,
+        startAt: new Date('2026-09-20T01:00:00.000Z'),
+        endAt: new Date('2026-09-20T01:30:00.000Z'),
+        capacity: null,
+      },
+    })
+    await prisma.recruitmentInterviewSelection.create({
+      data: {
+        applicationId: mediaApplication.id,
+        slotId: mediaSlot.id,
+        status: 'CONFIRMED',
+        slotVersionAtSelection: mediaSlot.version,
+        startAtSnapshot: mediaSlot.startAt,
+        endAtSnapshot: mediaSlot.endAt,
+      },
+    })
     const planningApplication = await prisma.recruitmentApplication.create({
       data: {
         batchId: batch.id,
@@ -340,6 +358,26 @@ describe('recruitment batch administration', () => {
         },
       },
     })
+    const planningSlot = await prisma.recruitmentInterviewSlot.create({
+      data: {
+        batchId: batch.id,
+        startAt: new Date('2026-09-21T02:00:00.000Z'),
+        endAt: new Date('2026-09-21T02:45:00.000Z'),
+        capacity: null,
+      },
+    })
+    await prisma.recruitmentInterviewSelection.create({
+      data: {
+        applicationId: planningApplication.id,
+        slotId: planningSlot.id,
+        status: 'RESELECTION_REQUIRED',
+        slotVersionAtSelection: planningSlot.version,
+        startAtSnapshot: planningSlot.startAt,
+        endAtSnapshot: planningSlot.endAt,
+        invalidatedAt: new Date('2026-09-10T00:00:00.000Z'),
+        invalidationReason: '时段调整',
+      },
+    })
     return {
       media,
       planning,
@@ -347,6 +385,7 @@ describe('recruitment batch administration', () => {
       mediaAdmin,
       batch,
       mediaApplication,
+      mediaSlot,
       planningApplication,
       ownerHeaders: await login(owner.username),
       mediaAdminHeaders: await login(mediaAdmin.username),
@@ -966,8 +1005,11 @@ describe('recruitment batch administration', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.headers['content-type']).toContain('text/csv')
-    expect(response.body.startsWith('\uFEFF"姓名","学号","联系方式","第一志愿","第二志愿","第三志愿","白泽方向","是否接受调剂","面试时段开始","面试时段结束","面试时段状态","提交时间"')).toBe(true)
+    expect(response.body.startsWith('\uFEFF"姓名","学号","联系方式","第一志愿","第二志愿","第三志愿","白泽方向","是否接受调剂","面试开始（中国标准时间）","面试结束（中国标准时间）","面试安排状态","提交时间"')).toBe(true)
     expect(response.body).toContain('"\'=2+2"')
+    expect(response.body).toContain('"2026-09-20 09:00","2026-09-20 09:30","已确认"')
+    expect(response.body).not.toContain('CONFIRMED')
+    expect(response.body).not.toContain(context.mediaSlot.id)
     const disposition = response.headers['content-disposition']
     const dispositionParts = disposition?.match(
       /^attachment; filename="([\x20-\x7E]+)"; filename\*=UTF-8''(.+)$/,
@@ -982,6 +1024,64 @@ describe('recruitment batch administration', () => {
     expect(response.body).not.toMatch(/passwordHash|csrfToken|applicationId|batchId|grade|className/)
     const rows = response.body.slice(1).split('\r\n')
     expect(rows.every((row) => (row.match(/","/g) ?? []).length === 11)).toBe(true)
+  })
+
+  it('localizes every interview selection status in owner roster export', async () => {
+    const context = await seedScopedRoster()
+
+    const releasedPerson = await prisma.person.create({ data: personFixture('released-status') })
+    const releasedApplication = await prisma.recruitmentApplication.create({
+      data: {
+        batchId: context.batch.id,
+        personId: releasedPerson.id,
+        contact: '13800000003',
+        acceptsAdjustment: false,
+        batchNameSnapshot: context.batch.name,
+        batchVersionAtSubmission: 1,
+        applicantProfileSnapshot: {
+          name: '已释放状态', studentId: 'released-status', grade: '2026', className: '3 班', contact: '13800000003',
+        },
+        centerConfigurationSnapshot: [],
+        submittedAt: new Date('2026-08-05T04:00:00.000Z'),
+        preferences: {
+          create: {
+            rank: 'FIRST',
+            centerId: context.media.id,
+            centerSnapshot: { centerId: context.media.id, slug: context.media.slug, name: context.media.name },
+          },
+        },
+      },
+    })
+    const releasedSlot = await prisma.recruitmentInterviewSlot.create({
+      data: {
+        batchId: context.batch.id,
+        startAt: new Date('2026-09-22T03:00:00.000Z'),
+        endAt: new Date('2026-09-22T04:00:00.000Z'),
+        capacity: null,
+      },
+    })
+    await prisma.recruitmentInterviewSelection.create({
+      data: {
+        applicationId: releasedApplication.id,
+        slotId: releasedSlot.id,
+        status: 'RELEASED',
+        slotVersionAtSelection: releasedSlot.version,
+        startAtSnapshot: releasedSlot.startAt,
+        endAtSnapshot: releasedSlot.endAt,
+      },
+    })
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/applications/export.csv?sort=submittedAt.asc`,
+      headers: { cookie: context.ownerHeaders.cookie },
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.body).toContain('"已确认"')
+    expect(response.body).toContain('"待重新选择"')
+    expect(response.body).toContain('"已释放"')
+    expect(response.body).not.toMatch(/CONFIRMED|RESELECTION_REQUIRED|RELEASED/)
   })
 
   it('returns current and upcoming discovery with no UUIDs or responsible identities', async () => {
