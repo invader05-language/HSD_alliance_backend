@@ -105,7 +105,9 @@ export class AuthController {
 
 const requestContext = (request: FastifyRequest) => ({
   now: new Date(),
-  ipAddress: request.raw.socket.remoteAddress,
+  // Fastify resolves the client address from the trusted local proxy chain.
+  // Reading the raw socket here collapses every public request to Nginx's loopback address.
+  ipAddress: request.ip,
   userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
   requestId: request.requestId,
 })

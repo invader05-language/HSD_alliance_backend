@@ -34,6 +34,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify release provenance tooling
+        run: pnpm test:release-provenance
+
+      - name: Verify source tree is clean
+        run: pnpm release:verify-source
+
       - name: Generate Prisma client
         run: pnpm exec prisma generate
 

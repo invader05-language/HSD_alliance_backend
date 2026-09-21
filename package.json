@@ -32,6 +32,8 @@
     "core-member-roster": "dotenv -e .env -- tsx scripts/core-member-roster-sync.ts",
     "member-enrichment": "dotenv -e .env -- tsx scripts/member-profile-enrichment.ts",
     "db:verify:fresh": "node scripts/verify-fresh-migrations.cjs",
+    "test:release-provenance": "node --test scripts/release-provenance.test.cjs",
+    "release:verify-source": "node scripts/release-provenance.cjs verify-source",
     "test:contract": "node scripts/run-isolated-tests.cjs test/phase1-contract-spec.ts",
     "test:contract:phase2": "node scripts/run-isolated-tests.cjs test/recruitment-contract-spec.ts",
     "test:qa-seed": "node scripts/run-isolated-tests.cjs test/qa-seed-coverage-spec.ts",

@@ -197,19 +197,34 @@ describe('authentication HTTP API', () => {
     expect(session.json()).toMatchObject({ mustChangePassword: true })
   })
 
-  it('rate limits by the socket IP even when forwarded client headers vary', async () => {
+  it('rate limits by the trusted forwarded client IP and isolates another client', async () => {
     let response
-    for (let attempt = 0; attempt < 11; attempt += 1) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
       response = await app.inject({
         method: 'POST',
         url: '/api/v1/auth/login',
-        headers: { 'x-forwarded-for': `198.51.100.${attempt + 1}` },
+        headers: { 'x-forwarded-for': '198.51.100.10' },
         payload: { account: `unknown-forwarded-${attempt}`, password: 'wrong-password' },
       })
+      expect(response.statusCode).toBe(401)
     }
 
-    expect(response?.statusCode).toBe(429)
-    expect(response?.json()).toMatchObject({ code: 'LOGIN_RATE_LIMITED' })
+    const limited = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { 'x-forwarded-for': '198.51.100.10' },
+      payload: { account: 'unknown-forwarded-over-limit', password: 'wrong-password' },
+    })
+    const otherClient = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { 'x-forwarded-for': '198.51.100.11' },
+      payload: { account: 'unknown-forwarded-other-client', password: 'wrong-password' },
+    })
+
+    expect(limited.statusCode).toBe(429)
+    expect(limited.json()).toMatchObject({ code: 'LOGIN_RATE_LIMITED' })
+    expect(otherClient.statusCode).toBe(401)
   })
 
   it('forces a provisioned account to change its initial password before a protected mutation', async () => {
