@@ -105,6 +105,7 @@ describe('authentication HTTP API', () => {
     for (const field of openApi.components.schemas.SessionAccountResponseDto.required) {
       expect(body.account).toHaveProperty(field)
     }
+    expect(openApi.components.schemas.SessionAccountResponseDto.required).toContain('adminCenter')
     for (const field of openApi.components.schemas.SessionPersonResponseDto.required) {
       expect(body.person).toHaveProperty(field)
     }

@@ -27,7 +27,7 @@ export class SessionAccountResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ enum: ['MEMBER', 'ADMIN', 'OWNER'] }) adminLevel!: string
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) adminCenterId!: string | null
-  @ApiPropertyOptional({ type: () => SessionAdminCenterSummaryResponseDto, nullable: true }) adminCenter?: SessionAdminCenterSummaryResponseDto | null
+  @ApiProperty({ type: () => SessionAdminCenterSummaryResponseDto, nullable: true }) adminCenter!: SessionAdminCenterSummaryResponseDto | null
   @ApiProperty({ type: [String] }) capabilities!: string[]
 }
 

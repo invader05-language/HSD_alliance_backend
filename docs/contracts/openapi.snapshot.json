@@ -22690,6 +22690,7 @@
           "id",
           "adminLevel",
           "adminCenterId",
+          "adminCenter",
           "capabilities"
         ]
       },
