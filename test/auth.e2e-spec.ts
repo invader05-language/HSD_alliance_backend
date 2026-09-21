@@ -95,7 +95,7 @@ describe('authentication HTTP API', () => {
 
     expect(response.statusCode).toBe(200)
     expect(body).toEqual({
-      account: { id: expect.any(String), adminLevel: 'MEMBER', adminCenterId: null, capabilities: [] },
+      account: { id: expect.any(String), adminLevel: 'MEMBER', adminCenterId: null, adminCenter: null, capabilities: [] },
       person: { id: expect.any(String), name: expect.any(String), status: 'PREPARATORY' },
       mustChangePassword: false,
     })
@@ -105,6 +105,7 @@ describe('authentication HTTP API', () => {
     for (const field of openApi.components.schemas.SessionAccountResponseDto.required) {
       expect(body.account).toHaveProperty(field)
     }
+    expect(openApi.components.schemas.SessionAccountResponseDto.required).toContain('adminCenter')
     for (const field of openApi.components.schemas.SessionPersonResponseDto.required) {
       expect(body.person).toHaveProperty(field)
     }
@@ -117,6 +118,41 @@ describe('authentication HTTP API', () => {
     expect(response.body).not.toContain('csrfTokenHash')
     expect(response.body).not.toContain('contact')
     expect(response.body).not.toContain('audit')
+  })
+
+  it('returns an explicit scoped-center summary only for an ADMIN session', async () => {
+    const center = await prisma.center.create({ data: { slug: 'session-media', name: 'Session Media Center', active: true } })
+    await createLoginAccount(prisma, 'session-center-admin', { adminLevel: 'ADMIN', adminCenterId: center.id })
+    await createLoginAccount(prisma, 'session-owner', { adminLevel: 'OWNER' })
+    await createLoginAccount(prisma, 'session-member')
+
+    const login = async (account: string) => app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { account, password: 'safe-password' },
+    })
+    const adminLogin = await login('session-center-admin')
+    const ownerLogin = await login('session-owner')
+    const memberLogin = await login('session-member')
+    const session = async (setCookie: string | string[] | undefined) => app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      headers: { cookie: sessionCookie(setCookie) },
+    })
+    const [admin, owner, member] = await Promise.all([
+      session(adminLogin.headers['set-cookie']),
+      session(ownerLogin.headers['set-cookie']),
+      session(memberLogin.headers['set-cookie']),
+    ])
+
+    expect(admin.statusCode).toBe(200)
+    expect(admin.json().account.adminCenter).toEqual({
+      id: center.id,
+      name: center.name,
+      role: 'CENTER_MINISTER',
+    })
+    expect(owner.json().account.adminCenter).toBeNull()
+    expect(member.json().account.adminCenter).toBeNull()
   })
 
   it('separates admin-surface access from portal capabilities', async () => {
@@ -161,19 +197,34 @@ describe('authentication HTTP API', () => {
     expect(session.json()).toMatchObject({ mustChangePassword: true })
   })
 
-  it('rate limits by the socket IP even when forwarded client headers vary', async () => {
+  it('rate limits by the trusted forwarded client IP and isolates another client', async () => {
     let response
-    for (let attempt = 0; attempt < 11; attempt += 1) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
       response = await app.inject({
         method: 'POST',
         url: '/api/v1/auth/login',
-        headers: { 'x-forwarded-for': `198.51.100.${attempt + 1}` },
+        headers: { 'x-forwarded-for': '198.51.100.10' },
         payload: { account: `unknown-forwarded-${attempt}`, password: 'wrong-password' },
       })
+      expect(response.statusCode).toBe(401)
     }
 
-    expect(response?.statusCode).toBe(429)
-    expect(response?.json()).toMatchObject({ code: 'LOGIN_RATE_LIMITED' })
+    const limited = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { 'x-forwarded-for': '198.51.100.10' },
+      payload: { account: 'unknown-forwarded-over-limit', password: 'wrong-password' },
+    })
+    const otherClient = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { 'x-forwarded-for': '198.51.100.11' },
+      payload: { account: 'unknown-forwarded-other-client', password: 'wrong-password' },
+    })
+
+    expect(limited.statusCode).toBe(429)
+    expect(limited.json()).toMatchObject({ code: 'LOGIN_RATE_LIMITED' })
+    expect(otherClient.statusCode).toBe(401)
   })
 
   it('forces a provisioned account to change its initial password before a protected mutation', async () => {

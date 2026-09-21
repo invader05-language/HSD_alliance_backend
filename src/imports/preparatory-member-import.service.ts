@@ -68,6 +68,7 @@ export class PreparatoryMemberImportService {
   }
 
   private async prepare(csv: string): Promise<PreparedRow[]> {
+    assertImportTextSafe(csv)
     const records = parseCsv(csv)
     if (records.length < 2) throw new DomainError('CSV_ROWS_REQUIRED', 'CSV must include a header and at least one data row', 422)
     const headers = records[0].map((header) => header.trim())
@@ -125,10 +126,19 @@ const field = (record: string[], headerIndex: Map<string, number>, name: string)
 
 const validate = (row: Pick<PreparedRow, 'studentId' | 'name' | 'grade' | 'className'>): Pick<PreparedRow, 'code' | 'message'> | undefined => {
   if (!/^\d{6,20}$/.test(row.studentId)) return { code: 'INVALID_STUDENT_ID', message: 'Student ID must contain 6 to 20 digits' }
+  if ([row.name, row.grade, row.className].some((value) => hasInvalidImportText(value))) return { code: 'INVALID_TEXT_ENCODING', message: 'Name, grade and class name must contain valid UTF-8 text' }
   if (row.name.length < 2 || row.name.length > 50) return { code: 'INVALID_NAME', message: 'Name must contain 2 to 50 characters' }
   if (row.grade.length < 2 || row.grade.length > 20) return { code: 'INVALID_GRADE', message: 'Grade must contain 2 to 20 characters' }
   if (row.className.length < 2 || row.className.length > 100) return { code: 'INVALID_CLASS_NAME', message: 'Class name must contain 2 to 100 characters' }
   return undefined
+}
+
+const hasInvalidImportText = (value: string): boolean => /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]/u.test(value)
+
+const assertImportTextSafe = (csv: string): void => {
+  if (hasInvalidImportText(csv)) {
+    throw new DomainError('CSV_TEXT_ENCODING_INVALID', 'CSV contains invalid or replacement characters; export it as strict UTF-8 and retry', 422)
+  }
 }
 
 const importReport = (mode: ImportMode, rows: PreparedRow[]) => ({

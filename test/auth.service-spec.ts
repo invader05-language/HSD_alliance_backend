@@ -20,9 +20,9 @@ if (new URL(testDatabaseUrl).pathname !== '/hsd_test') {
 
 process.env.DATABASE_URL = testDatabaseUrl
 
-const contextAt = (now: Date) => ({
+const contextAt = (now: Date, ipAddress = '127.0.0.1') => ({
   now,
-  ipAddress: '127.0.0.1',
+  ipAddress,
   userAgent: 'Vitest',
   requestId: 'req-auth',
 })
@@ -268,6 +268,18 @@ describe('authentication domain', () => {
     expect(await prisma.loginRateLimit.findMany()).toEqual([
       expect.objectContaining({ failedLoginCount: 10 }),
     ])
+  })
+
+  it('isolates IP limits so one public network cannot block another', async () => {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await expect(auth.login(`rate-limit-ip-a-${attempt}`, 'wrong-password', contextAt(now, '198.51.100.10'))).rejects
+        .toMatchObject({ code: 'INVALID_CREDENTIALS' })
+    }
+
+    await expect(auth.login('rate-limit-ip-a-over-limit', 'wrong-password', contextAt(now, '198.51.100.10'))).rejects
+      .toMatchObject({ code: 'LOGIN_RATE_LIMITED' })
+    await expect(auth.login('rate-limit-ip-b', 'wrong-password', contextAt(now, '198.51.100.11'))).rejects
+      .toMatchObject({ code: 'INVALID_CREDENTIALS' })
   })
 
   it('releases an IP reservation after a successful password verification', async () => {

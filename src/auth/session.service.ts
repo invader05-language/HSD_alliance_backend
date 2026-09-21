@@ -31,6 +31,10 @@ export interface ResolvedSession {
     username: string
     adminLevel: string
     adminCenterId: string | null
+    adminCenter: {
+      id: string
+      name: string
+    } | null
     mustChangePassword: boolean
     version: number
     person: {
@@ -93,6 +97,7 @@ export class SessionService {
             username: true,
             adminLevel: true,
             adminCenterId: true,
+            adminCenter: { select: { id: true, name: true } },
             mustChangePassword: true,
             version: true,
             person: { select: { id: true, studentId: true, name: true, status: true } },

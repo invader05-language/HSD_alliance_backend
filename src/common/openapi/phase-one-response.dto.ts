@@ -17,10 +17,17 @@ export class AuthSessionResponseDto {
   @ApiProperty({ format: 'date-time' }) expiresAt!: string
 }
 
+export class SessionAdminCenterSummaryResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty() name!: string
+  @ApiProperty({ enum: ['CENTER_MINISTER'] }) role!: 'CENTER_MINISTER'
+}
+
 export class SessionAccountResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ enum: ['MEMBER', 'ADMIN', 'OWNER'] }) adminLevel!: string
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) adminCenterId!: string | null
+  @ApiProperty({ type: () => SessionAdminCenterSummaryResponseDto, nullable: true }) adminCenter!: SessionAdminCenterSummaryResponseDto | null
   @ApiProperty({ type: [String] }) capabilities!: string[]
 }
 
@@ -269,6 +276,11 @@ export class AdminAccountCenterSummaryResponseDto {
   @ApiProperty() active!: boolean
 }
 
+export class AdminAccountQualificationResponseDto {
+  @ApiProperty({ format: 'date-time' }) appointedAt!: string
+  @ApiProperty() appointedBy!: string
+}
+
 export class AdminCenterListResponseDto {
   @ApiProperty({ type: () => CurrentOrganizationPermissionResponseDto }) currentPermission!: CurrentOrganizationPermissionResponseDto
   @ApiProperty({ type: () => [AdminCenterResponseDto] }) items!: AdminCenterResponseDto[]
@@ -280,6 +292,7 @@ export class AdminAccountResponseDto extends ManagedAccountSummaryResponseDto {
   @ApiProperty({ format: 'date-time' }) updatedAt!: string
   @ApiProperty({ type: () => AdminPersonSummaryResponseDto }) person!: AdminPersonSummaryResponseDto
   @ApiProperty({ type: () => AdminAccountCenterSummaryResponseDto, nullable: true }) adminCenter!: AdminAccountCenterSummaryResponseDto | null
+  @ApiProperty({ type: () => AdminAccountQualificationResponseDto, nullable: true }) qualification!: AdminAccountQualificationResponseDto | null
 }
 
 export class AdminAccountListResponseDto {
@@ -307,6 +320,7 @@ export const PHASE_ONE_RESPONSE_MODELS = [
   HealthLiveResponseDto,
   HealthReadyResponseDto,
   AuthSessionResponseDto,
+  SessionAdminCenterSummaryResponseDto,
   SessionAccountResponseDto,
   SessionPersonResponseDto,
   CurrentSessionResponseDto,
@@ -340,6 +354,7 @@ export const PHASE_ONE_RESPONSE_MODELS = [
   CurrentOrganizationPermissionResponseDto,
   AdminCenterListResponseDto,
   AdminAccountResponseDto,
+  AdminAccountQualificationResponseDto,
   AdminAccountListResponseDto,
   CenterLeadershipResponseDto,
   AuthorityAccountResponseDto,
