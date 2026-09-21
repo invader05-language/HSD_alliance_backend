@@ -5,6 +5,7 @@ import { Prisma, PrismaClient } from '@prisma/client'
 type Manifest = {
   repairs: Array<{ personId: string; name: string; className: string }>
   identifierCorrections: Array<{ personId: string; name: string; className: string }>
+  auditMappings?: Array<{ personId: string; name: string; className: string }>
 }
 
 const prisma = new PrismaClient()
@@ -32,7 +33,7 @@ async function main() {
   const manifestPath = process.argv[process.argv.indexOf('--manifest') + 1]
   if (!manifestPath) throw new Error('MANIFEST_REQUIRED')
   const manifest = JSON.parse(await readFile(resolve(manifestPath), 'utf8')) as Manifest
-  const mapping = new Map([...manifest.repairs, ...manifest.identifierCorrections].map((row) => [row.personId, row]))
+  const mapping = new Map([...manifest.repairs, ...manifest.identifierCorrections, ...(manifest.auditMappings ?? [])].map((row) => [row.personId, row]))
   const applications = await prisma.recruitmentApplication.findMany({ select: { id: true, personId: true } })
   const applicationPerson = new Map(applications.map((row) => [row.id, row.personId]))
   const events = await prisma.auditEvent.findMany({ select: { id: true, targetType: true, targetId: true, before: true, after: true } })
