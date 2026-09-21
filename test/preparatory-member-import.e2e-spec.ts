@@ -154,4 +154,34 @@ describe('preparatory member CSV import HTTP API', () => {
       ],
     })
   })
+
+  it('rejects replacement characters before creating any preparatory account', async () => {
+    const owner = await createLoginAccount(prisma, 'import-encoding-owner', { adminLevel: 'OWNER', studentId: '2026004303' })
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { account: owner.username, password: 'safe-password' },
+    })
+    expect(login.statusCode).toBe(201)
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/imports/preparatory-members/dry-run',
+      headers: {
+        cookie: authCookies(login.headers['set-cookie']),
+        origin: testOrigin,
+        'x-csrf-token': login.json().csrfToken as string,
+        'x-request-id': 'preparatory-import-encoding',
+      },
+      payload: {
+        csv: [
+          'studentId,name,grade,className',
+          '2026004304,张�同学,2026,软件工程 1 班',
+        ].join('\n'),
+      },
+    })
+
+    expect(response.statusCode).toBe(422)
+    expect(response.json()).toMatchObject({ code: 'CSV_TEXT_ENCODING_INVALID' })
+    expect(await prisma.person.findUnique({ where: { studentId: '2026004304' } })).toBeNull()
+  })
 })

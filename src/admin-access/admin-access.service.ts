@@ -46,7 +46,24 @@ const qualificationSelect = {
   version: true,
   createdAt: true,
   updatedAt: true,
-  person: { select: { id: true, name: true, studentId: true, grade: true, className: true } },
+  person: {
+    select: {
+      id: true,
+      name: true,
+      studentId: true,
+      grade: true,
+      className: true,
+      organizationPositions: {
+        where: { type: 'CENTER_MINISTER', revokedAt: null },
+        orderBy: { appointedAt: 'desc' },
+        take: 1,
+        select: {
+          appointedAt: true,
+          appointedBy: { select: { person: { select: { name: true } } } },
+        },
+      },
+    },
+  },
   adminCenter: { select: { id: true, slug: true, name: true, active: true } },
 } as const
 
@@ -82,7 +99,27 @@ export class AdminAccessService {
         take: input.pageSize,
       }),
     ])
-    return { page: input.page, pageSize: input.pageSize, total, items: accounts }
+    return {
+      page: input.page,
+      pageSize: input.pageSize,
+      total,
+      items: accounts.map(({ person, ...account }) => ({
+        ...account,
+        person: {
+          id: person.id,
+          name: person.name,
+          studentId: person.studentId,
+          grade: person.grade,
+          className: person.className,
+        },
+        qualification: person.organizationPositions[0]
+          ? {
+              appointedAt: person.organizationPositions[0].appointedAt.toISOString(),
+              appointedBy: person.organizationPositions[0].appointedBy.person.name,
+            }
+          : null,
+      })),
+    }
   }
 
   async command(actor: OwnerActor, accountId: string, command: Command, input: ChangeAdminQualificationDto | GrantAdminQualificationDto) {

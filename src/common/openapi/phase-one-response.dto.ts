@@ -269,6 +269,11 @@ export class AdminAccountCenterSummaryResponseDto {
   @ApiProperty() active!: boolean
 }
 
+export class AdminAccountQualificationResponseDto {
+  @ApiProperty({ format: 'date-time' }) appointedAt!: string
+  @ApiProperty() appointedBy!: string
+}
+
 export class AdminCenterListResponseDto {
   @ApiProperty({ type: () => CurrentOrganizationPermissionResponseDto }) currentPermission!: CurrentOrganizationPermissionResponseDto
   @ApiProperty({ type: () => [AdminCenterResponseDto] }) items!: AdminCenterResponseDto[]
@@ -280,6 +285,7 @@ export class AdminAccountResponseDto extends ManagedAccountSummaryResponseDto {
   @ApiProperty({ format: 'date-time' }) updatedAt!: string
   @ApiProperty({ type: () => AdminPersonSummaryResponseDto }) person!: AdminPersonSummaryResponseDto
   @ApiProperty({ type: () => AdminAccountCenterSummaryResponseDto, nullable: true }) adminCenter!: AdminAccountCenterSummaryResponseDto | null
+  @ApiProperty({ type: () => AdminAccountQualificationResponseDto, nullable: true }) qualification!: AdminAccountQualificationResponseDto | null
 }
 
 export class AdminAccountListResponseDto {
@@ -340,6 +346,7 @@ export const PHASE_ONE_RESPONSE_MODELS = [
   CurrentOrganizationPermissionResponseDto,
   AdminCenterListResponseDto,
   AdminAccountResponseDto,
+  AdminAccountQualificationResponseDto,
   AdminAccountListResponseDto,
   CenterLeadershipResponseDto,
   AuthorityAccountResponseDto,
