@@ -17,10 +17,17 @@ export class AuthSessionResponseDto {
   @ApiProperty({ format: 'date-time' }) expiresAt!: string
 }
 
+export class SessionAdminCenterSummaryResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty() name!: string
+  @ApiProperty({ enum: ['CENTER_MINISTER'] }) role!: 'CENTER_MINISTER'
+}
+
 export class SessionAccountResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ enum: ['MEMBER', 'ADMIN', 'OWNER'] }) adminLevel!: string
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) adminCenterId!: string | null
+  @ApiPropertyOptional({ type: () => SessionAdminCenterSummaryResponseDto, nullable: true }) adminCenter?: SessionAdminCenterSummaryResponseDto | null
   @ApiProperty({ type: [String] }) capabilities!: string[]
 }
 
@@ -313,6 +320,7 @@ export const PHASE_ONE_RESPONSE_MODELS = [
   HealthLiveResponseDto,
   HealthReadyResponseDto,
   AuthSessionResponseDto,
+  SessionAdminCenterSummaryResponseDto,
   SessionAccountResponseDto,
   SessionPersonResponseDto,
   CurrentSessionResponseDto,

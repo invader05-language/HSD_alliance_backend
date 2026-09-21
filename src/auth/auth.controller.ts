@@ -49,6 +49,7 @@ export class AuthController {
         id: account.id,
         adminLevel: account.adminLevel,
         adminCenterId: account.adminCenterId,
+        adminCenter: account.adminCenter,
         capabilities: accountCapabilities(account),
       },
       person: account.person,

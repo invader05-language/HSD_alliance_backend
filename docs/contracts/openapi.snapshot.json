@@ -22628,6 +22628,29 @@
           "expiresAt"
         ]
       },
+      "SessionAdminCenterSummaryResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "CENTER_MINISTER"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role"
+        ]
+      },
       "SessionAccountResponseDto": {
         "type": "object",
         "properties": {
@@ -22647,6 +22670,14 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          },
+          "adminCenter": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SessionAdminCenterSummaryResponseDto"
+              }
+            ]
           },
           "capabilities": {
             "type": "array",

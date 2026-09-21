@@ -10,6 +10,11 @@ export interface AuthenticatedAccount {
   username: string
   adminLevel: string
   adminCenterId: string | null
+  adminCenter: {
+    id: string
+    name: string
+    role: 'CENTER_MINISTER'
+  } | null
   mustChangePassword: boolean
   person: {
     id: string
@@ -53,6 +58,9 @@ export class SessionGuard implements CanActivate {
         username: resolved.account.username,
         adminLevel: resolved.account.adminLevel,
         adminCenterId: resolved.account.adminCenterId,
+        adminCenter: resolved.account.adminLevel === 'ADMIN' && resolved.account.adminCenter
+          ? { ...resolved.account.adminCenter, role: 'CENTER_MINISTER' }
+          : null,
         mustChangePassword: resolved.account.mustChangePassword,
         person: {
           id: resolved.account.person.id,
