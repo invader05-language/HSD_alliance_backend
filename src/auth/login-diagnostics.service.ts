@@ -66,6 +66,7 @@ export class LoginDiagnosticsService {
   private readonly logger: Pick<Logger, 'warn' | 'error'>
   private readonly events: LoginDiagnosticEvent[] = []
   private droppedCount = 0
+  private ipReservationCleanupFailureCount = 0
   private pendingWrites = 0
 
   constructor(@Optional() config?: ConfigService, overrides?: LoginDiagnosticsOptions) {
@@ -165,6 +166,15 @@ export class LoginDiagnosticsService {
 
   getDropCount(): number {
     return this.droppedCount
+  }
+
+  reportIpReservationCleanupFailure(): void {
+    this.ipReservationCleanupFailureCount += 1
+    if (this.ipReservationCleanupFailureCount <= 3 || this.ipReservationCleanupFailureCount % 100 === 0) {
+      try {
+        this.logger.warn(`Login IP reservation cleanup failed; count=${this.ipReservationCleanupFailureCount}`)
+      } catch { /* logging is best effort */ }
+    }
   }
 
   private reference(key: Buffer, value: string): string {

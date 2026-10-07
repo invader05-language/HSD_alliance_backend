@@ -142,7 +142,11 @@ export class AuthService {
           throw new DomainError('LOGIN_ACCOUNT_LOCKED', 'This account is temporarily locked', 423)
         }
         if (outcome.kind === 'SESSION') {
-          await this.releaseIpLoginReservation(reservation, context.now)
+          try {
+            await this.releaseIpLoginReservation(reservation, context.now)
+          } catch {
+            this.reportIpReservationCleanupFailure()
+          }
           reservation = undefined
           diagnosticOutcome = 'SUCCESS'
           diagnosticReason = 'authenticated'
@@ -156,7 +160,7 @@ export class AuthService {
         try {
           await this.releaseIpLoginReservation(reservation, context.now)
         } catch {
-          // Preserve the original authentication decision if cleanup fails.
+          this.reportIpReservationCleanupFailure()
         }
       }
       if (error instanceof DomainError) {
@@ -295,6 +299,14 @@ export class AuthService {
       },
       data: { failedLoginCount: { decrement: 1 }, updatedAt: now },
     })
+  }
+
+  private reportIpReservationCleanupFailure(): void {
+    try {
+      this.diagnostics.reportIpReservationCleanupFailure()
+    } catch {
+      // Monitoring must not change the authentication result.
+    }
   }
 
   private rejectInvalidLogin(): never {
