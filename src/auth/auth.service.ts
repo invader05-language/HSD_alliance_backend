@@ -153,7 +153,11 @@ export class AuthService {
       throw new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500)
     } catch (error) {
       if (reservation && releaseReservationOnError) {
-        await this.releaseIpLoginReservation(reservation, context.now)
+        try {
+          await this.releaseIpLoginReservation(reservation, context.now)
+        } catch {
+          // Preserve the original authentication decision if cleanup fails.
+        }
       }
       if (error instanceof DomainError) {
         diagnosticStatus = error.status

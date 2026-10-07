@@ -14,7 +14,7 @@ describe('login diagnostics', () => {
       keyVersion: '2026-10',
       releaseId: 'release-test',
       strategyVersion: 'login-v1',
-      sink: { write: (event) => events.push(event) },
+      sink: { write: (event) => { events.push(event) } },
     })
 
     await diagnostics.record({
@@ -137,7 +137,7 @@ describe('login diagnostics', () => {
     const diagnostics = LoginDiagnosticsService.forTesting({
       accountHmacKey: key,
       sourceHmacKey: `${key}-source`,
-      sink: { write: (event) => events.push(event) },
+      sink: { write: (event) => { events.push(event) } },
     })
     const prisma = {
       loginRateLimit: { updateMany: async () => ({ count: 1 }) },
@@ -157,12 +157,46 @@ describe('login diagnostics', () => {
     expect(events[0]).toMatchObject({ outcome: 'DATABASE_ERROR', httpStatus: 500 })
   })
 
+  it('preserves a state-changed response and matching diagnostic when IP reservation cleanup fails', async () => {
+    const events: LoginDiagnosticEvent[] = []
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: key,
+      sourceHmacKey: `${key}-source`,
+      sink: { write: (event) => { events.push(event) } },
+    })
+    const account = {
+      id: 'account-id', username: 'member', passwordHash: 'old-hash', status: 'ENABLED', mustChangePassword: false,
+      failedLoginCount: 0, lockedUntil: null, version: 1,
+    }
+    const prisma = {
+      $queryRaw: async () => [{ windowStartedAt: new Date() }],
+      loginRateLimit: { updateMany: async () => { throw new Error('cleanup database offline') } },
+      account: { findUnique: async () => account },
+      $transaction: async (callback: (transaction: unknown) => Promise<unknown>) => callback({
+        $queryRaw: async () => [{ ...account, passwordHash: 'new-hash', version: 2 }],
+      }),
+    }
+    const auth = new AuthService(
+      prisma as never,
+      { verify: async () => true } as never,
+      {} as never,
+      new AuditService(),
+      diagnostics,
+    )
+
+    await expect(auth.login('member', 'password', {
+      now: new Date(), ipAddress: '203.0.113.10', requestId: 'req-cleanup',
+    })).rejects.toMatchObject({ code: 'AUTH_STATE_CHANGED', status: 409 })
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ outcome: 'AUTH_STATE_CHANGED', httpStatus: 409 })
+  })
+
   it('uses the actual IP window for retryAfterSeconds', async () => {
     const events: LoginDiagnosticEvent[] = []
     const diagnostics = LoginDiagnosticsService.forTesting({
       accountHmacKey: key,
       sourceHmacKey: `${key}-source`,
-      sink: { write: (event) => events.push(event) },
+      sink: { write: (event) => { events.push(event) } },
     })
     const now = new Date('2026-10-07T12:00:00.000Z')
     const prisma = {
