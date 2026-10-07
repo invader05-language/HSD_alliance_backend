@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AuthService } from '../src/auth/auth.service'
 import { AuditService } from '../src/audit/audit.service'
-import { DomainError } from '../src/common/errors/domain-error'
 import { LoginDiagnosticsService, type LoginDiagnosticEvent } from '../src/auth/login-diagnostics.service'
 
 const key = '0123456789abcdef0123456789abcdef'
@@ -14,13 +13,13 @@ describe('login diagnostics', () => {
       sourceHmacKey: `${key}-source`,
       keyVersion: '2026-10',
       releaseId: 'release-test',
-      strategyVersion: 'login-v2',
+      strategyVersion: 'login-v1',
       sink: { write: (event) => events.push(event) },
     })
 
     await diagnostics.record({
       startedAt: Date.now() - 5,
-      requestId: 'req-safe',
+      requestId: '2026012042',
       username: 'student-2026012042',
       source: '203.0.113.10',
       outcome: 'INVALID_CREDENTIALS',
@@ -33,9 +32,9 @@ describe('login diagnostics', () => {
     expect(events[0]).toMatchObject({
       occurredAt: expect.any(String),
       releaseId: 'release-test',
-      strategyVersion: 'login-v2',
+      strategyVersion: 'login-v1',
       attemptId: expect.any(String),
-      requestId: 'req-safe',
+      requestId: expect.stringMatching(/^req_[a-f0-9]{64}$/),
       accountRef: expect.stringMatching(/^[a-f0-9]{64}$/),
       sourceRef: expect.stringMatching(/^[a-f0-9]{64}$/),
       keyVersion: '2026-10',
@@ -46,6 +45,7 @@ describe('login diagnostics', () => {
       verificationAttemptCount: 1,
     })
     expect(JSON.stringify(events[0])).not.toContain('student-2026012042')
+    expect(JSON.stringify(events[0])).not.toContain('2026012042')
     expect(JSON.stringify(events[0])).not.toContain('203.0.113.10')
     expect(Object.keys(events[0]).sort()).toEqual([
       'accountRef', 'attemptId', 'durationMs', 'httpStatus', 'keyVersion', 'occurredAt',
@@ -75,8 +75,51 @@ describe('login diagnostics', () => {
     })
 
     expect(diagnostics.snapshot()).toHaveLength(2)
-    expect(diagnostics.snapshot().map((event) => event.requestId)).toEqual(['req-2', 'req-3'])
-    expect(diagnostics.getDropCount()).toBe(3)
+    expect(diagnostics.snapshot().map((event) => event.requestId)).toEqual([
+      expect.stringMatching(/^req_[a-f0-9]{64}$/),
+      expect.stringMatching(/^req_[a-f0-9]{64}$/),
+    ])
+    expect(diagnostics.getDropCount()).toBe(4)
+  })
+
+  it('bounds the time spent on a sink that never settles', async () => {
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: key,
+      sourceHmacKey: `${key}-source`,
+      sinkTimeoutMs: 10,
+      sink: { write: () => new Promise<void>(() => undefined) },
+      logger: { warn: () => undefined, error: () => undefined },
+    })
+    const started = Date.now()
+    await diagnostics.record({
+      startedAt: started, requestId: 'req-hung', username: 'member', source: '127.0.0.1',
+      outcome: 'SUCCESS', reason: 'authenticated', httpStatus: 200, verificationAttemptCount: 1,
+    })
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(diagnostics.getDropCount()).toBe(1)
+  })
+
+  it('bounds pending sink writes when the outlet stays stalled', async () => {
+    let writes = 0
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: key,
+      sourceHmacKey: `${key}-source`,
+      sinkTimeoutMs: 1,
+      maxConcurrentWrites: 1,
+      sink: { write: () => {
+        writes += 1
+        return new Promise<void>(() => undefined)
+      } },
+      logger: { warn: () => undefined, error: () => undefined },
+    })
+    for (const requestId of ['req-first', 'req-second']) {
+      await diagnostics.record({
+        startedAt: Date.now(), requestId, username: 'member', source: '127.0.0.1',
+        outcome: 'SUCCESS', reason: 'authenticated', httpStatus: 201, verificationAttemptCount: 1,
+      })
+    }
+    expect(writes).toBe(1)
+    expect(diagnostics.getDropCount()).toBe(2)
   })
 
   it('drops events with invalid request IDs and never stores plaintext refs without keys', async () => {
@@ -114,6 +157,33 @@ describe('login diagnostics', () => {
     expect(events[0]).toMatchObject({ outcome: 'DATABASE_ERROR', httpStatus: 500 })
   })
 
+  it('uses the actual IP window for retryAfterSeconds', async () => {
+    const events: LoginDiagnosticEvent[] = []
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: key,
+      sourceHmacKey: `${key}-source`,
+      sink: { write: (event) => events.push(event) },
+    })
+    const now = new Date('2026-10-07T12:00:00.000Z')
+    const prisma = {
+      $queryRaw: async () => [],
+      loginRateLimit: {
+        findUnique: async () => ({ windowStartedAt: new Date('2026-10-07T11:48:00.000Z') }),
+      },
+    }
+    const auth = new AuthService(prisma as never, {} as never, {} as never, new AuditService(), diagnostics)
+
+    await expect(auth.login('member', 'password', {
+      now, ipAddress: '203.0.113.10', requestId: '203.0.113.10',
+    })).rejects.toMatchObject({ code: 'LOGIN_RATE_LIMITED', status: 429 })
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      outcome: 'RATE_LIMITED', limitScope: 'ip', retryAfterSeconds: 180,
+      requestId: expect.stringMatching(/^req_[a-f0-9]{64}$/),
+    })
+    expect(JSON.stringify(events[0])).not.toContain('203.0.113.10')
+  })
+
   it('does not let a diagnostic sink failure turn a committed login into an error', async () => {
     const diagnostics = { record: async () => { throw new Error('journal unavailable') } }
     const account = {
@@ -145,5 +215,50 @@ describe('login diagnostics', () => {
 
     await expect(auth.login('member', 'password', { now: new Date(), requestId: 'req-sink' }))
       .resolves.toMatchObject({ sessionToken: 'session' })
+  })
+
+  it('emits success only after the login transaction commits with the public status', async () => {
+    let committed = false
+    const events: LoginDiagnosticEvent[] = []
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: key,
+      sourceHmacKey: `${key}-source`,
+      sink: { write: (event) => {
+        expect(committed).toBe(true)
+        events.push(event)
+      } },
+    })
+    const account = {
+      id: 'account-id', username: 'member', passwordHash: 'hash', status: 'ENABLED', mustChangePassword: false,
+      failedLoginCount: 0, lockedUntil: null, version: 1,
+    }
+    const tx = {
+      $queryRaw: async () => [account],
+      account: { update: async () => account },
+    }
+    const prisma = {
+      account: { findUnique: async () => account },
+      $transaction: async (callback: (transaction: typeof tx) => Promise<unknown>) => {
+        const result = await callback(tx)
+        committed = true
+        return result
+      },
+    }
+    const sessions = {
+      revokeAll: async () => undefined,
+      create: async () => ({ sessionId: 'session-id', sessionToken: 'session', csrfToken: 'csrf', expiresAt: new Date(), mustChangePassword: false }),
+    }
+    const auth = new AuthService(
+      prisma as never,
+      { verify: async () => true } as never,
+      sessions as never,
+      new AuditService(),
+      diagnostics,
+    )
+
+    await expect(auth.login('member', 'password', { now: new Date(), requestId: 'req-success' }))
+      .resolves.toMatchObject({ sessionToken: 'session' })
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ outcome: 'SUCCESS', httpStatus: 201 })
   })
 })

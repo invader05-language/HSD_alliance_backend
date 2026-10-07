@@ -146,7 +146,7 @@ export class AuthService {
           reservation = undefined
           diagnosticOutcome = 'SUCCESS'
           diagnosticReason = 'authenticated'
-          diagnosticStatus = 200
+          diagnosticStatus = 201
           return outcome.session
         }
       }
@@ -161,7 +161,7 @@ export class AuthService {
           diagnosticOutcome = 'RATE_LIMITED'
           diagnosticReason = 'ip_rate_limit'
           diagnosticLimitScope = 'ip'
-          diagnosticRetryAfter = 900
+          diagnosticRetryAfter = (error as DomainError & { retryAfterSeconds?: number }).retryAfterSeconds
         } else if (error.code === 'AUTHENTICATION_BUSY') {
           diagnosticOutcome = 'CAPACITY_ERROR'
           diagnosticReason = 'transaction_capacity'
@@ -265,7 +265,19 @@ export class AuthService {
         RETURNING window_started_at AS "windowStartedAt"
       `
     const reservation = reservations[0]
-    if (!reservation) throw new DomainError('LOGIN_RATE_LIMITED', 'Too many login attempts. Please try again later.', 429)
+    if (!reservation) {
+      const limited = await this.prisma.loginRateLimit.findUnique({
+        where: { ipHash },
+        select: { windowStartedAt: true },
+      })
+      const retryAfterSeconds = limited
+        ? Math.max(0, Math.ceil((limited.windowStartedAt.getTime() + LOGIN_IP_WINDOW_MS - context.now.getTime()) / 1000))
+        : undefined
+      throw Object.assign(
+        new DomainError('LOGIN_RATE_LIMITED', 'Too many login attempts. Please try again later.', 429),
+        { retryAfterSeconds },
+      )
+    }
     return { ipHash, windowStartedAt: reservation.windowStartedAt }
   }
 

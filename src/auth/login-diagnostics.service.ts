@@ -42,12 +42,15 @@ export interface LoginDiagnosticsOptions {
   releaseId?: string
   strategyVersion?: string
   maxEvents?: number
+  sinkTimeoutMs?: number
+  maxConcurrentWrites?: number
   sink?: LoginDiagnosticSink
   logger?: Pick<Logger, 'warn' | 'error'>
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const DEFAULT_MAX_EVENTS = 256
+const DEFAULT_SINK_TIMEOUT_MS = 50
 
 @Injectable()
 export class LoginDiagnosticsService {
@@ -57,10 +60,13 @@ export class LoginDiagnosticsService {
   private readonly releaseId: string
   private readonly strategyVersion: string
   private readonly maxEvents: number
+  private readonly sinkTimeoutMs: number
+  private readonly maxConcurrentWrites: number
   private readonly sink?: LoginDiagnosticSink
   private readonly logger: Pick<Logger, 'warn' | 'error'>
   private readonly events: LoginDiagnosticEvent[] = []
   private droppedCount = 0
+  private pendingWrites = 0
 
   constructor(@Optional() config?: ConfigService, overrides?: LoginDiagnosticsOptions) {
     const options = { ...(config ? fromConfig(config) : fromEnvironment()), ...(overrides ?? {}) }
@@ -68,8 +74,10 @@ export class LoginDiagnosticsService {
     this.sourceHmacKey = keyBuffer(options.sourceHmacKey)
     this.keyVersion = options.keyVersion ?? 'missing'
     this.releaseId = options.releaseId ?? 'unknown'
-    this.strategyVersion = options.strategyVersion ?? 'login-v2'
+    this.strategyVersion = options.strategyVersion ?? 'login-v1'
     this.maxEvents = Math.max(1, Math.floor(options.maxEvents ?? DEFAULT_MAX_EVENTS))
+    this.sinkTimeoutMs = Math.min(250, Math.max(1, Math.floor(options.sinkTimeoutMs ?? DEFAULT_SINK_TIMEOUT_MS)))
+    this.maxConcurrentWrites = Math.min(64, Math.max(1, Math.floor(options.maxConcurrentWrites ?? 16)))
     this.sink = options.sink
     this.logger = options.logger ?? new Logger(LoginDiagnosticsService.name)
   }
@@ -104,7 +112,7 @@ export class LoginDiagnosticsService {
       releaseId: this.releaseId,
       strategyVersion: this.strategyVersion,
       attemptId: randomBytes(12).toString('base64url'),
-      requestId: input.requestId,
+      requestId: `req_${createHmac('sha256', this.accountHmacKey).update('request-id\0').update(input.requestId).digest('hex')}`,
       accountRef: this.reference(this.accountHmacKey, input.username ?? 'unknown'),
       sourceRef: this.reference(this.sourceHmacKey, input.source ?? 'unknown'),
       keyVersion: this.keyVersion,
@@ -118,13 +126,36 @@ export class LoginDiagnosticsService {
     }
 
     this.events.push(event)
-    if (this.events.length > this.maxEvents) this.events.shift()
+    if (this.events.length > this.maxEvents) {
+      this.events.shift()
+      this.drop('journal_overflow')
+    }
     try {
-      await this.sink?.write(event)
-      if (!this.sink) this.logger.warn(JSON.stringify(event))
+      if (!this.sink) {
+        this.logger.warn(JSON.stringify(event))
+        return
+      }
+      if (this.pendingWrites >= this.maxConcurrentWrites) {
+        this.drop('sink_capacity')
+        return
+      }
+      this.pendingWrites += 1
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settled = Promise.resolve().then(() => this.sink!.write(event)).then(
+        () => { this.pendingWrites -= 1; return true },
+        () => { this.pendingWrites -= 1; return false },
+      )
+      const completed = await Promise.race([
+        settled,
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), this.sinkTimeoutMs)
+        }),
+      ])
+      if (timer) clearTimeout(timer)
+      if (!completed) throw new Error('diagnostic sink did not complete')
     } catch {
       this.drop('sink_failure')
-      this.logger.error('Login diagnostic sink failure')
+      try { this.logger.error('Login diagnostic sink failure') } catch { /* logging is best effort */ }
     }
   }
 
@@ -143,7 +174,7 @@ export class LoginDiagnosticsService {
   private drop(reason: string): void {
     this.droppedCount += 1
     if (this.droppedCount <= 3 || this.droppedCount % 100 === 0) {
-      this.logger.warn(`Login diagnostic dropped: ${reason}; dropCount=${this.droppedCount}`)
+      try { this.logger.warn(`Login diagnostic dropped: ${reason}; dropCount=${this.droppedCount}`) } catch { /* logging is best effort */ }
     }
   }
 }
