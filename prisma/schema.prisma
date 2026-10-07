@@ -289,6 +289,21 @@ model LoginRateLimit {
   @@map("login_rate_limits")
 }
 
+model LoginPolicyState {
+  scope           String    @db.VarChar(8)
+  identifier      String    @db.Char(64)
+  sourceRef       String    @map("source_ref") @db.VarChar(64)
+  windowStartedAt DateTime  @map("window_started_at") @db.Timestamptz(3)
+  failureCount    Int       @default(0) @map("failure_count")
+  cooldownUntil   DateTime? @map("cooldown_until") @db.Timestamptz(3)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @map("updated_at") @db.Timestamptz(3)
+
+  @@id([scope, identifier, sourceRef])
+  @@index([expiresAt])
+  @@map("login_policy_states")
+}
+
 model CenterMembership {
   id                     String                  @id @default(uuid()) @db.Uuid
   personId               String                  @unique @map("person_id") @db.Uuid
