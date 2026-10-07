@@ -7,12 +7,14 @@ import { PrismaService } from '../prisma/prisma.service'
 import { PasswordService } from './password.service'
 import { assertPasswordPolicy } from './password-policy'
 import { AuthRequestContext, CreatedSession, SessionService } from './session.service'
+import { LoginDiagnosticsService, type LoginDiagnosticOutcome } from './login-diagnostics.service'
 
 const LOGIN_LOCK_DURATION_MS = 30 * 60 * 1000
 const LOGIN_IP_FAILURE_LIMIT = 10
 const LOGIN_IP_WINDOW_MS = 15 * 60 * 1000
 const DUMMY_PASSWORD_HASH = '$argon2id$v=19$m=65536,t=3,p=4$k9dOt7b9s6J0yDh2DSVQ1w$0VIq3p7Td3RkDyqXM8LwcqEhJoSWMoP0tExaBqit2tg'
 const LOGIN_TRANSACTION_MAX_ATTEMPTS = 3
+const LOGIN_VERIFICATION_MAX_ATTEMPTS = 2
 const LOGIN_TRANSACTION_MAX_WAIT_MS = 10_000
 const LOGIN_TRANSACTION_TIMEOUT_MS = 15_000
 
@@ -38,55 +40,169 @@ export class AuthService {
     private readonly passwords: PasswordService,
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
+    private readonly diagnostics: LoginDiagnosticsService = new LoginDiagnosticsService(),
   ) {}
 
   async login(username: string, password: string, context: AuthRequestContext, rememberMe = false): Promise<CreatedSession> {
-    let reservation = await this.reserveIpLoginAttempt(context)
+    const startedAt = Date.now()
+    let reservation: IpLoginReservation | undefined
     let releaseReservationOnError = true
+    let verificationAttemptCount = 0
+    let diagnosticOutcome: LoginDiagnosticOutcome = 'INTERNAL_ERROR'
+    let diagnosticReason = 'unhandled_error'
+    let diagnosticStatus = 500
+    let diagnosticLimitScope: string | undefined
+    let diagnosticRetryAfter: number | undefined
     try {
-      for (;;) {
+      reservation = await this.reserveIpLoginAttempt(context)
+      for (let round = 1; round <= LOGIN_VERIFICATION_MAX_ATTEMPTS; round += 1) {
         const account = await this.prisma.account.findUnique({ where: { username } })
         if (!account) {
+          verificationAttemptCount += 1
           await this.passwords.verify(DUMMY_PASSWORD_HASH, password)
           releaseReservationOnError = false
+          diagnosticOutcome = 'INVALID_CREDENTIALS'
+          diagnosticReason = 'unknown_account'
+          diagnosticStatus = 401
           return this.rejectInvalidLogin()
         }
         const snapshot: LoginSnapshot = account
+        verificationAttemptCount += 1
         const verified = await this.passwords.verify(snapshot.passwordHash, password)
         releaseReservationOnError = verified
         if (snapshot.status === 'DISABLED') {
-          if (!verified) return this.rejectInvalidLogin()
+          if (!verified) {
+            diagnosticOutcome = 'INVALID_CREDENTIALS'
+            diagnosticReason = 'invalid_password'
+            diagnosticStatus = 401
+            return this.rejectInvalidLogin()
+          }
+          diagnosticOutcome = 'ACCOUNT_DISABLED'
+          diagnosticReason = 'account_disabled'
+          diagnosticStatus = 403
           throw new DomainError('ACCOUNT_DISABLED', 'This account is disabled', 403)
         }
         if (snapshot.lockedUntil && snapshot.lockedUntil > context.now) {
-          if (!verified) return this.rejectInvalidLogin()
+          if (!verified) {
+            diagnosticOutcome = 'INVALID_CREDENTIALS'
+            diagnosticReason = 'invalid_password'
+            diagnosticStatus = 401
+            return this.rejectInvalidLogin()
+          }
+          diagnosticOutcome = 'ACCOUNT_LOCKED'
+          diagnosticReason = 'account_locked'
+          diagnosticStatus = 423
           throw new DomainError('LOGIN_ACCOUNT_LOCKED', 'This account is temporarily locked', 423)
         }
         const outcome = await this.completeLoginDecision(snapshot, verified, context, rememberMe)
 
-        if (outcome.kind === 'RETRY') continue
-        if (outcome.kind === 'CREDENTIAL_REPLACED' || outcome.kind === 'INVALID') {
+        if (outcome.kind === 'RETRY') {
+          if (round === LOGIN_VERIFICATION_MAX_ATTEMPTS) {
+            diagnosticOutcome = 'DATABASE_ERROR'
+            diagnosticReason = 'login_state_changed_repeatedly'
+            diagnosticStatus = 500
+            throw new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500)
+          }
+          continue
+        }
+        if (outcome.kind === 'CREDENTIAL_REPLACED') {
+          diagnosticOutcome = 'AUTH_STATE_CHANGED'
+          diagnosticReason = 'password_hash_changed'
+          diagnosticStatus = 409
+          throw new DomainError('AUTH_STATE_CHANGED', 'Authentication state changed; please try again', 409)
+        }
+        if (outcome.kind === 'INVALID') {
+          diagnosticOutcome = 'INVALID_CREDENTIALS'
+          diagnosticReason = verified ? 'invalid_login_state' : 'invalid_password'
+          diagnosticStatus = 401
           return this.rejectInvalidLogin()
         }
         if (outcome.kind === 'DISABLED') {
-          if (!verified) return this.rejectInvalidLogin()
+          if (!verified) {
+            diagnosticOutcome = 'INVALID_CREDENTIALS'
+            diagnosticReason = 'invalid_password'
+            diagnosticStatus = 401
+            return this.rejectInvalidLogin()
+          }
+          diagnosticOutcome = 'ACCOUNT_DISABLED'
+          diagnosticReason = 'account_disabled'
+          diagnosticStatus = 403
           throw new DomainError('ACCOUNT_DISABLED', 'This account is disabled', 403)
         }
         if (outcome.kind === 'LOCKED') {
-          if (!verified) return this.rejectInvalidLogin()
+          if (!verified) {
+            diagnosticOutcome = 'INVALID_CREDENTIALS'
+            diagnosticReason = 'invalid_password'
+            diagnosticStatus = 401
+            return this.rejectInvalidLogin()
+          }
+          diagnosticOutcome = 'ACCOUNT_LOCKED'
+          diagnosticReason = 'account_locked'
+          diagnosticStatus = 423
           throw new DomainError('LOGIN_ACCOUNT_LOCKED', 'This account is temporarily locked', 423)
         }
         if (outcome.kind === 'SESSION') {
           await this.releaseIpLoginReservation(reservation, context.now)
           reservation = undefined
+          diagnosticOutcome = 'SUCCESS'
+          diagnosticReason = 'authenticated'
+          diagnosticStatus = 200
           return outcome.session
         }
       }
+      throw new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500)
     } catch (error) {
       if (reservation && releaseReservationOnError) {
         await this.releaseIpLoginReservation(reservation, context.now)
       }
+      if (error instanceof DomainError) {
+        diagnosticStatus = error.status
+        if (error.code === 'LOGIN_RATE_LIMITED') {
+          diagnosticOutcome = 'RATE_LIMITED'
+          diagnosticReason = 'ip_rate_limit'
+          diagnosticLimitScope = 'ip'
+          diagnosticRetryAfter = 900
+        } else if (error.code === 'AUTHENTICATION_BUSY') {
+          diagnosticOutcome = 'CAPACITY_ERROR'
+          diagnosticReason = 'transaction_capacity'
+          diagnosticRetryAfter = 1
+        } else if (error.code === 'AUTH_STATE_CHANGED') {
+          diagnosticOutcome = 'AUTH_STATE_CHANGED'
+          diagnosticReason = 'password_hash_changed'
+        } else if (error.code === 'ACCOUNT_DISABLED') {
+          diagnosticOutcome = 'ACCOUNT_DISABLED'
+          diagnosticReason = 'account_disabled'
+        } else if (error.code === 'LOGIN_ACCOUNT_LOCKED') {
+          diagnosticOutcome = 'ACCOUNT_LOCKED'
+          diagnosticReason = 'account_locked'
+        } else if (error.status >= 500) {
+          diagnosticOutcome = error.status === 503 ? 'CAPACITY_ERROR' : 'DATABASE_ERROR'
+          diagnosticReason = error.status === 503 ? 'capacity_error' : 'database_error'
+        }
+      } else {
+        diagnosticOutcome = 'DATABASE_ERROR'
+        diagnosticReason = 'database_error'
+        diagnosticStatus = 500
+        error = new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500)
+      }
       throw error
+    } finally {
+      try {
+        await this.diagnostics.record({
+          startedAt,
+          requestId: context.requestId,
+          username,
+          source: context.ipAddress,
+          outcome: diagnosticOutcome,
+          reason: diagnosticReason,
+          httpStatus: diagnosticStatus,
+          limitScope: diagnosticLimitScope,
+          retryAfterSeconds: diagnosticRetryAfter,
+          verificationAttemptCount,
+        })
+      } catch {
+        // Diagnostics are best effort and must never change the authentication result.
+      }
     }
   }
 
@@ -185,8 +301,8 @@ export class AuthService {
         FOR UPDATE
       `
     const current = accounts[0]
-    if (!current) return { kind: 'INVALID' as const }
-    if (current.passwordHash !== snapshot.passwordHash || current.version !== snapshot.version) {
+    if (!current) return { kind: 'CREDENTIAL_REPLACED' as const }
+    if (current.passwordHash !== snapshot.passwordHash) {
       return { kind: 'CREDENTIAL_REPLACED' as const }
     }
     if (current.status === 'DISABLED') return { kind: 'DISABLED' as const }
