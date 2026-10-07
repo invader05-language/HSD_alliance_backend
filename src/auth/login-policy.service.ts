@@ -25,25 +25,40 @@ type SaveRow = (scope: Scope, row: LoginPolicyRow) => Promise<void>
 export interface LoginPolicyStateStore {
   withLockedStates<T>(accountRef: string, sourceRef: string, now: Date, action: (rows: LockedRows, save: SaveRow) => Promise<T>): Promise<T>
   clearAccount(accountRef: string, transaction?: Prisma.TransactionClient): Promise<void>
+  cleanupExpired(now: Date): Promise<number>
 }
 
 const WINDOW_MS = 15 * 60 * 1000
 const COMBO_COOLDOWN_MS = 60 * 1000
 const ACCOUNT_COOLDOWN_MS = 5 * 60 * 1000
-const unavailable = () => new DomainError('AUTH_LOGIN_POLICY_UNAVAILABLE', 'Login is temporarily unavailable. Please try again.', 503)
+const unavailable = () => Object.assign(
+  new DomainError('AUTH_LOGIN_POLICY_UNAVAILABLE', 'Login is temporarily unavailable. Please try again.', 503),
+  { retryAfterSeconds: 1 },
+)
 
 @Injectable()
 export class LoginPolicyService {
   constructor(private readonly store: LoginPolicyStateStore, private readonly config: ConfigService) {}
 
-  isV2Enabled(): boolean { return this.config.get<string>('AUTH_LOGIN_POLICY') === 'v2' }
+  isV2Enabled(): boolean {
+    const mode = this.config.get<string>('AUTH_LOGIN_POLICY') ?? 'v1'
+    if (mode !== 'v1' && mode !== 'v2') throw unavailable()
+    return mode === 'v2'
+  }
 
   async check(account: string, source: string | undefined, now: Date, legacyLockedUntil?: Date | null): Promise<LoginPolicyDecision> {
     if (!this.isV2Enabled()) return { kind: 'ALLOW' }
     const refs = this.references(account, source)
     try {
-      return await this.store.withLockedStates(refs.accountRef, refs.sourceRef, now, async (rows) =>
-        this.currentBlock(rows, now, legacyLockedUntil) ?? { kind: 'ALLOW' })
+      return await this.store.withLockedStates(refs.accountRef, refs.sourceRef, now, async (rows, save) => {
+        for (const scope of ['account', 'combo'] as const) {
+          if (rows[scope].cooldownUntil && rows[scope].cooldownUntil <= now) {
+            rows[scope] = { ...rows[scope], cooldownUntil: null }
+            await save(scope, rows[scope])
+          }
+        }
+        return this.currentBlock(rows, now, legacyLockedUntil) ?? { kind: 'ALLOW' }
+      })
     } catch { throw unavailable() }
   }
 
@@ -69,13 +84,18 @@ export class LoginPolicyService {
     try { await this.store.clearAccount(accountRef, transaction) } catch { throw unavailable() }
   }
 
+  async cleanupExpired(now: Date): Promise<number> {
+    if (!this.isV2Enabled()) return 0
+    try { return await this.store.cleanupExpired(now) } catch { throw unavailable() }
+  }
+
   private references(account: string, source: string | undefined): { accountRef: string; sourceRef: string } {
     const accountKey = this.config.get<string>('LOGIN_POLICY_ACCOUNT_HMAC_KEY')
     const sourceKey = this.config.get<string>('LOGIN_POLICY_SOURCE_HMAC_KEY')
     if (!accountKey || !sourceKey || Buffer.byteLength(accountKey) < 32 || Buffer.byteLength(sourceKey) < 32) throw unavailable()
     return {
       accountRef: createHmac('sha256', accountKey).update('login-policy-account-v2\0').update(account.trim()).digest('hex'),
-      sourceRef: createHmac('sha256', sourceKey).update('login-policy-source-v2\0').update(source ?? 'unknown').digest('hex'),
+      sourceRef: createHmac('sha256', sourceKey).update('login-policy-source-v2\0').update(source?.trim() || 'unknown').digest('hex'),
     }
   }
 
@@ -94,8 +114,7 @@ const blocked = (scope: Scope | 'legacy', until: Date, now: Date): LoginPolicyDe
 })
 
 const nextFailure = (row: LoginPolicyRow, now: Date, limit: number, cooldownMs: number): LoginPolicyRow => {
-  const reset = row.windowStartedAt.getTime() + WINDOW_MS <= now.getTime() ||
-    (row.cooldownUntil !== null && row.cooldownUntil <= now)
+  const reset = row.windowStartedAt.getTime() + WINDOW_MS <= now.getTime()
   const failureCount = (reset ? 0 : row.failureCount) + 1
   return {
     ...row,
@@ -149,5 +168,22 @@ export class PrismaLoginPolicyStateStore implements LoginPolicyStateStore {
     }
     if (transaction) await clear(transaction)
     else await this.prisma.$transaction(clear, { maxWait: 2_000, timeout: 10_000 })
+  }
+
+  async cleanupExpired(now: Date): Promise<number> {
+    const candidates = await this.prisma.$queryRaw<Array<{ identifier: string }>>`
+      SELECT DISTINCT identifier FROM login_policy_states
+      WHERE expires_at <= ${now} ORDER BY identifier LIMIT 100`
+    if (candidates.length === 0) return 0
+    const identifiers = candidates.map((row) => row.identifier)
+    return this.prisma.$transaction(async (tx) => {
+      // Match login/reset lock ordering so cleanup cannot remove a row in use.
+      for (const identifier of identifiers) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${identifier}, 0)) IS NULL AS locked`
+      }
+      return tx.$executeRaw`
+        DELETE FROM login_policy_states
+        WHERE expires_at <= ${now} AND identifier IN (${Prisma.join(identifiers)})`
+    }, { maxWait: 2_000, timeout: 10_000 })
   }
 }

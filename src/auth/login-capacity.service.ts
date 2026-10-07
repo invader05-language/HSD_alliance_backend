@@ -15,7 +15,10 @@ interface Waiter {
   abort?: () => void
 }
 
-const busy = () => new DomainError('AUTHENTICATION_BUSY', 'Authentication is temporarily busy. Please try again.', 503)
+const busy = () => Object.assign(
+  new DomainError('AUTHENTICATION_BUSY', 'Authentication is temporarily busy. Please try again.', 503),
+  { retryAfterSeconds: 1 },
+)
 const positive = (value: number | undefined, fallback: number) => Number.isSafeInteger(value) && value! > 0 ? value! : fallback
 
 @Injectable()

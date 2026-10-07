@@ -19,6 +19,8 @@ export class ErrorResponse {
   @ApiProperty({ example: 'req_01' }) requestId!: string
   @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' } })
   fieldErrors?: Record<string, string>
+  @ApiPropertyOptional({ type: 'integer', minimum: 0, maximum: 3600, description: 'Retry delay in seconds for rate limits or temporary login unavailability (HTTP 423, 429, or 503).' })
+  retryAfterSeconds?: number
 }
 
 export class RecruitmentCenterResponseDto {

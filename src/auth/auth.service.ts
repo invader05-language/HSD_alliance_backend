@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import type { Prisma } from '@prisma/client'
 import { AuditService } from '../audit/audit.service'
 import { DomainError } from '../common/errors/domain-error'
@@ -8,6 +8,8 @@ import { PasswordService } from './password.service'
 import { assertPasswordPolicy } from './password-policy'
 import { AuthRequestContext, CreatedSession, SessionService } from './session.service'
 import { LoginDiagnosticsService, type LoginDiagnosticOutcome } from './login-diagnostics.service'
+import { LoginPolicyService, type LoginPolicyDecision } from './login-policy.service'
+import { LoginCapacityService } from './login-capacity.service'
 
 const LOGIN_LOCK_DURATION_MS = 30 * 60 * 1000
 const LOGIN_IP_FAILURE_LIMIT = 10
@@ -17,6 +19,7 @@ const LOGIN_TRANSACTION_MAX_ATTEMPTS = 3
 const LOGIN_VERIFICATION_MAX_ATTEMPTS = 2
 const LOGIN_TRANSACTION_MAX_WAIT_MS = 10_000
 const LOGIN_TRANSACTION_TIMEOUT_MS = 15_000
+const loginLogger = new Logger('AuthService')
 
 interface LoginSnapshot {
   id: string
@@ -41,9 +44,12 @@ export class AuthService {
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
     private readonly diagnostics: LoginDiagnosticsService = new LoginDiagnosticsService(),
+    @Optional() private readonly policy?: LoginPolicyService,
+    @Optional() private readonly capacity?: LoginCapacityService,
   ) {}
 
   async login(username: string, password: string, context: AuthRequestContext, rememberMe = false): Promise<CreatedSession> {
+    if (this.useV2()) return this.loginV2(username, password, context, rememberMe)
     const startedAt = Date.now()
     let reservation: IpLoginReservation | undefined
     let releaseReservationOnError = true
@@ -219,6 +225,118 @@ export class AuthService {
     }
   }
 
+  private useV2(): boolean {
+    if (this.policy) return this.policy.isV2Enabled()
+    if (process.env.AUTH_LOGIN_POLICY === 'v2') {
+      throw new DomainError('AUTH_LOGIN_POLICY_UNAVAILABLE', 'Login is temporarily unavailable. Please try again.', 503)
+    }
+    return false
+  }
+
+  private async loginV2(usernameInput: string, password: string, context: AuthRequestContext, rememberMe: boolean): Promise<CreatedSession> {
+    const policy = this.policy!
+    const username = usernameInput.trim()
+    const source = context.ipAddress?.trim() || undefined
+    const startedAt = Date.now()
+    let verificationAttemptCount = 0
+    let diagnosticOutcome: LoginDiagnosticOutcome = 'INTERNAL_ERROR'
+    let diagnosticReason = 'unhandled_error'
+    let diagnosticStatus = 500
+    let diagnosticLimitScope: string | undefined
+    let diagnosticRetryAfter: number | undefined
+    let failureOrigin: 'database' | 'verification' = 'database'
+    try {
+      if (!this.capacity) throw new DomainError('AUTHENTICATION_BUSY', 'Authentication is temporarily busy. Please try again.', 503)
+      for (let round = 1; round <= LOGIN_VERIFICATION_MAX_ATTEMPTS; round += 1) {
+        const account = await this.prisma.account.findUnique({ where: { username } })
+        const preflight = await policy.check(username, source, context.now, account?.lockedUntil)
+        if (preflight.kind === 'BLOCKED') throw policyBlock(preflight)
+        failureOrigin = 'verification'
+        const verified = await this.capacity.run(async () => {
+          verificationAttemptCount += 1
+          return this.passwords.verify(account?.passwordHash ?? DUMMY_PASSWORD_HASH, password)
+        })
+        failureOrigin = 'database'
+        if (!verified || !account) {
+          const failure = await policy.recordFailure(username, source, context.now, account?.lockedUntil)
+          if (failure.kind === 'BLOCKED') throw policyBlock(failure)
+          diagnosticOutcome = 'INVALID_CREDENTIALS'
+          diagnosticReason = account ? 'invalid_password' : 'unknown_account'
+          diagnosticStatus = 401
+          return this.rejectInvalidLogin()
+        }
+        if (account.status === 'DISABLED') throw new DomainError('ACCOUNT_DISABLED', 'This account is disabled', 403)
+        const outcome = await this.completeLoginDecision(account, true, context, rememberMe, true)
+        if (outcome.kind === 'RETRY') {
+          if (round === LOGIN_VERIFICATION_MAX_ATTEMPTS) {
+            throw new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500)
+          }
+          continue
+        }
+        if (outcome.kind === 'CREDENTIAL_REPLACED') throw new DomainError('AUTH_STATE_CHANGED', 'Authentication state changed; please try again', 409)
+        if (outcome.kind === 'DISABLED') throw new DomainError('ACCOUNT_DISABLED', 'This account is disabled', 403)
+        if (outcome.kind === 'LOCKED') throw policyBlock({
+          kind: 'BLOCKED', scope: 'legacy',
+          retryAfterSeconds: Math.max(0, Math.ceil(((account.lockedUntil?.getTime() ?? context.now.getTime()) - context.now.getTime()) / 1000)),
+        })
+        if (outcome.kind === 'SESSION') {
+          // The session transaction has committed. Cleanup is independent so a
+          // storage error cannot turn a committed login into a failed response.
+          try { await policy.clearAccount(account.username) }
+          catch { loginLogger.warn('V2 login policy cleanup failed after committed session') }
+          diagnosticOutcome = 'SUCCESS'
+          diagnosticReason = 'authenticated'
+          diagnosticStatus = 201
+          return outcome.session
+        }
+      }
+      throw new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500)
+    } catch (cause) {
+      let error = cause
+      if (error instanceof DomainError) {
+        diagnosticStatus = error.status
+        diagnosticRetryAfter = error.retryAfterSeconds
+        if (error.code === 'LOGIN_RATE_LIMITED' || error.code === 'LOGIN_ACCOUNT_LOCKED') {
+          diagnosticOutcome = 'RATE_LIMITED'
+          diagnosticReason = 'login_policy_limit'
+          diagnosticLimitScope = (error as DomainError & { limitScope?: string }).limitScope
+        } else if (error.code === 'AUTHENTICATION_BUSY') {
+          diagnosticOutcome = 'CAPACITY_ERROR'
+          diagnosticReason = 'verification_capacity'
+        } else if (error.code === 'AUTH_LOGIN_POLICY_UNAVAILABLE') {
+          diagnosticOutcome = 'DATABASE_ERROR'
+          diagnosticReason = 'login_policy_unavailable'
+        } else if (error.code === 'INVALID_CREDENTIALS') {
+          diagnosticOutcome = 'INVALID_CREDENTIALS'
+          diagnosticReason = 'invalid_password'
+        } else if (error.code === 'ACCOUNT_DISABLED') {
+          diagnosticOutcome = 'ACCOUNT_DISABLED'
+          diagnosticReason = 'account_disabled'
+        } else if (error.code === 'AUTH_STATE_CHANGED') {
+          diagnosticOutcome = 'AUTH_STATE_CHANGED'
+          diagnosticReason = 'password_hash_changed'
+        } else if (error.status >= 500) {
+          diagnosticOutcome = 'DATABASE_ERROR'
+          diagnosticReason = 'database_error'
+        }
+      } else {
+        diagnosticOutcome = failureOrigin === 'database' ? 'DATABASE_ERROR' : 'INTERNAL_ERROR'
+        diagnosticReason = failureOrigin === 'database' ? 'database_error' : 'unexpected_error'
+        error = new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500, undefined, error)
+      }
+      throw error
+    } finally {
+      try {
+        await this.diagnostics.record({
+          startedAt, requestId: context.requestId, username, source,
+          outcome: diagnosticOutcome, reason: diagnosticReason, httpStatus: diagnosticStatus,
+          limitScope: diagnosticLimitScope, retryAfterSeconds: diagnosticRetryAfter,
+          verificationAttemptCount,
+        })
+      } catch { /* Diagnostics cannot alter the login result. */ }
+    }
+  }
+
   async changePassword(accountId: string, newPassword: string, context: AuthRequestContext, rememberMe = false): Promise<CreatedSession> {
     if (!context.requestId.trim()) {
       throw new DomainError('REQUEST_ID_REQUIRED', 'A password change requires a request ID', 400)
@@ -234,6 +352,7 @@ export class AuthService {
         where: { id: accountId },
         data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null, version: { increment: 1 } },
       })
+      if (this.useV2()) await this.policy!.clearAccount(existing.username, tx)
       await this.sessions.revokeAll(updated.id, context.now, tx)
       await this.audit.record(tx, {
         actorAccountId: updated.id,
@@ -327,6 +446,7 @@ export class AuthService {
     verified: boolean,
     context: AuthRequestContext,
     rememberMe: boolean,
+    v2 = false,
   ) {
     const accounts = await tx.$queryRaw<Array<LoginSnapshot>>`
         SELECT failed_login_count AS "failedLoginCount", locked_until AS "lockedUntil"
@@ -345,7 +465,7 @@ export class AuthService {
     if (!sameTime(current.lockedUntil, snapshot.lockedUntil)) return { kind: 'RETRY' as const }
     if (current.lockedUntil && current.lockedUntil > context.now) return { kind: 'LOCKED' as const }
 
-    if (!verified) {
+    if (!verified && !v2) {
       const count = current.lockedUntil && current.lockedUntil <= context.now ? 1 : current.failedLoginCount + 1
       const locked = count >= 5
       await tx.account.update({
@@ -358,9 +478,10 @@ export class AuthService {
       return { kind: locked ? 'LOCKED' as const : 'INVALID' as const }
     }
 
+    if (!verified) return { kind: 'INVALID' as const }
     const updated = await tx.account.update({
       where: { id: current.id },
-      data: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: context.now },
+      data: v2 ? { lastLoginAt: context.now } : { failedLoginCount: 0, lockedUntil: null, lastLoginAt: context.now },
     })
     await this.sessions.revokeAll(updated.id, context.now, tx)
     return { kind: 'SESSION' as const, session: await this.sessions.create(updated, context, { rememberMe, transaction: tx }) }
@@ -371,6 +492,7 @@ export class AuthService {
     verified: boolean,
     context: AuthRequestContext,
     rememberMe: boolean,
+    v2 = false,
   ) {
     for (let attempt = 1; attempt <= LOGIN_TRANSACTION_MAX_ATTEMPTS; attempt += 1) {
       let transactionStarted = false
@@ -378,7 +500,7 @@ export class AuthService {
         return await this.prisma.$transaction(
           (transaction) => {
             transactionStarted = true
-            return this.completeKnownLogin(transaction, snapshot, verified, context, rememberMe)
+            return this.completeKnownLogin(transaction, snapshot, verified, context, rememberMe, v2)
           },
           { maxWait: LOGIN_TRANSACTION_MAX_WAIT_MS, timeout: LOGIN_TRANSACTION_TIMEOUT_MS },
         )
@@ -396,6 +518,18 @@ export class AuthService {
     }
     throw new DomainError('AUTHENTICATION_BUSY', 'Authentication is temporarily busy. Please try again.', 503)
   }
+}
+
+const policyBlock = (decision: Extract<LoginPolicyDecision, { kind: 'BLOCKED' }>): DomainError => {
+  const combo = decision.scope === 'combo'
+  const error = new DomainError(
+    combo ? 'LOGIN_RATE_LIMITED' : 'LOGIN_ACCOUNT_LOCKED',
+    combo ? 'Too many login attempts. Please try again later.' : 'This account is temporarily locked',
+    combo ? 429 : 423,
+  ) as DomainError & { limitScope?: string }
+  error.retryAfterSeconds = decision.retryAfterSeconds
+  error.limitScope = decision.scope
+  return error
 }
 
 const sameTime = (left: Date | null, right: Date | null): boolean =>

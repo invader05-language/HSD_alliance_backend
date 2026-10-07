@@ -6,6 +6,7 @@ import { AuthController } from './auth.controller'
 import { LoginDiagnosticsService } from './login-diagnostics.service'
 import { LoginPolicyService, PrismaLoginPolicyStateStore } from './login-policy.service'
 import { LoginCapacityService } from './login-capacity.service'
+import { LoginPolicyCleanupService } from './login-policy-cleanup.service'
 import { AdminGuard } from './guards/admin.guard'
 import { CapabilityGuard } from './guards/capability.guard'
 import { OwnerGuard } from './guards/owner.guard'
@@ -20,6 +21,7 @@ import { SessionService } from './session.service'
     PasswordService,
     SessionService,
     PrismaLoginPolicyStateStore,
+    LoginPolicyCleanupService,
     {
       provide: LoginPolicyService,
       inject: [PrismaLoginPolicyStateStore, ConfigService],

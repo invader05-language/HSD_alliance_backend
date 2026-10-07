@@ -185,12 +185,26 @@ describe('login diagnostics', () => {
     expect(JSON.stringify(toErrorResponse(error, 'req-safe'))).not.toContain(secret)
     const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
     const reply = { status: () => reply, send: () => undefined }
-    const host = { switchToHttp: () => ({ getRequest: () => ({ requestId: 'req-safe' }), getResponse: () => reply }) }
+    const host = { switchToHttp: () => ({ getRequest: () => ({ requestId: `${secret}-request` }), getResponse: () => reply }) }
     try {
       new HttpErrorFilter().catch(error, host as never)
       expect(log).toHaveBeenCalled()
       expect(JSON.stringify(log.mock.calls)).not.toContain(secret)
     } finally { log.mockRestore() }
+  })
+
+  it('returns only safe retry metadata for login limits and sets Retry-After', () => {
+    const limited = Object.assign(new DomainError('LOGIN_RATE_LIMITED', 'Too many attempts', 429), { retryAfterSeconds: 42 })
+    expect(toErrorResponse(limited, 'req-retry')).toMatchObject({
+      status: 429, body: { retryAfterSeconds: 42 },
+    })
+    const headers: Record<string, string> = {}
+    const reply = { header: (name: string, value: string) => { headers[name] = value; return reply }, status: () => reply, send: () => undefined }
+    const host = { switchToHttp: () => ({ getRequest: () => ({ requestId: 'req-retry' }), getResponse: () => reply }) }
+    new HttpErrorFilter().catch(limited, host as never)
+    expect(headers['Retry-After']).toBe('42')
+    const bad = Object.assign(new DomainError('AUTHENTICATION_FAILED', 'Authentication failed', 500), { retryAfterSeconds: 42 })
+    expect(toErrorResponse(bad, 'req-retry').body).not.toHaveProperty('retryAfterSeconds')
   })
 
   it('preserves a state-changed response and matching diagnostic when IP reservation cleanup fails', async () => {

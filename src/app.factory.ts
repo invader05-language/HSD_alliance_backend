@@ -290,6 +290,7 @@ export function configurePhaseOneOpenApiContract(document: OpenAPIObject): void 
       message: { type: 'string', example: 'Request could not be processed' },
       requestId: { type: 'string', example: 'req_01' },
       fieldErrors: { type: 'object', additionalProperties: { type: 'string' } },
+      retryAfterSeconds: { type: 'integer', minimum: 0, maximum: 3600, description: 'Optional retry delay for HTTP 423, 429, or 503.' },
     },
   }
   document.components.responses.ErrorResponse = {

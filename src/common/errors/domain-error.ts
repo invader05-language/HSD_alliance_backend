@@ -1,4 +1,5 @@
 export class DomainError extends Error {
+  retryAfterSeconds?: number
   constructor(
     readonly code: string,
     message: string,

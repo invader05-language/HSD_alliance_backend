@@ -14,7 +14,7 @@ describe('login verification capacity', () => {
     const activeOne = capacity.run(() => first.promise)
     const activeTwo = capacity.run(() => second.promise.then(() => { throw new Error('verify failed') }))
     const waiting = capacity.run(async () => 'third')
-    await expect(capacity.run(async () => 'fourth')).rejects.toMatchObject({ code: 'AUTHENTICATION_BUSY', status: 503 })
+    await expect(capacity.run(async () => 'fourth')).rejects.toMatchObject({ code: 'AUTHENTICATION_BUSY', status: 503, retryAfterSeconds: 1 })
     first.resolve()
     await expect(activeOne).resolves.toBeUndefined()
     await expect(waiting).resolves.toBe('third')
