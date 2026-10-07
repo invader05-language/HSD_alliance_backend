@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { AuthService } from '../src/auth/auth.service'
 import { AuditService } from '../src/audit/audit.service'
 import { DomainError } from '../src/common/errors/domain-error'
+import { LoginDiagnosticsService } from '../src/auth/login-diagnostics.service'
 import type { LoginPolicyDecision } from '../src/auth/login-policy.service'
 
 const context = { now: new Date('2026-10-07T00:00:00.000Z'), ipAddress: ' 203.0.113.1 ', requestId: 'req-v2' }
@@ -68,6 +69,26 @@ describe('AuthService V2 policy integration', () => {
     expect(recorded).toBe(0)
   })
 
+  it('does not misclassify a runtime V2 login failure as a policy configuration failure', async () => {
+    const events: Array<{ reason: string }> = []
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: '0123456789abcdef0123456789abcdef',
+      sourceHmacKey: 'abcdef0123456789abcdef0123456789',
+      sink: { write: (event) => { events.push({ reason: event.reason }) } },
+    })
+    const policy = {
+      isV2Enabled: () => true,
+      check: async () => { throw new Error('state unavailable') },
+      recordFailure: async () => ({ kind: 'ALLOW' } as const),
+      clearAccount: async () => undefined,
+    }
+    const auth = new AuthService({ account: { findUnique: async () => account } } as never,
+      { verify: async () => false } as never, {} as never, new AuditService(), diagnostics, policy as never,
+      { run: async (work: () => Promise<boolean>) => work() } as never)
+    await expect(auth.login('member', 'password', context)).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED', status: 500 })
+    expect(events.map((event) => event.reason)).not.toContain('login_policy_configuration')
+  })
+
   it('preserves the v1 shared IP bucket decision when policy is not v2', async () => {
     let verified = 0
     const policy = { isV2Enabled: () => false }
@@ -97,19 +118,19 @@ describe('AuthService V2 policy integration', () => {
     expect(hashes).toHaveLength(1)
   })
 
-  it('keeps a committed session successful when target V2 cleanup fails', async () => {
-    let committed = false
+  it('clears V2 state and legacy lock fields inside the login transaction', async () => {
+    let clearTx: unknown
     let clears = 0
     const policy = {
       isV2Enabled: () => true,
       check: async () => ({ kind: 'ALLOW' } as const),
       recordFailure: async () => ({ kind: 'ALLOW' } as const),
-      clearAccount: async (name: string) => { expect(name).toBe('member'); expect(committed).toBe(true); clears += 1; throw new Error('cleanup unavailable') },
+      clearAccount: async (name: string, txArg: unknown) => { expect(name).toBe('member'); clearTx = txArg; clears += 1 },
     }
     const prisma = {
       account: { findUnique: async () => account },
       $transaction: async (callback: (transaction: unknown) => Promise<unknown>) => {
-        const result = await callback(tx()); committed = true; return result
+        return callback(tx())
       },
     }
     const sessions = { revokeAll: async () => undefined, create: async () => session }
@@ -117,6 +138,7 @@ describe('AuthService V2 policy integration', () => {
       sessions as never, new AuditService(), undefined, policy as never, { run: async (work: () => Promise<boolean>) => work() } as never)
     await expect(auth.login('member', 'password', context)).resolves.toBe(session)
     expect(clears).toBe(1)
+    expect(clearTx).toBeDefined()
   })
 
   it('clears only the target V2 account inside a change-password transaction', async () => {

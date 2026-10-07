@@ -72,6 +72,16 @@ describe('login policy v2', () => {
     expect([...store.states.values()].find((row) => row.sourceRef !== '')?.failureCount).toBe(2)
   })
 
+  it('fails closed when unsupported key rotation is configured instead of allowing a bypass', async () => {
+    const rotating = new LoginPolicyService(new MemoryStore(), new ConfigService({
+      AUTH_LOGIN_POLICY: 'v2',
+      LOGIN_POLICY_ACCOUNT_HMAC_KEY: key,
+      LOGIN_POLICY_SOURCE_HMAC_KEY: `${key}-source`,
+      LOGIN_POLICY_ACCOUNT_HMAC_KEY_PREVIOUS: `${key}-previous`,
+    }))
+    await expect(rotating.check('one', 'ip', at(0))).rejects.toMatchObject({ code: 'AUTH_LOGIN_POLICY_UNAVAILABLE', status: 503 })
+  })
+
   it('L2: five failures for one account and source cause a 60 second combo cooldown', async () => {
     const { service } = policy()
     for (let i = 0; i < 4; i++) expect(await service.recordFailure('one', 'ip-a', at(0))).toEqual({ kind: 'ALLOW' })
@@ -89,6 +99,16 @@ describe('login policy v2', () => {
     expect(await service.check('one', 'new-ip', at(1))).toMatchObject({ kind: 'BLOCKED', scope: 'account' })
     expect(await service.check('two', 'ip-19', at(1))).toEqual({ kind: 'ALLOW' })
     expect(await service.check('one', 'new-ip', at(5))).toEqual({ kind: 'ALLOW' })
+  })
+
+  it('starts a fresh account observation window when account cooldown expires', async () => {
+    const { service, store } = policy()
+    for (let i = 0; i < 20; i++) await service.recordFailure('one', `ip-${i}`, at(0))
+    expect(await service.check('one', 'new-ip', at(5))).toEqual({ kind: 'ALLOW' })
+    const accountAfterExpiry = [...store.states.values()].find((row) => row.sourceRef === '')!
+    expect(accountAfterExpiry.failureCount).toBe(0)
+    expect(accountAfterExpiry.windowStartedAt).toEqual(at(5))
+    expect(await service.recordFailure('one', 'new-ip', at(5))).toEqual({ kind: 'ALLOW' })
   })
 
   it('L4: blocked attempts do not increase counts or extend cooldowns', async () => {

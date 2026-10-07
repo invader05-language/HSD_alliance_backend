@@ -48,6 +48,13 @@ export interface LoginDiagnosticsOptions {
   logger?: Pick<Logger, 'warn' | 'error'>
 }
 
+export function assertLoginDiagnosticsConfiguration(input: Pick<LoginDiagnosticsOptions, 'accountHmacKey' | 'sourceHmacKey'> & { nodeEnv?: string }): void {
+  if (input.nodeEnv !== 'production') return
+  if (!input.accountHmacKey || !input.sourceHmacKey || Buffer.byteLength(input.accountHmacKey, 'utf8') < 32 || Buffer.byteLength(input.sourceHmacKey, 'utf8') < 32) {
+    throw new Error('LOGIN_DIAGNOSTICS_ACCOUNT_HMAC_KEY and LOGIN_DIAGNOSTICS_SOURCE_HMAC_KEY must be configured in production')
+  }
+}
+
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const DEFAULT_MAX_EVENTS = 256
 const DEFAULT_SINK_TIMEOUT_MS = 50
@@ -114,7 +121,9 @@ export class LoginDiagnosticsService {
       releaseId: this.releaseId,
       strategyVersion: this.strategyVersion,
       attemptId: randomBytes(12).toString('base64url'),
-      requestId: `req_${createHmac('sha256', this.accountHmacKey).update('request-id\0').update(input.requestId).digest('hex')}`,
+      // requestId is generated at the HTTP boundary and is retained verbatim so
+      // operators can correlate diagnostics with the response and access logs.
+      requestId: input.requestId,
       accountRef: this.reference(this.accountHmacKey, input.username ?? 'unknown'),
       sourceRef: this.reference(this.sourceHmacKey, input.source ?? 'unknown'),
       keyVersion: this.keyVersion,

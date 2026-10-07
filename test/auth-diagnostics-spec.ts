@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Logger } from '@nestjs/common'
 import { AuthService } from '../src/auth/auth.service'
 import { AuditService } from '../src/audit/audit.service'
-import { LoginDiagnosticsService, type LoginDiagnosticEvent } from '../src/auth/login-diagnostics.service'
+import { assertLoginDiagnosticsConfiguration, LoginDiagnosticsService, type LoginDiagnosticEvent } from '../src/auth/login-diagnostics.service'
 import { DomainError } from '../src/common/errors/domain-error'
 import { HttpErrorFilter, toErrorResponse } from '../src/common/errors/http-error.filter'
 
@@ -22,7 +22,7 @@ describe('login diagnostics', () => {
 
     await diagnostics.record({
       startedAt: Date.now() - 5,
-      requestId: '2026012042',
+      requestId: 'req_server_opaque_001',
       username: 'student-2026012042',
       source: '203.0.113.10',
       outcome: 'INVALID_CREDENTIALS',
@@ -37,7 +37,7 @@ describe('login diagnostics', () => {
       releaseId: 'release-test',
       strategyVersion: 'login-v1',
       attemptId: expect.any(String),
-      requestId: expect.stringMatching(/^req_[a-f0-9]{64}$/),
+      requestId: 'req_server_opaque_001',
       accountRef: expect.stringMatching(/^[a-f0-9]{64}$/),
       sourceRef: expect.stringMatching(/^[a-f0-9]{64}$/),
       keyVersion: '2026-10',
@@ -48,7 +48,6 @@ describe('login diagnostics', () => {
       verificationAttemptCount: 1,
     })
     expect(JSON.stringify(events[0])).not.toContain('student-2026012042')
-    expect(JSON.stringify(events[0])).not.toContain('2026012042')
     expect(JSON.stringify(events[0])).not.toContain('203.0.113.10')
     expect(Object.keys(events[0]).sort()).toEqual([
       'accountRef', 'attemptId', 'durationMs', 'httpStatus', 'keyVersion', 'occurredAt',
@@ -79,8 +78,8 @@ describe('login diagnostics', () => {
 
     expect(diagnostics.snapshot()).toHaveLength(2)
     expect(diagnostics.snapshot().map((event) => event.requestId)).toEqual([
-      expect.stringMatching(/^req_[a-f0-9]{64}$/),
-      expect.stringMatching(/^req_[a-f0-9]{64}$/),
+      'req-2',
+      'req-3',
     ])
     expect(diagnostics.getDropCount()).toBe(3)
     expect(diagnostics.getEvictionCount()).toBe(1)
@@ -207,6 +206,12 @@ describe('login diagnostics', () => {
     expect(toErrorResponse(bad, 'req-retry').body).not.toHaveProperty('retryAfterSeconds')
   })
 
+  it('requires diagnostic HMAC keys in production but permits local test startup', () => {
+    expect(() => assertLoginDiagnosticsConfiguration({ nodeEnv: 'production' })).toThrow(/HMAC_KEY/)
+    expect(() => assertLoginDiagnosticsConfiguration({ nodeEnv: 'test' })).not.toThrow()
+    expect(() => assertLoginDiagnosticsConfiguration({ nodeEnv: 'production', accountHmacKey: key, sourceHmacKey: `${key}-source` })).not.toThrow()
+  })
+
   it('preserves a state-changed response and matching diagnostic when IP reservation cleanup fails', async () => {
     const events: LoginDiagnosticEvent[] = []
     const warnings: string[] = []
@@ -309,12 +314,12 @@ describe('login diagnostics', () => {
     const auth = new AuthService(prisma as never, {} as never, {} as never, new AuditService(), diagnostics)
 
     await expect(auth.login('member', 'password', {
-      now, ipAddress: '203.0.113.10', requestId: '203.0.113.10',
+      now, ipAddress: '203.0.113.10', requestId: 'req-ip-window',
     })).rejects.toMatchObject({ code: 'LOGIN_RATE_LIMITED', status: 429 })
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({
       outcome: 'RATE_LIMITED', limitScope: 'ip', retryAfterSeconds: 180,
-      requestId: expect.stringMatching(/^req_[a-f0-9]{64}$/),
+      requestId: 'req-ip-window',
     })
     expect(JSON.stringify(events[0])).not.toContain('203.0.113.10')
   })

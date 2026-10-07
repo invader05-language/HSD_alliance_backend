@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { Injectable, Logger, Optional } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import type { Prisma } from '@prisma/client'
 import { AuditService } from '../audit/audit.service'
 import { DomainError } from '../common/errors/domain-error'
@@ -19,10 +19,10 @@ const LOGIN_TRANSACTION_MAX_ATTEMPTS = 3
 const LOGIN_VERIFICATION_MAX_ATTEMPTS = 2
 const LOGIN_TRANSACTION_MAX_WAIT_MS = 10_000
 const LOGIN_TRANSACTION_TIMEOUT_MS = 15_000
-const loginLogger = new Logger('AuthService')
 
 interface LoginSnapshot {
   id: string
+  username: string
   passwordHash: string
   status: string
   mustChangePassword: boolean
@@ -49,7 +49,20 @@ export class AuthService {
   ) {}
 
   async login(username: string, password: string, context: AuthRequestContext, rememberMe = false): Promise<CreatedSession> {
-    if (this.useV2()) return this.loginV2(username, password, context, rememberMe)
+    let v2Enabled = false
+    try {
+      v2Enabled = this.useV2()
+    } catch (error) {
+      try {
+        await this.diagnostics.record({
+          startedAt: Date.now(), requestId: context.requestId, username, source: context.ipAddress,
+          outcome: 'DATABASE_ERROR', reason: 'login_policy_configuration',
+          httpStatus: error instanceof DomainError ? error.status : 503, verificationAttemptCount: 0,
+        })
+      } catch { /* diagnostics must not replace configuration failure */ }
+      throw error
+    }
+    if (v2Enabled) return this.loginV2(username, password, context, rememberMe)
     const startedAt = Date.now()
     let reservation: IpLoginReservation | undefined
     let releaseReservationOnError = true
@@ -280,10 +293,6 @@ export class AuthService {
           retryAfterSeconds: Math.max(0, Math.ceil(((account.lockedUntil?.getTime() ?? context.now.getTime()) - context.now.getTime()) / 1000)),
         })
         if (outcome.kind === 'SESSION') {
-          // The session transaction has committed. Cleanup is independent so a
-          // storage error cannot turn a committed login into a failed response.
-          try { await policy.clearAccount(account.username) }
-          catch { loginLogger.warn('V2 login policy cleanup failed after committed session') }
           diagnosticOutcome = 'SUCCESS'
           diagnosticReason = 'authenticated'
           diagnosticStatus = 201
@@ -481,8 +490,9 @@ export class AuthService {
     if (!verified) return { kind: 'INVALID' as const }
     const updated = await tx.account.update({
       where: { id: current.id },
-      data: v2 ? { lastLoginAt: context.now } : { failedLoginCount: 0, lockedUntil: null, lastLoginAt: context.now },
+      data: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: context.now },
     })
+    if (v2) await this.policy!.clearAccount(snapshot.username, tx)
     await this.sessions.revokeAll(updated.id, context.now, tx)
     return { kind: 'SESSION' as const, session: await this.sessions.create(updated, context, { rememberMe, transaction: tx }) }
   }

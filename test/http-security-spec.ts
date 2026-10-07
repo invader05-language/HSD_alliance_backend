@@ -297,7 +297,7 @@ describe('HTTP request boundary', () => {
     expect(response.headers['x-content-type-options']).toBe('nosniff')
   })
 
-  it('preserves an accepted client request ID and permits the configured credentialed origin', async () => {
+  it('ignores a client request ID and emits a server-generated ID while permitting the configured credentialed origin', async () => {
     const response = await app.inject({
       method: 'GET',
       url: '/api/v1/health/live',
@@ -307,7 +307,8 @@ describe('HTTP request boundary', () => {
       },
     })
 
-    expect(response.headers['x-request-id']).toBe('client-request-001')
+    expect(response.headers['x-request-id']).toMatch(/^req_[A-Za-z0-9_-]{20,}$/)
+    expect(response.headers['x-request-id']).not.toBe('client-request-001')
     expect(response.headers['access-control-allow-origin']).toBe(
       'http://localhost:3000',
     )

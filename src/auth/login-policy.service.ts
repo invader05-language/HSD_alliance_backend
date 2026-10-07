@@ -43,6 +43,9 @@ export class LoginPolicyService {
   isV2Enabled(): boolean {
     const mode = this.config.get<string>('AUTH_LOGIN_POLICY') ?? 'v1'
     if (mode !== 'v1' && mode !== 'v2') throw unavailable()
+    if (mode === 'v2' && (this.config.get<string>('LOGIN_POLICY_ACCOUNT_HMAC_KEY_PREVIOUS') || this.config.get<string>('LOGIN_POLICY_SOURCE_HMAC_KEY_PREVIOUS'))) {
+      throw unavailable()
+    }
     return mode === 'v2'
   }
 
@@ -53,7 +56,9 @@ export class LoginPolicyService {
       return await this.store.withLockedStates(refs.accountRef, refs.sourceRef, now, async (rows, save) => {
         for (const scope of ['account', 'combo'] as const) {
           if (rows[scope].cooldownUntil && rows[scope].cooldownUntil <= now) {
-            rows[scope] = { ...rows[scope], cooldownUntil: null }
+            rows[scope] = scope === 'account'
+              ? { ...rows[scope], windowStartedAt: now, failureCount: 0, cooldownUntil: null }
+              : { ...rows[scope], cooldownUntil: null }
             await save(scope, rows[scope])
           }
         }
@@ -69,7 +74,7 @@ export class LoginPolicyService {
       return await this.store.withLockedStates(refs.accountRef, refs.sourceRef, now, async (rows, save) => {
         const priorBlock = this.currentBlock(rows, now, legacyLockedUntil)
         if (priorBlock) return priorBlock
-        const accountRow = nextFailure(rows.account, now, 20, ACCOUNT_COOLDOWN_MS)
+        const accountRow = nextFailure(rows.account, now, 20, ACCOUNT_COOLDOWN_MS, true)
         const comboRow = nextFailure(rows.combo, now, 5, COMBO_COOLDOWN_MS)
         await save('account', accountRow)
         await save('combo', comboRow)
@@ -113,8 +118,9 @@ const blocked = (scope: Scope | 'legacy', until: Date, now: Date): LoginPolicyDe
   kind: 'BLOCKED', scope, retryAfterSeconds: Math.ceil((until.getTime() - now.getTime()) / 1000),
 })
 
-const nextFailure = (row: LoginPolicyRow, now: Date, limit: number, cooldownMs: number): LoginPolicyRow => {
-  const reset = row.windowStartedAt.getTime() + WINDOW_MS <= now.getTime()
+const nextFailure = (row: LoginPolicyRow, now: Date, limit: number, cooldownMs: number, resetOnCooldownExpiry = false): LoginPolicyRow => {
+  const reset = row.windowStartedAt.getTime() + WINDOW_MS <= now.getTime() ||
+    (resetOnCooldownExpiry && row.cooldownUntil !== null && row.cooldownUntil.getTime() <= now.getTime())
   const failureCount = (reset ? 0 : row.failureCount) + 1
   return {
     ...row,

@@ -7,19 +7,13 @@ declare module 'fastify' {
   }
 }
 
-const acceptedRequestId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
-const uuidFragment = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const opaqueRequestId = () => `req_${randomBytes(16).toString('base64url')}`
 
 export async function configureRequestContext(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<void> {
-  const suppliedId = request.headers['x-request-id']
-  const requestId =
-    typeof suppliedId === 'string' && acceptedRequestId.test(suppliedId) && !uuidFragment.test(suppliedId)
-      ? suppliedId
-      : opaqueRequestId()
+  const requestId = opaqueRequestId()
 
   request.requestId = requestId
   reply.header('X-Request-ID', requestId)

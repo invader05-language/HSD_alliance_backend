@@ -28,6 +28,7 @@ describe('shared error response OpenAPI contract', () => {
       const error = document.components?.schemas?.ErrorResponse as { properties?: Record<string, unknown>; required?: string[] }
       expect(error.properties?.retryAfterSeconds).toMatchObject({ type: 'integer', minimum: 0, maximum: 3600 })
       expect(error.required).not.toContain('retryAfterSeconds')
+      expect(document.paths['/error-contract']?.get?.responses?.['429']).toEqual({ $ref: '#/components/responses/ErrorResponse' })
     } finally { await app.close() }
   })
 })
