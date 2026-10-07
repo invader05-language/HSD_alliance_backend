@@ -66,6 +66,7 @@ export class LoginDiagnosticsService {
   private readonly logger: Pick<Logger, 'warn' | 'error'>
   private readonly events: LoginDiagnosticEvent[] = []
   private droppedCount = 0
+  private evictionCount = 0
   private ipReservationCleanupFailureCount = 0
   private pendingWrites = 0
 
@@ -129,7 +130,7 @@ export class LoginDiagnosticsService {
     this.events.push(event)
     if (this.events.length > this.maxEvents) {
       this.events.shift()
-      this.drop('journal_overflow')
+      this.evictionCount += 1
     }
     try {
       if (!this.sink) {
@@ -166,6 +167,10 @@ export class LoginDiagnosticsService {
 
   getDropCount(): number {
     return this.droppedCount
+  }
+
+  getEvictionCount(): number {
+    return this.evictionCount
   }
 
   reportIpReservationCleanupFailure(): void {

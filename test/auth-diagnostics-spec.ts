@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { Logger } from '@nestjs/common'
 import { AuthService } from '../src/auth/auth.service'
 import { AuditService } from '../src/audit/audit.service'
 import { LoginDiagnosticsService, type LoginDiagnosticEvent } from '../src/auth/login-diagnostics.service'
+import { DomainError } from '../src/common/errors/domain-error'
+import { HttpErrorFilter, toErrorResponse } from '../src/common/errors/http-error.filter'
 
 const key = '0123456789abcdef0123456789abcdef'
 
@@ -79,7 +82,8 @@ describe('login diagnostics', () => {
       expect.stringMatching(/^req_[a-f0-9]{64}$/),
       expect.stringMatching(/^req_[a-f0-9]{64}$/),
     ])
-    expect(diagnostics.getDropCount()).toBe(4)
+    expect(diagnostics.getDropCount()).toBe(3)
+    expect(diagnostics.getEvictionCount()).toBe(1)
   })
 
   it('bounds the time spent on a sink that never settles', async () => {
@@ -151,10 +155,42 @@ describe('login diagnostics', () => {
       diagnostics,
     )
 
-    await expect(auth.login('member', 'password', { now: new Date(), requestId: 'req-db' }))
-      .rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED', status: 500 })
+    const failure = new Error('database offline')
+    prisma.$queryRaw = async () => { throw failure }
+    await expect(auth.login('member', 'password', { now: new Date(), ipAddress: '203.0.113.10', requestId: 'req-db' }))
+      .rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED', status: 500, cause: failure })
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ outcome: 'DATABASE_ERROR', httpStatus: 500 })
+  })
+
+  it('classifies password verification crashes as internal errors while preserving the cause', async () => {
+    const events: LoginDiagnosticEvent[] = []
+    const failure = new Error('verification crashed')
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: key, sourceHmacKey: `${key}-source`,
+      sink: { write: (event) => { events.push(event) } },
+    })
+    const auth = new AuthService({ account: { findUnique: async () => null } } as never,
+      { verify: async () => { throw failure } } as never, {} as never, new AuditService(), diagnostics)
+    await expect(auth.login('member', 'secret', { now: new Date(), requestId: 'req-internal' }))
+      .rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED', status: 500, cause: failure })
+    expect(events[0]).toMatchObject({ outcome: 'INTERNAL_ERROR', reason: 'unexpected_error' })
+    expect(JSON.stringify(events[0])).not.toContain('secret')
+  })
+
+  it('keeps a raw exception message out of the public response and operator log', () => {
+    const secret = 'secret-password-123'
+    const error = new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500,
+      undefined, new Error(`driver failed for ${secret}`))
+    expect(JSON.stringify(toErrorResponse(error, 'req-safe'))).not.toContain(secret)
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+    const reply = { status: () => reply, send: () => undefined }
+    const host = { switchToHttp: () => ({ getRequest: () => ({ requestId: 'req-safe' }), getResponse: () => reply }) }
+    try {
+      new HttpErrorFilter().catch(error, host as never)
+      expect(log).toHaveBeenCalled()
+      expect(JSON.stringify(log.mock.calls)).not.toContain(secret)
+    } finally { log.mockRestore() }
   })
 
   it('preserves a state-changed response and matching diagnostic when IP reservation cleanup fails', async () => {
@@ -267,6 +303,23 @@ describe('login diagnostics', () => {
       requestId: expect.stringMatching(/^req_[a-f0-9]{64}$/),
     })
     expect(JSON.stringify(events[0])).not.toContain('203.0.113.10')
+  })
+
+  it('keeps the 429 when the optional retry-after lookup fails', async () => {
+    const events: LoginDiagnosticEvent[] = []
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: key, sourceHmacKey: `${key}-source`,
+      sink: { write: (event) => { events.push(event) } },
+    })
+    const auth = new AuthService({
+      $queryRaw: async () => [],
+      loginRateLimit: { findUnique: async () => { throw new Error('metadata unavailable for secret') } },
+    } as never, {} as never, {} as never, new AuditService(), diagnostics)
+    await expect(auth.login('member', 'secret', {
+      now: new Date(), ipAddress: '203.0.113.10', requestId: 'req-rate',
+    })).rejects.toMatchObject({ code: 'LOGIN_RATE_LIMITED', status: 429 })
+    expect(events[0]).toMatchObject({ outcome: 'RATE_LIMITED', httpStatus: 429 })
+    expect(JSON.stringify(events[0])).not.toContain('secret')
   })
 
   it('does not let a diagnostic sink failure turn a committed login into an error', async () => {

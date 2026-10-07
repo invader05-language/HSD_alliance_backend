@@ -115,6 +115,12 @@ export class HttpErrorFilter implements ExceptionFilter {
     const request = context.getRequest<FastifyRequest>()
     const reply = context.getResponse<FastifyReply>()
     const requestId = request.requestId ?? 'unknown'
+    if (exception instanceof DomainError && exception.cause instanceof Error) {
+      // Keep the original frames for operators without printing its message,
+      // which may contain a username, address, or supplied credential.
+      const frames = exception.cause.stack?.split(/\r?\n/).filter((line) => /^\s+at /.test(line)).join('\n')
+      this.logger.error(`Authentication failure for requestId=${requestId}`, frames)
+    }
     if (!(exception instanceof DomainError) && !(exception instanceof HttpException)) {
       this.logger.error(
         `Unhandled exception for requestId=${requestId}`,

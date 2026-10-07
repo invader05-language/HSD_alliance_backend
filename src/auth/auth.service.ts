@@ -53,13 +53,16 @@ export class AuthService {
     let diagnosticStatus = 500
     let diagnosticLimitScope: string | undefined
     let diagnosticRetryAfter: number | undefined
+    let failureOrigin: 'database' | 'verification' = 'database'
     try {
       reservation = await this.reserveIpLoginAttempt(context)
       for (let round = 1; round <= LOGIN_VERIFICATION_MAX_ATTEMPTS; round += 1) {
         const account = await this.prisma.account.findUnique({ where: { username } })
         if (!account) {
           verificationAttemptCount += 1
+          failureOrigin = 'verification'
           await this.passwords.verify(DUMMY_PASSWORD_HASH, password)
+          failureOrigin = 'database'
           releaseReservationOnError = false
           diagnosticOutcome = 'INVALID_CREDENTIALS'
           diagnosticReason = 'unknown_account'
@@ -68,7 +71,9 @@ export class AuthService {
         }
         const snapshot: LoginSnapshot = account
         verificationAttemptCount += 1
+        failureOrigin = 'verification'
         const verified = await this.passwords.verify(snapshot.passwordHash, password)
+        failureOrigin = 'database'
         releaseReservationOnError = verified
         if (snapshot.status === 'DISABLED') {
           if (!verified) {
@@ -188,10 +193,10 @@ export class AuthService {
           diagnosticReason = error.status === 503 ? 'capacity_error' : 'database_error'
         }
       } else {
-        diagnosticOutcome = 'DATABASE_ERROR'
-        diagnosticReason = 'database_error'
+        diagnosticOutcome = failureOrigin === 'database' ? 'DATABASE_ERROR' : 'INTERNAL_ERROR'
+        diagnosticReason = failureOrigin === 'database' ? 'database_error' : 'unexpected_error'
         diagnosticStatus = 500
-        error = new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500)
+        error = new DomainError('AUTHENTICATION_FAILED', 'Authentication could not be completed', 500, undefined, error)
       }
       throw error
     } finally {
@@ -274,13 +279,16 @@ export class AuthService {
       `
     const reservation = reservations[0]
     if (!reservation) {
-      const limited = await this.prisma.loginRateLimit.findUnique({
-        where: { ipHash },
-        select: { windowStartedAt: true },
-      })
-      const retryAfterSeconds = limited
-        ? Math.max(0, Math.ceil((limited.windowStartedAt.getTime() + LOGIN_IP_WINDOW_MS - context.now.getTime()) / 1000))
-        : undefined
+      let retryAfterSeconds: number | undefined
+      try {
+        const limited = await this.prisma.loginRateLimit.findUnique({
+          where: { ipHash },
+          select: { windowStartedAt: true },
+        })
+        if (limited) retryAfterSeconds = Math.max(0, Math.ceil((limited.windowStartedAt.getTime() + LOGIN_IP_WINDOW_MS - context.now.getTime()) / 1000))
+      } catch {
+        // The limit decision is already known; retry metadata is optional.
+      }
       throw Object.assign(
         new DomainError('LOGIN_RATE_LIMITED', 'Too many login attempts. Please try again later.', 429),
         { retryAfterSeconds },

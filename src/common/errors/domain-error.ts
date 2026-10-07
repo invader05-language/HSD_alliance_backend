@@ -4,6 +4,7 @@ export class DomainError extends Error {
     message: string,
     readonly status: number,
     readonly fieldErrors?: Record<string, string>,
+    readonly cause?: unknown,
   ) {
     super(message)
     this.name = 'DomainError'
