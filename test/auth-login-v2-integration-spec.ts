@@ -123,6 +123,22 @@ describe('AuthService V2 policy integration', () => {
     expect(unknownRuns).toBe(1)
   })
 
+  it('preserves the unknown-account diagnostic reason through the public 401 error', async () => {
+    const events: Array<{ outcome: string; reason: string; httpStatus: number }> = []
+    const diagnostics = LoginDiagnosticsService.forTesting({
+      accountHmacKey: '0123456789abcdef0123456789abcdef',
+      sourceHmacKey: 'abcdef0123456789abcdef0123456789',
+      sink: { write: (event) => { events.push({ outcome: event.outcome, reason: event.reason, httpStatus: event.httpStatus }) } },
+    })
+    const policy = { isV2Enabled: () => true, check: async () => ({ kind: 'ALLOW' } as const), recordFailure: async () => ({ kind: 'ALLOW' } as const) }
+    const auth = new AuthService({ account: { findUnique: async () => null } } as never,
+      { verify: async () => false } as never, {} as never, new AuditService(), diagnostics, policy as never,
+      { run: async (work: () => Promise<boolean>) => work(), runUnknown: async (work: () => Promise<boolean>) => work() } as never)
+
+    await expect(auth.login('missing', 'password', context)).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS', status: 401 })
+    expect(events).toMatchObject([{ outcome: 'INVALID_CREDENTIALS', reason: 'unknown_account', httpStatus: 401 }])
+  })
+
   it('clears V2 state and legacy lock fields inside the login transaction', async () => {
     let clearTx: unknown
     let clears = 0

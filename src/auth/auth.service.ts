@@ -328,7 +328,7 @@ export class AuthService {
           diagnosticReason = 'login_policy_unavailable'
         } else if (error.code === 'INVALID_CREDENTIALS') {
           diagnosticOutcome = 'INVALID_CREDENTIALS'
-          diagnosticReason = 'invalid_password'
+          if (diagnosticReason !== 'unknown_account') diagnosticReason = 'invalid_password'
         } else if (error.code === 'ACCOUNT_DISABLED') {
           diagnosticOutcome = 'ACCOUNT_DISABLED'
           diagnosticReason = 'account_disabled'

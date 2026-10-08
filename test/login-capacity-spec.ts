@@ -44,4 +44,66 @@ describe('login verification capacity', () => {
     hold.resolve(); await active
     await expect(next).resolves.toBe('next')
   })
+
+  it('uses the same saturation threshold for known and unknown usernames', async () => {
+    const capacity = new LoginCapacityService({ maxConcurrent: 1, maxWaiters: 1, maxWaitMs: 100 })
+    const known = deferred()
+    const unknown = deferred()
+    const knownActive = capacity.run(() => known.promise)
+    const unknownActive = capacity.runUnknown(() => unknown.promise)
+    const knownQueued = capacity.run(async () => undefined)
+    const unknownQueued = capacity.runUnknown(async () => undefined)
+
+    const knownExtra = capacity.run(async () => undefined).then(() => 'ran', (error) => error)
+    const unknownExtra = capacity.runUnknown(async () => undefined).then(() => 'ran', (error) => error)
+
+    known.resolve()
+    unknown.resolve()
+    await Promise.all([knownActive, unknownActive, knownQueued, unknownQueued])
+    await expect(knownExtra).resolves.toMatchObject({ code: 'AUTHENTICATION_BUSY', status: 503 })
+    await expect(unknownExtra).resolves.toMatchObject({ code: 'AUTHENTICATION_BUSY', status: 503 })
+  })
+
+  it('keeps mixed known and unknown work within the configured real-account plus dummy budget', async () => {
+    const capacity = new LoginCapacityService({ maxConcurrent: 2, maxWaiters: 2, maxWaitMs: 100 })
+    const firstGate = deferred(); const secondGate = deferred(); const thirdGate = deferred(); const unknownGate = deferred(); const extraUnknownGate = deferred()
+    const firstStarted = deferred(); const secondStarted = deferred(); const thirdStarted = deferred(); const unknownStarted = deferred(); const extraUnknownStarted = deferred()
+    let active = 0
+    let peak = 0
+    let extraUnknownDidStart = false
+    const work = (gate: ReturnType<typeof deferred>, started: ReturnType<typeof deferred>) => async () => {
+      active += 1
+      peak = Math.max(peak, active)
+      started.resolve()
+      try { await gate.promise } finally { active -= 1 }
+    }
+    const first = capacity.run(work(firstGate, firstStarted))
+    const second = capacity.run(work(secondGate, secondStarted))
+    const unknown = capacity.runUnknown(work(unknownGate, unknownStarted))
+    const thirdKnown = capacity.run(work(thirdGate, thirdStarted))
+    const secondUnknown = capacity.runUnknown(async () => {
+      extraUnknownDidStart = true
+      return work(extraUnknownGate, extraUnknownStarted)()
+    })
+
+    try {
+      await Promise.all([firstStarted.promise, secondStarted.promise])
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(peak).toBe(3)
+      firstGate.resolve()
+      await first
+      await thirdStarted.promise
+      expect(extraUnknownDidStart).toBe(false)
+      expect(peak).toBe(3)
+      unknownGate.resolve()
+      await unknown
+      await extraUnknownStarted.promise
+      extraUnknownGate.resolve()
+      await secondUnknown
+      expect(peak).toBe(3)
+    } finally {
+      firstGate.resolve(); secondGate.resolve(); thirdGate.resolve(); unknownGate.resolve(); extraUnknownGate.resolve()
+      await Promise.allSettled([first, second, thirdKnown, unknown, secondUnknown])
+    }
+  })
 })
