@@ -101,7 +101,7 @@ describe('AuthService V2 policy integration', () => {
     expect(verified).toBe(0)
   })
 
-  it('uses the same normalized account/source for unknown accounts and records one failure', async () => {
+  it('uses the same public 401 and bounded password capacity for unknown accounts without creating per-name policy state', async () => {
     const calls: string[] = []
     const policy = {
       isV2Enabled: () => true,
@@ -110,12 +110,17 @@ describe('AuthService V2 policy integration', () => {
       clearAccount: async () => undefined,
     }
     const hashes: string[] = []
+    let unknownRuns = 0
     const auth = new AuthService({ account: { findUnique: async () => null } } as never,
       { verify: async (hash: string) => { hashes.push(hash); return false } } as never,
-      {} as never, new AuditService(), undefined, policy as never, { run: async (work: () => Promise<boolean>) => work() } as never)
+      {} as never, new AuditService(), undefined, policy as never, {
+        run: async (work: () => Promise<boolean>) => work(),
+        runUnknown: async (work: () => Promise<boolean>) => { unknownRuns += 1; return work() },
+      } as never)
     await expect(auth.login(' 001AbC ', 'password', context)).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS', status: 401 })
-    expect(calls).toEqual(['check:001AbC|203.0.113.1', 'fail:001AbC|203.0.113.1'])
+    expect(calls).toEqual([])
     expect(hashes).toHaveLength(1)
+    expect(unknownRuns).toBe(1)
   })
 
   it('clears V2 state and legacy lock fields inside the login transaction', async () => {

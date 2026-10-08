@@ -262,19 +262,30 @@ export class AuthService {
       if (!this.capacity) throw new DomainError('AUTHENTICATION_BUSY', 'Authentication is temporarily busy. Please try again.', 503)
       for (let round = 1; round <= LOGIN_VERIFICATION_MAX_ATTEMPTS; round += 1) {
         const account = await this.prisma.account.findUnique({ where: { username } })
-        const preflight = await policy.check(username, source, context.now, account?.lockedUntil)
-        if (preflight.kind === 'BLOCKED') throw policyBlock(preflight)
+        if (account) {
+          const preflight = await policy.check(username, source, context.now, account.lockedUntil)
+          if (preflight.kind === 'BLOCKED') throw policyBlock(preflight)
+        }
         failureOrigin = 'verification'
-        const verified = await this.capacity.run(async () => {
+        const verifyInCapacity = account
+          ? this.capacity.run.bind(this.capacity)
+          : this.capacity.runUnknown.bind(this.capacity)
+        const verified = await verifyInCapacity(async () => {
           verificationAttemptCount += 1
           return this.passwords.verify(account?.passwordHash ?? DUMMY_PASSWORD_HASH, password)
         })
         failureOrigin = 'database'
-        if (!verified || !account) {
-          const failure = await policy.recordFailure(username, source, context.now, account?.lockedUntil)
+        if (!account) {
+          diagnosticOutcome = 'INVALID_CREDENTIALS'
+          diagnosticReason = 'unknown_account'
+          diagnosticStatus = 401
+          return this.rejectInvalidLogin()
+        }
+        if (!verified) {
+          const failure = await policy.recordFailure(username, source, context.now, account.lockedUntil)
           if (failure.kind === 'BLOCKED') throw policyBlock(failure)
           diagnosticOutcome = 'INVALID_CREDENTIALS'
-          diagnosticReason = account ? 'invalid_password' : 'unknown_account'
+          diagnosticReason = 'invalid_password'
           diagnosticStatus = 401
           return this.rejectInvalidLogin()
         }

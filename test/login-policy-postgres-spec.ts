@@ -268,7 +268,113 @@ describe('V2 login policy with disposable PostgreSQL', () => {
     expect((await policyRows(account.username)).find((row) => row.scope === 'account')?.failureCount).toBe(0)
   }, 30_000)
 
-  function createIsolatedAuth(passwords: PasswordService): AuthService {
+  it('does not persist per-name login policy rows for a high-cardinality unknown-account spray', async () => {
+    let verifications = 0
+    const passwords = {
+      verify: async () => { verifications += 1; return false },
+      hash: async () => 'unused-hash',
+    } as unknown as PasswordService
+    const auth = createIsolatedAuth(passwords)
+    const attempts = await Promise.allSettled(Array.from({ length: 40 }, (_, index) =>
+      auth.login(`unknown-spray-${index}`, 'wrong-password', {
+        now: at(), ipAddress: '203.0.113.90', requestId: `req-unknown-spray-${index}`,
+      })))
+
+    expect(attempts.filter((result) => result.status === 'rejected' && result.reason instanceof DomainError
+      && result.reason.status === 401)).not.toHaveLength(0)
+    expect(attempts.every((result) => result.status === 'rejected' && result.reason instanceof DomainError
+      && [401, 503].includes(result.reason.status))).toBe(true)
+    expect(verifications).toBeGreaterThan(0)
+    expect(await prisma.loginPolicyState.count()).toBe(0)
+  }, 30_000)
+
+  it('keeps unknown-account dummy verification from consuming known-account login capacity', async () => {
+    const account = await createLoginAccount(prisma, 'pg-capacity-isolation')
+    const dummyEntered = deferred()
+    const releaseDummy = deferred()
+    let verificationCount = 0
+    let knownEnteredResolve!: () => void
+    const knownEntered = new Promise<void>((resolve) => { knownEnteredResolve = resolve })
+    const passwords = {
+      hash: async () => 'unused-hash',
+      verify: async () => {
+        verificationCount += 1
+        if (verificationCount === 1) {
+          dummyEntered.resolve()
+          await releaseDummy.promise
+          return false
+        }
+        knownEnteredResolve()
+        return true
+      },
+    } as unknown as PasswordService
+    const auth = createIsolatedAuth(passwords, new LoginCapacityService({ maxConcurrent: 1, maxWaiters: 1, maxWaitMs: 2_000 }))
+    const unknown = auth.login('pg-capacity-missing-account', 'wrong-password', {
+      now: at(), ipAddress: '203.0.113.94', requestId: 'req-capacity-unknown',
+    })
+    await dummyEntered.promise
+    const known = auth.login(account.username, 'safe-password', {
+      now: at(), ipAddress: '203.0.113.95', requestId: 'req-capacity-known',
+    })
+    const knownStartedBeforeDummyReleased = await Promise.race([
+      knownEntered.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1_000)),
+    ])
+    releaseDummy.resolve()
+
+    await expect(unknown).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS', status: 401 })
+    await expect(known).resolves.toMatchObject({ sessionToken: expect.any(String) })
+    expect(knownStartedBeforeDummyReleased).toBe(true)
+    expect(await prisma.loginPolicyState.count({ where: { identifier: accountRef('pg-capacity-missing-account') } })).toBe(0)
+  }, 30_000)
+
+  it('keeps PostgreSQL login failure accounting correct when capacity is saturated', async () => {
+    const wrongAccount = await createLoginAccount(prisma, 'pg-capacity-wrong')
+    const queuedAccount = await createLoginAccount(prisma, 'pg-capacity-queued')
+    const rejectedAccount = await createLoginAccount(prisma, 'pg-capacity-rejected')
+    const controlled = controlledPasswords([1])
+    const realCapacity = new LoginCapacityService({ maxConcurrent: 1, maxWaiters: 1, maxWaitMs: 2_000 })
+    let capacityCalls = 0
+    const waitForCall = new Map<number, ReturnType<typeof deferred>>()
+    const capacity = {
+      run: <T>(work: () => Promise<T>, signal?: AbortSignal) => {
+        capacityCalls += 1
+        waitForCall.get(capacityCalls)?.resolve()
+        return realCapacity.run(work, signal)
+      },
+    } as LoginCapacityService
+    waitForCall.set(2, deferred())
+    waitForCall.set(3, deferred())
+    const auth = createIsolatedAuth(controlled.service, capacity)
+    const wrong = auth.login(wrongAccount.username, 'incorrect-password', {
+      now: at(), ipAddress: '203.0.113.91', requestId: 'req-capacity-wrong',
+    })
+    await controlled.waitFor(1)
+    const queued = auth.login(queuedAccount.username, 'safe-password', {
+      now: at(), ipAddress: '203.0.113.92', requestId: 'req-capacity-queued',
+    })
+    await waitForCall.get(2)!.promise
+    const rejected = auth.login(rejectedAccount.username, 'safe-password', {
+      now: at(), ipAddress: '203.0.113.93', requestId: 'req-capacity-rejected',
+    })
+    await waitForCall.get(3)!.promise
+    await expect(rejected).rejects.toMatchObject({ code: 'AUTHENTICATION_BUSY', status: 503 })
+    controlled.release(1)
+
+    await expect(wrong).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS', status: 401 })
+    await expect(queued).resolves.toMatchObject({ sessionToken: expect.any(String) })
+    await expect(auth.login(rejectedAccount.username, 'safe-password', {
+      now: at(), ipAddress: '203.0.113.93', requestId: 'req-capacity-retry',
+    })).resolves.toMatchObject({ sessionToken: expect.any(String) })
+
+    expect((await policyRows(wrongAccount.username)).find((row) => row.scope === 'account')?.failureCount).toBe(1)
+    expect(await prisma.loginPolicyState.count({ where: { identifier: accountRef(queuedAccount.username) } })).toBe(0)
+    expect(await prisma.loginPolicyState.count({ where: { identifier: accountRef(rejectedAccount.username) } })).toBe(0)
+    expect(await prisma.session.count({ where: { accountId: queuedAccount.id, revokedAt: null } })).toBe(1)
+    expect(await prisma.session.count({ where: { accountId: rejectedAccount.id, revokedAt: null } })).toBe(1)
+  }, 30_000)
+
+  function createIsolatedAuth(passwords: PasswordService, capacity?: LoginCapacityService): AuthService {
     const sessions = new SessionService(prisma as unknown as PrismaService)
     const diagnostics = appHolder.app!.get(LoginDiagnosticsService)
     return new AuthService(
@@ -278,7 +384,7 @@ describe('V2 login policy with disposable PostgreSQL', () => {
       new AuditService(),
       diagnostics,
       policy,
-      new LoginCapacityService({ maxConcurrent: 2, maxWaiters: 8, maxWaitMs: 2_000 }),
+      capacity ?? new LoginCapacityService({ maxConcurrent: 2, maxWaiters: 8, maxWaitMs: 2_000 }),
     )
   }
 })

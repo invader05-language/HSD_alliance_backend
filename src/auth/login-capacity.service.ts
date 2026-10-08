@@ -21,8 +21,7 @@ const busy = () => Object.assign(
 )
 const positive = (value: number | undefined, fallback: number) => Number.isSafeInteger(value) && value! > 0 ? value! : fallback
 
-@Injectable()
-export class LoginCapacityService {
+class LoginCapacityPool {
   private readonly maxConcurrent: number
   private readonly maxWaiters: number
   private readonly maxWaitMs: number
@@ -65,5 +64,26 @@ export class LoginCapacityService {
     clearTimeout(waiter.timer)
     if (waiter.signal && waiter.abort) waiter.signal.removeEventListener('abort', waiter.abort)
     waiter.resolve()
+  }
+}
+
+@Injectable()
+export class LoginCapacityService {
+  private readonly knownAccountPool: LoginCapacityPool
+  private readonly unknownAccountPool: LoginCapacityPool
+
+  constructor(options: LoginCapacityOptions = {}) {
+    this.knownAccountPool = new LoginCapacityPool(options)
+    // Unknown usernames still pay the dummy-hash cost, but cannot occupy the
+    // slots reserved for real accounts during a high-cardinality spray.
+    this.unknownAccountPool = new LoginCapacityPool({ maxConcurrent: 1, maxWaiters: 2, maxWaitMs: 2_000 })
+  }
+
+  run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.knownAccountPool.run(work, signal)
+  }
+
+  runUnknown<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.unknownAccountPool.run(work, signal)
   }
 }
