@@ -98,6 +98,7 @@ export async function createApp(): Promise<NestFastifyApplication> {
   app.enableCors({
     origin: allowedOrigin,
     credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   })
   app.useGlobalFilters(new HttpErrorFilter())
   app.useGlobalGuards(new CsrfGuard(allowedOrigin, (sessionToken, csrfToken) => sessions.validateCsrfToken(sessionToken, csrfToken)))

@@ -47,6 +47,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -94,6 +97,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -170,6 +176,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -227,6 +236,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -282,6 +294,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -427,6 +442,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -478,6 +496,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -552,6 +573,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -623,6 +647,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -705,6 +732,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -767,6 +797,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -818,6 +851,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -878,6 +914,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -925,6 +964,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -996,6 +1038,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1046,6 +1091,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -1131,6 +1179,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1212,6 +1263,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -1335,6 +1389,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1405,6 +1462,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -1487,6 +1547,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1549,6 +1612,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1604,6 +1670,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1657,6 +1726,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -1729,6 +1801,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -1811,6 +1886,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1866,6 +1944,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -1914,6 +1995,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -2023,6 +2107,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -2103,6 +2190,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -2187,6 +2277,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -2267,6 +2360,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -2351,6 +2447,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -2431,6 +2530,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -2515,6 +2617,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -2594,6 +2699,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -2677,6 +2785,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -2758,6 +2869,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -2837,6 +2951,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -2927,6 +3044,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -3014,6 +3134,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -3124,6 +3247,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -3202,6 +3328,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -3290,6 +3419,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -3381,6 +3513,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -3434,6 +3569,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -3480,6 +3618,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -3529,6 +3670,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -3589,6 +3733,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -3602,6 +3749,72 @@
           }
         ],
         "summary": "Read only the authenticated person application for a batch",
+        "tags": [
+          "Recruitment applications"
+        ]
+      }
+    },
+    "/api/v1/recruitment/batches/{batchId}/my-interview-context": {
+      "get": {
+        "operationId": "RecruitmentMemberController_myInterviewContext",
+        "parameters": [
+          {
+            "name": "batchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyInterviewContextDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read interview choices for only the authenticated persons own application",
         "tags": [
           "Recruitment applications"
         ]
@@ -3669,6 +3882,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -3761,6 +3977,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -3849,6 +4068,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -3941,6 +4163,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -3954,6 +4179,86 @@
           }
         ],
         "summary": "Withdraw the authenticated person submitted application",
+        "tags": [
+          "Recruitment applications"
+        ]
+      }
+    },
+    "/api/v1/recruitment/applications/mine": {
+      "get": {
+        "operationId": "RecruitmentMyApplicationsController_mine",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "pageSize",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRecruitmentApplicationListDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "List only the authenticated person applications, including closed batches",
         "tags": [
           "Recruitment applications"
         ]
@@ -4013,6 +4318,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -4084,6 +4392,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -4145,6 +4456,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -4225,6 +4539,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -4309,6 +4626,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -4442,6 +4762,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -4573,6 +4896,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -4642,6 +4968,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -4726,6 +5055,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -4806,6 +5138,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -4890,6 +5225,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -4970,6 +5308,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -5054,6 +5395,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -5136,6 +5480,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -5216,6 +5563,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -5320,6 +5670,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -5444,6 +5797,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -5515,6 +5871,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -5576,6 +5935,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -5655,6 +6017,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -5738,6 +6103,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -5817,6 +6185,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -5900,6 +6271,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -5979,6 +6353,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -6062,6 +6439,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -6143,6 +6523,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -6195,6 +6578,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -6255,6 +6641,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -6311,6 +6700,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -6374,6 +6766,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -6457,6 +6852,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -6536,6 +6934,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -6627,6 +7028,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -6714,6 +7118,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -6805,6 +7212,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -6857,6 +7267,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -6930,6 +7343,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -6982,6 +7398,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7042,6 +7461,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -7089,6 +7511,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7163,6 +7588,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7247,6 +7675,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -7318,6 +7749,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7402,6 +7836,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -7454,6 +7891,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7516,6 +7956,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7591,6 +8034,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -7662,6 +8108,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7738,6 +8187,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -7812,6 +8264,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -7864,6 +8319,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7937,6 +8395,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -7989,6 +8450,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8064,6 +8528,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -8118,6 +8585,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -8165,6 +8635,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8219,6 +8692,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8291,6 +8767,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -8351,6 +8830,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8429,6 +8911,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8511,6 +8996,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -8591,6 +9079,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -8642,6 +9133,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8701,6 +9195,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -8747,6 +9244,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8819,6 +9319,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -8879,6 +9382,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -8957,6 +9463,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -9039,6 +9548,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9117,6 +9629,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -9199,6 +9714,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9279,6 +9797,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9353,6 +9874,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9408,6 +9932,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -9494,6 +10021,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9574,6 +10104,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9636,6 +10169,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9696,6 +10232,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -9778,6 +10317,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9829,6 +10371,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -9903,6 +10448,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -9975,6 +10523,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -10035,6 +10586,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -10148,6 +10702,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -10259,6 +10816,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -10362,6 +10922,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -10422,6 +10985,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -10504,6 +11070,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -10555,6 +11124,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -10627,6 +11199,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -10687,6 +11262,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -10765,6 +11343,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -10847,6 +11428,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -10925,6 +11509,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -11015,6 +11602,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11070,6 +11660,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -11227,6 +11820,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11297,6 +11893,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11357,6 +11956,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -11439,6 +12041,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11497,6 +12102,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -11579,6 +12187,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11659,6 +12270,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11710,6 +12324,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -11768,6 +12385,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -11840,6 +12460,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11902,6 +12525,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -11948,6 +12574,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12018,6 +12647,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12100,6 +12732,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -12151,6 +12786,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12233,6 +12871,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -12284,6 +12925,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12356,6 +13000,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -12416,6 +13063,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12496,6 +13146,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -12574,6 +13227,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -12625,6 +13281,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12695,6 +13354,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12777,6 +13439,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -12857,6 +13522,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -12908,6 +13576,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12965,6 +13636,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -13051,6 +13725,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -13117,6 +13794,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -13169,6 +13849,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -13232,6 +13915,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -13305,6 +13991,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -13367,6 +14056,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -13463,6 +14155,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -13515,6 +14210,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -13578,6 +14276,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -13662,6 +14363,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -13744,6 +14448,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -13798,6 +14505,9 @@
           "423": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -13845,6 +14555,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "423": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -13904,8 +14617,8 @@
         "properties": {
           "newPassword": {
             "type": "string",
-            "example": "a-new-password-that-is-long-enough",
-            "minLength": 15,
+            "example": "safe-6",
+            "minLength": 6,
             "maxLength": 128
           }
         },
@@ -15041,6 +15754,12 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "Optional retry delay for HTTP 423, 429, or 503."
           }
         }
       },
@@ -15640,6 +16359,38 @@
           "application"
         ]
       },
+      "MyInterviewContextDto": {
+        "type": "object",
+        "properties": {
+          "application": {
+            "$ref": "#/components/schemas/MyRecruitmentApplicationResponseDto"
+          },
+          "batch": {
+            "$ref": "#/components/schemas/PublicRecruitmentBatchDto"
+          },
+          "canChangeInterview": {
+            "type": "boolean"
+          },
+          "changeBlockedReason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "APPLICATION_LOCKED",
+              "BATCH_ARCHIVED",
+              "BATCH_NOT_OPEN",
+              "INTERVIEW_STARTED",
+              "NO_AVAILABLE_SLOT",
+              null
+            ]
+          }
+        },
+        "required": [
+          "application",
+          "batch",
+          "canChangeInterview",
+          "changeBlockedReason"
+        ]
+      },
       "RecruitmentPreferenceInputDto": {
         "type": "object",
         "properties": {
@@ -15770,6 +16521,110 @@
         },
         "required": [
           "expectedVersion"
+        ]
+      },
+      "MyRecruitmentBatchSummaryDto": {
+        "type": "object",
+        "properties": {
+          "effectiveStatus": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "upcoming",
+              "open",
+              "paused",
+              "closed",
+              "archived"
+            ]
+          },
+          "effectiveStatusReason": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "before-start",
+              "within-window",
+              "after-end",
+              "force-open",
+              "paused",
+              "force-closed",
+              "archived"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Opaque public batch token"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string",
+            "enum": [
+              "Asia/Shanghai"
+            ]
+          }
+        },
+        "required": [
+          "effectiveStatus",
+          "effectiveStatusReason",
+          "id",
+          "name",
+          "startAt",
+          "endAt",
+          "timezone"
+        ]
+      },
+      "MyRecruitmentApplicationItemDto": {
+        "type": "object",
+        "properties": {
+          "application": {
+            "$ref": "#/components/schemas/MyRecruitmentApplicationResponseDto"
+          },
+          "batch": {
+            "$ref": "#/components/schemas/MyRecruitmentBatchSummaryDto"
+          }
+        },
+        "required": [
+          "application",
+          "batch"
+        ]
+      },
+      "MyRecruitmentApplicationListDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "number",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "total": {
+            "type": "number",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyRecruitmentApplicationItemDto"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "pageSize",
+          "total",
+          "items"
         ]
       },
       "CreateRecruitmentBatchDto": {
@@ -23629,6 +24484,22 @@
           "active"
         ]
       },
+      "AdminAccountQualificationResponseDto": {
+        "type": "object",
+        "properties": {
+          "appointedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "appointedBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appointedAt",
+          "appointedBy"
+        ]
+      },
       "AdminAccountResponseDto": {
         "type": "object",
         "properties": {
@@ -23689,6 +24560,14 @@
                 "$ref": "#/components/schemas/AdminAccountCenterSummaryResponseDto"
               }
             ]
+          },
+          "qualification": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminAccountQualificationResponseDto"
+              }
+            ]
           }
         },
         "required": [
@@ -23703,7 +24582,8 @@
           "createdAt",
           "updatedAt",
           "person",
-          "adminCenter"
+          "adminCenter",
+          "qualification"
         ]
       },
       "AdminAccountListResponseDto": {

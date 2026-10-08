@@ -13,6 +13,7 @@ import { SubmitApplicationDto } from './dto/submit-application.dto'
 import { UpdateApplicationDto } from './dto/update-application.dto'
 import { WithdrawApplicationDto } from './dto/withdraw-application.dto'
 import { ChangeInterviewSlotDto, ReconcileInterviewSlotsDto } from './dto/interview-slot.dto'
+import { ListMyApplicationsDto } from './dto/list-my-applications.dto'
 import {
   assertBaizeDirectionRequirement,
   assertDistinctCenterIds,
@@ -163,6 +164,76 @@ export class RecruitmentService {
     return { application: application ? this.toMyApplication(application, now) : null }
   }
 
+  async listMyApplications(actor: RecruitmentActor, input: ListMyApplicationsDto, now = new Date()) {
+    await this.assertReadableApplicant(actor)
+    const where = { personId: actor.personId }
+    const [total, applications] = await Promise.all([
+      this.prisma.recruitmentApplication.count({ where }),
+      this.prisma.recruitmentApplication.findMany({
+        where,
+        include: applicationInclude,
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+        skip: (input.page - 1) * input.pageSize,
+        take: input.pageSize,
+      }),
+    ])
+    return {
+      page: input.page,
+      pageSize: input.pageSize,
+      total,
+      items: applications.map((application) => ({
+        application: this.toMyApplication(application, now),
+        batch: {
+          id: application.batch.publicToken,
+          name: application.batchNameSnapshot,
+          startAt: application.batch.startAt.toISOString(),
+          endAt: application.batch.endAt.toISOString(),
+          timezone: application.batch.timezone,
+          effectiveStatus: getEffectiveRecruitmentBatchStatus(application.batch, now).status,
+          effectiveStatusReason: getEffectiveRecruitmentBatchStatus(application.batch, now).reason,
+        },
+      })),
+    }
+  }
+
+  async getMyInterviewContext(actor: RecruitmentActor, batchId: string, now = new Date()) {
+    await this.assertReadableApplicant(actor)
+    const identity = await this.findApplicationBatch(this.prisma, batchId)
+    const [batch, application] = await Promise.all([
+      this.prisma.recruitmentBatch.findUniqueOrThrow({ where: { id: identity.id }, include: applicationBatchInclude }),
+      this.prisma.recruitmentApplication.findUnique({
+        where: { batchId_personId: { batchId: identity.id, personId: actor.personId } },
+        include: applicationInclude,
+      }),
+    ])
+    if (!application) throw new DomainError('RECRUITMENT_APPLICATION_NOT_FOUND', 'Recruitment application does not exist', 404)
+
+    const status = getEffectiveRecruitmentBatchStatus(batch, now).status
+    const selection = application.interviewSelection
+    let changeBlockedReason: string | null = null
+    if (application.status !== 'SUBMITTED' || !selection || selection.status === 'RELEASED') {
+      changeBlockedReason = 'APPLICATION_LOCKED'
+    } else if (batch.lifecycleStatus === 'ARCHIVED') {
+      changeBlockedReason = 'BATCH_ARCHIVED'
+    } else if (selection.status !== 'RESELECTION_REQUIRED' && status !== 'open') {
+      changeBlockedReason = 'BATCH_NOT_OPEN'
+    } else if (selection.status !== 'RESELECTION_REQUIRED' && selection.startAtSnapshot <= now) {
+      changeBlockedReason = 'INTERVIEW_STARTED'
+    } else {
+      const available = batch.interviewSlots.some((slot) => isInterviewSlotSelectable({
+        ...slot,
+        confirmedCount: slot.selections.filter(({ applicationId }) => applicationId !== application.id).length,
+      }, now))
+      if (!available) changeBlockedReason = 'NO_AVAILABLE_SLOT'
+    }
+    return {
+      application: this.toMyApplication(application, now),
+      batch: this.toPublicBatch(batch, now),
+      canChangeInterview: changeBlockedReason === null,
+      changeBlockedReason,
+    }
+  }
+
   async submitApplication(
     actor: RecruitmentActor,
     batchId: string,
@@ -282,6 +353,10 @@ export class RecruitmentService {
       if (prepared.interviewSlot && (!application.interviewSelection || application.interviewSelection.slotId !== prepared.interviewSlot.id || application.interviewSelection.status !== 'CONFIRMED')) {
         await this.saveInterviewSelection(tx, updated.id, prepared.interviewSlot, now, application.interviewSelection?.version ?? 0)
       }
+      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({
+        where: { id: application.id },
+        include: applicationInclude,
+      })
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -289,10 +364,10 @@ export class RecruitmentService {
         targetType: 'RecruitmentApplication',
         targetId: application.id,
         before: this.applicationAuditSnapshot(application),
-        after: this.applicationAuditSnapshot(updated),
+        after: this.applicationAuditSnapshot(refreshed),
         requestId: actor.requestId,
       })
-      return this.toMyApplication(updated, now)
+      return this.toMyApplication(refreshed, now)
     }, { timeout: 15_000 })
   }
 
@@ -341,6 +416,7 @@ export class RecruitmentService {
           data: { status: 'RELEASED', version: { increment: 1 }, invalidatedAt: now, invalidationReason: 'APPLICATION_WITHDRAWN' },
         })
       }
+      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({ where: { id: application.id }, include: applicationInclude })
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -348,10 +424,10 @@ export class RecruitmentService {
         targetType: 'RecruitmentApplication',
         targetId: application.id,
         before: this.applicationAuditSnapshot(application),
-        after: this.applicationAuditSnapshot(updated),
+        after: this.applicationAuditSnapshot(refreshed),
         requestId: actor.requestId,
       })
-      return this.toMyApplication(updated, now)
+      return this.toMyApplication(refreshed, now)
     }, { timeout: 15_000 })
   }
 
@@ -932,6 +1008,7 @@ export class RecruitmentService {
         include: applicationInclude,
       })
       await this.saveInterviewSelection(tx, application.id, slot, now, application.interviewSelection.version)
+      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({ where: { id: application.id }, include: applicationInclude })
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -939,10 +1016,9 @@ export class RecruitmentService {
         targetType: 'RecruitmentApplication',
         targetId: application.id,
         before: this.applicationAuditSnapshot(application),
-        after: this.applicationAuditSnapshot(updated),
+        after: this.applicationAuditSnapshot(refreshed),
         requestId: actor.requestId,
       })
-      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({ where: { id: application.id }, include: applicationInclude })
       return this.toMyApplication(refreshed, now)
     }, { timeout: 15_000 })
   }
@@ -1174,6 +1250,14 @@ export class RecruitmentService {
         centerId: preference.centerId,
         centerSnapshot: preference.centerSnapshot,
       })),
+      interviewSelection: application.interviewSelection ? {
+        slotId: application.interviewSelection.slotId,
+        status: application.interviewSelection.status,
+        startAtSnapshot: application.interviewSelection.startAtSnapshot.toISOString(),
+        endAtSnapshot: application.interviewSelection.endAtSnapshot.toISOString(),
+        timezoneSnapshot: application.interviewSelection.timezoneSnapshot,
+        version: application.interviewSelection.version,
+      } : null,
     } as Prisma.InputJsonObject
   }
 

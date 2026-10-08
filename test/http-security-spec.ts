@@ -314,4 +314,20 @@ describe('HTTP request boundary', () => {
     )
     expect(response.headers['access-control-allow-credentials']).toBe('true')
   })
+
+  it('permits PATCH preflight requests from the configured credentialed origin', async () => {
+    const response = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/recruitment/batches/example/applications/example/interview-slot',
+      headers: {
+        origin: 'http://localhost:3000',
+        'access-control-request-method': 'PATCH',
+        'access-control-request-headers': 'content-type,x-csrf-token,x-request-id',
+      },
+    })
+
+    expect(response.statusCode).toBe(204)
+    expect(response.headers['access-control-allow-origin']).toBe('http://localhost:3000')
+    expect(response.headers['access-control-allow-methods']).toContain('PATCH')
+  })
 })
