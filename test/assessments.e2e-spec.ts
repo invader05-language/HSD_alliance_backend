@@ -3,6 +3,7 @@ import { PrismaClient, type RecruitmentApplicationStatus } from '@prisma/client'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.factory'
+import { assertOpaqueRequestId } from './helpers/request-id'
 import { AuditService } from '../src/audit/audit.service'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { resetDatabase } from './helpers/database'
@@ -449,7 +450,7 @@ describe('recruitment assessment HTTP API', () => {
       select: { actorAccountId: true, requestId: true, targetId: true },
     })).toEqual([{
       actorAccountId: context.mediaAdmin.id,
-      requestId: context.mediaAdminHeaders['x-request-id'],
+      requestId: assertOpaqueRequestId(recorded),
       targetId: context.mediaApplication.id,
     }])
   })

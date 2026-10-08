@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.factory'
 import { resetDatabase } from './helpers/database'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for member promotion HTTP tests')
@@ -77,7 +78,7 @@ describe('preparatory-to-formal member promotion HTTP API', () => {
     expect(await prisma.publicMemberProjection.findUnique({ where: { personId: target.personId } })).not.toBeNull()
     expect(await prisma.account.findUniqueOrThrow({ where: { id: target.id } })).toEqual(accountBefore)
     expect(await prisma.auditEvent.findFirstOrThrow({ where: { action: 'member.promoted-to-formal', targetId: target.personId } }))
-      .toMatchObject({ actorAccountId: owner.id, requestId: 'promote-promotion-owner' })
+      .toMatchObject({ actorAccountId: owner.id, requestId: assertOpaqueRequestId(response) })
   })
 
   it('rejects center ADMIN promotion attempts without partial writes', async () => {

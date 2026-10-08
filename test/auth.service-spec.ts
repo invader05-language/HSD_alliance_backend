@@ -381,7 +381,7 @@ describe('authentication domain', () => {
     )
 
     await expect(callbackStartedAuth.login('member-started-transaction', 'wrong-password', contextAt(now)))
-      .rejects.toMatchObject({ code: 'P2028' })
+      .rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED', status: 500 })
     expect(transactionAttempts).toBe(1)
   })
 

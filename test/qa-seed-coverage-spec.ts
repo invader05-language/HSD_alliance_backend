@@ -162,7 +162,7 @@ describe('QA seed safety guards', () => {
     }).localMigrationManifest()
 
     expect(manifest.length).toBeGreaterThan(40)
-    expect(manifest.at(-1)?.name).toBe('20260919120000_password_recovery_requests')
+    expect(manifest.at(-1)?.name).toBe('20261007000100_login_policy_v2')
     expect(manifest.every((entry) => /^[a-f0-9]{64}$/.test(entry.checksum))).toBe(true)
   })
 

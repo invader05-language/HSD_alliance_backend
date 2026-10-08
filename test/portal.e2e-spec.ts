@@ -10,6 +10,7 @@ import { PortalService } from '../src/portal/portal.service'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { resetDatabase } from './helpers/database'
 import { createHsdTestPrismaClient } from './helpers/test-database-client'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for portal HTTP tests')
@@ -632,7 +633,7 @@ describe('portal configuration HTTP integration', () => {
       where: { action: 'portal.configuration.published' },
       select: { requestId: true, actorAccountId: true },
     })
-    expect(audit).toEqual({ requestId: 'portal-portal-success-owner', actorAccountId: owner.id })
+    expect(audit).toEqual({ requestId: assertOpaqueRequestId(response), actorAccountId: owner.id })
     const publicJson = (await app.inject({ method: 'GET', url: '/api/v1/public/portal' })).json()
     expect(publicJson.entries[0].content).toMatchObject({
       slug: 'success-flash', kind: 'flash', title: 'success-flash title', tag: 'update',
