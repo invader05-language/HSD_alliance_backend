@@ -29,8 +29,10 @@ export interface LoginPolicyStateStore {
 }
 
 const WINDOW_MS = 15 * 60 * 1000
-const COMBO_COOLDOWN_MS = 60 * 1000
-const ACCOUNT_COOLDOWN_MS = 5 * 60 * 1000
+const COMBO_FAILURE_LIMIT = 10
+const ACCOUNT_FAILURE_LIMIT = 30
+const COMBO_COOLDOWN_MS = 30 * 1000
+const ACCOUNT_COOLDOWN_MS = 60 * 1000
 const unavailable = () => Object.assign(
   new DomainError('AUTH_LOGIN_POLICY_UNAVAILABLE', 'Login is temporarily unavailable. Please try again.', 503),
   { retryAfterSeconds: 1 },
@@ -55,11 +57,10 @@ export class LoginPolicyService {
     try {
       return await this.store.withLockedStates(refs.accountRef, refs.sourceRef, now, async (rows, save) => {
         for (const scope of ['account', 'combo'] as const) {
-          if (rows[scope].cooldownUntil && rows[scope].cooldownUntil <= now) {
-            rows[scope] = scope === 'account'
-              ? { ...rows[scope], windowStartedAt: now, failureCount: 0, cooldownUntil: null }
-              : { ...rows[scope], cooldownUntil: null }
-            await save(scope, rows[scope])
+          const normalized = resetExpiredState(rows[scope], now)
+          if (normalized !== rows[scope]) {
+            rows[scope] = normalized
+            await save(scope, normalized)
           }
         }
         return this.currentBlock(rows, now, legacyLockedUntil) ?? { kind: 'ALLOW' }
@@ -74,8 +75,8 @@ export class LoginPolicyService {
       return await this.store.withLockedStates(refs.accountRef, refs.sourceRef, now, async (rows, save) => {
         const priorBlock = this.currentBlock(rows, now, legacyLockedUntil)
         if (priorBlock) return priorBlock
-        const accountRow = nextFailure(rows.account, now, 20, ACCOUNT_COOLDOWN_MS, true)
-        const comboRow = nextFailure(rows.combo, now, 5, COMBO_COOLDOWN_MS)
+        const accountRow = nextFailure(rows.account, now, ACCOUNT_FAILURE_LIMIT, ACCOUNT_COOLDOWN_MS)
+        const comboRow = nextFailure(rows.combo, now, COMBO_FAILURE_LIMIT, COMBO_COOLDOWN_MS)
         await save('account', accountRow)
         await save('combo', comboRow)
         return this.currentBlock({ account: accountRow, combo: comboRow }, now) ?? { kind: 'ALLOW' }
@@ -118,13 +119,22 @@ const blocked = (scope: Scope | 'legacy', until: Date, now: Date): LoginPolicyDe
   kind: 'BLOCKED', scope, retryAfterSeconds: Math.ceil((until.getTime() - now.getTime()) / 1000),
 })
 
-const nextFailure = (row: LoginPolicyRow, now: Date, limit: number, cooldownMs: number, resetOnCooldownExpiry = false): LoginPolicyRow => {
-  const reset = row.windowStartedAt.getTime() + WINDOW_MS <= now.getTime() ||
-    (resetOnCooldownExpiry && row.cooldownUntil !== null && row.cooldownUntil.getTime() <= now.getTime())
-  const failureCount = (reset ? 0 : row.failureCount) + 1
+const resetExpiredState = (row: LoginPolicyRow, now: Date): LoginPolicyRow => {
+  const activeCooldown = row.cooldownUntil !== null && row.cooldownUntil > now
+  const expiredCooldown = row.cooldownUntil !== null && row.cooldownUntil <= now
+  const expiredWindow = row.windowStartedAt.getTime() + WINDOW_MS <= now.getTime()
+  if (expiredCooldown || (expiredWindow && !activeCooldown)) {
+    return { ...row, windowStartedAt: now, failureCount: 0, cooldownUntil: null }
+  }
+  return row
+}
+
+const nextFailure = (row: LoginPolicyRow, now: Date, limit: number, cooldownMs: number): LoginPolicyRow => {
+  const current = resetExpiredState(row, now)
+  const failureCount = current.failureCount + 1
   return {
-    ...row,
-    windowStartedAt: reset ? now : row.windowStartedAt,
+    ...current,
+    windowStartedAt: current.failureCount === 0 ? now : current.windowStartedAt,
     failureCount,
     cooldownUntil: failureCount >= limit ? new Date(now.getTime() + cooldownMs) : null,
   }

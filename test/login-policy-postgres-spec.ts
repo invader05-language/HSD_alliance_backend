@@ -44,6 +44,10 @@ const accountRef = (username: string) => createHmac('sha256', accountKey)
   .update('login-policy-account-v2\0')
   .update(username.trim())
   .digest('hex')
+const sourceRef = (source: string) => createHmac('sha256', sourceKey)
+  .update('login-policy-source-v2\0')
+  .update(source.trim())
+  .digest('hex')
 
 const policyRows = (account: string) => prisma.$queryRaw<Array<{
   scope: string
@@ -126,11 +130,11 @@ describe('V2 login policy with disposable PostgreSQL', () => {
     }
   })
 
-  it('persists the fifth wrong login and returns 429 with Retry-After over HTTP', async () => {
+  it('persists the tenth wrong login and returns 429 with a 30-second Retry-After over HTTP', async () => {
     const account = await createLoginAccount(prisma, 'pg-policy-http')
     const responses = []
 
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
       responses.push(await appHolder.app!.inject({
         method: 'POST',
         url: '/api/v1/auth/login',
@@ -139,71 +143,139 @@ describe('V2 login policy with disposable PostgreSQL', () => {
       }))
     }
 
-    expect(responses.slice(0, 4).map((response) => response.statusCode)).toEqual([401, 401, 401, 401])
-    const fifth = responses[4]
-    expect(fifth.statusCode).toBe(429)
-    expect(fifth.headers['retry-after']).toBe('60')
-    expect(fifth.json()).toMatchObject({ code: 'LOGIN_RATE_LIMITED', retryAfterSeconds: 60 })
+    expect(responses.slice(0, 9).map((response) => response.statusCode)).toEqual(Array(9).fill(401))
+    const tenth = responses[9]
+    expect(tenth.statusCode).toBe(429)
+    expect(tenth.headers['retry-after']).toBe('30')
+    expect(tenth.json()).toMatchObject({ code: 'LOGIN_RATE_LIMITED', retryAfterSeconds: 30 })
     const rows = await policyRows(account.username)
     expect(rows).toHaveLength(2)
-    expect(rows.find((row) => row.scope === 'account')).toMatchObject({ failureCount: 5, cooldownUntil: null })
-    expect(rows.find((row) => row.scope === 'combo')).toMatchObject({ failureCount: 5 })
+    expect(rows.find((row) => row.scope === 'account')).toMatchObject({ failureCount: 10, cooldownUntil: null })
+    expect(rows.find((row) => row.scope === 'combo')).toMatchObject({ failureCount: 10 })
     expect(rows.find((row) => row.scope === 'combo')!.cooldownUntil!.getTime()).toBeGreaterThan(Date.now())
     expect(await prisma.loginRateLimit.count()).toBe(0)
     expect((await prisma.account.findUniqueOrThrow({ where: { id: account.id } })).failedLoginCount).toBe(0)
   }, 30_000)
 
   it('serializes concurrent failures in PostgreSQL and keeps account totals across sources', async () => {
-    const outcomes = await Promise.all(Array.from({ length: 20 }, (_, index) =>
+    const outcomes = await Promise.all(Array.from({ length: 30 }, (_, index) =>
       policy.recordFailure('pg-concurrent-account', `source-${index}`, at())))
 
-    expect(outcomes.filter((result) => result.kind === 'ALLOW')).toHaveLength(19)
+    expect(outcomes.filter((result) => result.kind === 'ALLOW')).toHaveLength(29)
     expect(outcomes.filter((result) => result.kind === 'BLOCKED' && result.scope === 'account')).toHaveLength(1)
     const rows = await policyRows('pg-concurrent-account')
     const accountState = rows.find((row) => row.scope === 'account')!
-    expect(accountState).toMatchObject({ failureCount: 20, cooldownUntil: at(5) })
-    expect(rows.filter((row) => row.scope === 'combo')).toHaveLength(20)
+    expect(accountState).toMatchObject({ failureCount: 30, cooldownUntil: at(1) })
+    expect(rows.filter((row) => row.scope === 'combo')).toHaveLength(30)
     expect(rows.filter((row) => row.scope === 'combo').every((row) => row.failureCount === 1)).toBe(true)
-    expect(await policy.check('pg-concurrent-account', 'new-source', at(1))).toMatchObject({
-      kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 240,
+    expect(await policy.check('pg-concurrent-account', 'new-source', at(0, 59))).toMatchObject({
+      kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 1,
     })
   })
 
-  it('expires a combo cooldown after 60 seconds and re-cools after another bad attempt in the same window', async () => {
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+  it('serializes concurrent failures for one combo and does not increase counts while blocked', async () => {
+    const outcomes = await Promise.all(Array.from({ length: 20 }, () =>
+      policy.recordFailure('pg-concurrent-combo', 'one-source', at())))
+
+    expect(outcomes.filter((result) => result.kind === 'ALLOW')).toHaveLength(9)
+    expect(outcomes.filter((result) => result.kind === 'BLOCKED' && result.scope === 'combo')).toHaveLength(11)
+    const rows = await policyRows('pg-concurrent-combo')
+    expect(rows.find((row) => row.scope === 'combo')).toMatchObject({ failureCount: 10, cooldownUntil: at(0, 30) })
+    expect(rows.find((row) => row.scope === 'account')).toMatchObject({ failureCount: 10, cooldownUntil: null })
+  })
+
+  it('clears a combo count when its 30-second cooldown expires and allows a new round', async () => {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
       await policy.recordFailure('pg-combo-window', 'shared-source', at())
     }
 
-    expect(await policy.check('pg-combo-window', 'shared-source', at(1))).toEqual({ kind: 'ALLOW' })
-    expect(await policy.recordFailure('pg-combo-window', 'shared-source', at(1))).toMatchObject({
-      kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 60,
+    expect(await policy.check('pg-combo-window', 'shared-source', at(0, 29))).toMatchObject({
+      kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 1,
     })
+    expect(await policy.check('pg-combo-window', 'shared-source', at(0, 30))).toEqual({ kind: 'ALLOW' })
+    expect(await policy.recordFailure('pg-combo-window', 'shared-source', at(0, 30))).toEqual({ kind: 'ALLOW' })
     expect(await policyRows('pg-combo-window')).toEqual(expect.arrayContaining([
-      expect.objectContaining({ scope: 'combo', failureCount: 6, cooldownUntil: at(2) }),
+      expect.objectContaining({ scope: 'account', failureCount: 11, cooldownUntil: null }),
+      expect.objectContaining({ scope: 'combo', failureCount: 1, cooldownUntil: null, windowStartedAt: at(0, 30) }),
     ]))
   })
 
-  it('starts a new account observation window after the five-minute cooldown expires', async () => {
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+  it('starts a new account observation window after the 60-second cooldown expires', async () => {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
       await policy.recordFailure('pg-account-window', `source-${attempt}`, at())
     }
 
-    expect(await policy.check('pg-account-window', 'new-source', at(5))).toEqual({ kind: 'ALLOW' })
+    expect(await policy.check('pg-account-window', 'new-source', at(1))).toEqual({ kind: 'ALLOW' })
     const refreshed = (await policyRows('pg-account-window')).find((row) => row.scope === 'account')!
-    expect(refreshed).toMatchObject({ failureCount: 0, windowStartedAt: at(5), cooldownUntil: null })
-    expect(await policy.recordFailure('pg-account-window', 'new-source', at(5))).toEqual({ kind: 'ALLOW' })
+    expect(refreshed).toMatchObject({ failureCount: 0, windowStartedAt: at(1), cooldownUntil: null })
+    expect(await policy.recordFailure('pg-account-window', 'new-source', at(1))).toEqual({ kind: 'ALLOW' })
     expect((await policyRows('pg-account-window')).find((row) => row.scope === 'account')).toMatchObject({ failureCount: 1 })
   })
 
+  it('preserves an active account cooldown across the fifteen-minute window boundary', async () => {
+    for (let attempt = 0; attempt < 29; attempt += 1) {
+      await policy.recordFailure('pg-account-boundary', `source-${attempt}`, at())
+    }
+    await policy.recordFailure('pg-account-boundary', 'last-source', at(14, 59))
+
+    expect(await policy.check('pg-account-boundary', 'new-source', at(15, 0))).toMatchObject({
+      kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 59,
+    })
+    const duringCooldown = (await policyRows('pg-account-boundary')).find((row) => row.scope === 'account')!
+    expect(duringCooldown).toMatchObject({ failureCount: 30, windowStartedAt: at(), cooldownUntil: at(15, 59) })
+    expect(await policy.check('pg-account-boundary', 'new-source', at(15, 59))).toEqual({ kind: 'ALLOW' })
+    expect((await policyRows('pg-account-boundary')).find((row) => row.scope === 'account')).toMatchObject({
+      failureCount: 0, windowStartedAt: at(15, 59), cooldownUntil: null,
+    })
+  })
+
+  it('preserves existing cooldowns through their original expiry, then resets old V2 counts', async () => {
+    const comboAccount = accountRef('pg-existing-combo-lock')
+    await prisma.loginPolicyState.create({
+      data: {
+        scope: 'combo', identifier: comboAccount, sourceRef: sourceRef('old-source'),
+        windowStartedAt: at(), failureCount: 5, cooldownUntil: at(1), expiresAt: at(15), updatedAt: at(),
+      },
+    })
+    expect(await policy.check('pg-existing-combo-lock', 'old-source', at(0, 30))).toMatchObject({
+      kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 30,
+    })
+    expect(await policyRows('pg-existing-combo-lock')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'combo', failureCount: 5, cooldownUntil: at(1) }),
+    ]))
+    expect(await policy.check('pg-existing-combo-lock', 'old-source', at(1))).toEqual({ kind: 'ALLOW' })
+    expect(await policyRows('pg-existing-combo-lock')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'combo', failureCount: 0, cooldownUntil: null, windowStartedAt: at(1) }),
+    ]))
+
+    const account = accountRef('pg-existing-account-lock')
+    await prisma.loginPolicyState.create({
+      data: {
+        scope: 'account', identifier: account, sourceRef: '',
+        windowStartedAt: at(), failureCount: 20, cooldownUntil: at(5), expiresAt: at(15), updatedAt: at(),
+      },
+    })
+    expect(await policy.check('pg-existing-account-lock', 'new-source', at(1))).toMatchObject({
+      kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 240,
+    })
+    expect((await policyRows('pg-existing-account-lock')).find((row) => row.scope === 'account')).toMatchObject({
+      failureCount: 20, cooldownUntil: at(5),
+    })
+    expect(await policy.check('pg-existing-account-lock', 'new-source', at(5))).toEqual({ kind: 'ALLOW' })
+    expect((await policyRows('pg-existing-account-lock')).find((row) => row.scope === 'account')).toMatchObject({
+      failureCount: 0, cooldownUntil: null, windowStartedAt: at(5),
+    })
+  })
+
   it('keeps business failure counters isolated for accounts sharing the same source', async () => {
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
       await policy.recordFailure('pg-shared-ip-one', 'shared-source', at())
     }
 
     expect(await policy.check('pg-shared-ip-two', 'shared-source', at())).toEqual({ kind: 'ALLOW' })
     const firstRows = await policyRows('pg-shared-ip-one')
     const secondRows = await policyRows('pg-shared-ip-two')
-    expect(firstRows.find((row) => row.scope === 'combo')?.failureCount).toBe(5)
+    expect(firstRows.find((row) => row.scope === 'combo')?.failureCount).toBe(10)
     expect(secondRows.find((row) => row.scope === 'combo')?.failureCount).toBe(0)
   })
 

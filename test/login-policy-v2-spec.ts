@@ -82,52 +82,101 @@ describe('login policy v2', () => {
     await expect(rotating.check('one', 'ip', at(0))).rejects.toMatchObject({ code: 'AUTH_LOGIN_POLICY_UNAVAILABLE', status: 503 })
   })
 
-  it('L2: five failures for one account and source cause a 60 second combo cooldown', async () => {
+  it('L2: a combo cooldown isolates only that account and source', async () => {
     const { service } = policy()
-    for (let i = 0; i < 4; i++) expect(await service.recordFailure('one', 'ip-a', at(0))).toEqual({ kind: 'ALLOW' })
-    expect(await service.recordFailure('one', 'ip-a', at(0))).toMatchObject({ kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 60 })
+    for (let i = 0; i < 9; i++) expect(await service.recordFailure('one', 'ip-a', at(0))).toEqual({ kind: 'ALLOW' })
+    expect(await service.recordFailure('one', 'ip-a', at(0))).toMatchObject({ kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 30 })
     expect(await service.check('one', 'ip-a', at(0, 1))).toMatchObject({ kind: 'BLOCKED', scope: 'combo' })
     expect(await service.check('one', 'ip-b', at(0, 1))).toEqual({ kind: 'ALLOW' })
     expect(await service.check('two', 'ip-a', at(0, 1))).toEqual({ kind: 'ALLOW' })
     expect(await service.check('one', 'ip-a', at(1))).toEqual({ kind: 'ALLOW' })
   })
 
-  it('L3: twenty failures across sources cause a five minute account cooldown', async () => {
+  it('allows nine failures for one combo and cools the tenth for thirty seconds', async () => {
     const { service } = policy()
-    for (let i = 0; i < 19; i++) await service.recordFailure('one', `ip-${i}`, at(0))
-    expect(await service.recordFailure('one', 'ip-19', at(0))).toMatchObject({ kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 300 })
-    expect(await service.check('one', 'new-ip', at(1))).toMatchObject({ kind: 'BLOCKED', scope: 'account' })
-    expect(await service.check('two', 'ip-19', at(1))).toEqual({ kind: 'ALLOW' })
-    expect(await service.check('one', 'new-ip', at(5))).toEqual({ kind: 'ALLOW' })
+    for (let i = 0; i < 9; i++) {
+      expect(await service.recordFailure('one', 'ip-a', at(0))).toEqual({ kind: 'ALLOW' })
+    }
+    expect(await service.recordFailure('one', 'ip-a', at(0))).toEqual({
+      kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 30,
+    })
+    expect(await service.check('two', 'ip-a', at(0, 1))).toEqual({ kind: 'ALLOW' })
+  })
+
+  it('resets an expired combo on recordFailure without clearing the account total', async () => {
+    const { service, store } = policy()
+    for (let i = 0; i < 10; i++) await service.recordFailure('one', 'ip-a', at(0))
+
+    // Do not call check first: an in-flight verification can record directly.
+    expect(await service.recordFailure('one', 'ip-a', at(0, 30))).toEqual({ kind: 'ALLOW' })
+    const rows = [...store.states.values()]
+    expect(rows.find((row) => row.sourceRef !== '')?.failureCount).toBe(1)
+    expect(rows.find((row) => row.sourceRef === '')?.failureCount).toBe(11)
+  })
+
+  it('blocks the thirtieth failure across sources for sixty seconds', async () => {
+    const { service } = policy()
+    for (let i = 0; i < 29; i++) {
+      expect(await service.recordFailure('one', `ip-${i}`, at(0))).toEqual({ kind: 'ALLOW' })
+    }
+    expect(await service.recordFailure('one', 'ip-29', at(0))).toEqual({
+      kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 60,
+    })
+    expect(await service.check('one', 'another-ip', at(0, 59))).toMatchObject({
+      kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 1,
+    })
+    expect(await service.check('one', 'another-ip', at(1))).toEqual({ kind: 'ALLOW' })
+  })
+
+  it('keeps an active combo cooldown at the fifteen-minute window boundary', async () => {
+    const { service } = policy()
+    for (let i = 0; i < 9; i++) {
+      expect(await service.recordFailure('one', 'ip-a', at(0))).toEqual({ kind: 'ALLOW' })
+    }
+    await service.recordFailure('one', 'ip-a', at(14, 59))
+    expect(await service.check('one', 'ip-a', at(15))).toEqual({
+      kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 29,
+    })
+    expect(await service.recordFailure('one', 'ip-a', at(15, 29))).toEqual({ kind: 'ALLOW' })
+  })
+
+  it('L3: thirty failures across sources cause a sixty second account cooldown', async () => {
+    const { service } = policy()
+    for (let i = 0; i < 29; i++) await service.recordFailure('one', `ip-${i}`, at(0))
+    expect(await service.recordFailure('one', 'ip-29', at(0))).toMatchObject({ kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 60 })
+    expect(await service.check('one', 'new-ip', at(0, 59))).toMatchObject({ kind: 'BLOCKED', scope: 'account' })
+    expect(await service.check('two', 'ip-29', at(0, 59))).toEqual({ kind: 'ALLOW' })
+    expect(await service.check('one', 'new-ip', at(1))).toEqual({ kind: 'ALLOW' })
   })
 
   it('starts a fresh account observation window when account cooldown expires', async () => {
     const { service, store } = policy()
-    for (let i = 0; i < 20; i++) await service.recordFailure('one', `ip-${i}`, at(0))
-    expect(await service.check('one', 'new-ip', at(5))).toEqual({ kind: 'ALLOW' })
+    for (let i = 0; i < 30; i++) await service.recordFailure('one', `ip-${i}`, at(0))
+    expect(await service.check('one', 'new-ip', at(1))).toEqual({ kind: 'ALLOW' })
     const accountAfterExpiry = [...store.states.values()].find((row) => row.sourceRef === '')!
     expect(accountAfterExpiry.failureCount).toBe(0)
-    expect(accountAfterExpiry.windowStartedAt).toEqual(at(5))
-    expect(await service.recordFailure('one', 'new-ip', at(5))).toEqual({ kind: 'ALLOW' })
+    expect(accountAfterExpiry.windowStartedAt).toEqual(at(1))
+    expect(await service.recordFailure('one', 'new-ip', at(1))).toEqual({ kind: 'ALLOW' })
   })
 
   it('L4: blocked attempts do not increase counts or extend cooldowns', async () => {
     const { service, store } = policy()
-    for (let i = 0; i < 5; i++) await service.recordFailure('one', 'ip', at(0))
+    for (let i = 0; i < 10; i++) await service.recordFailure('one', 'ip', at(0))
     const before = JSON.stringify([...store.states])
-    expect(await service.recordFailure('one', 'ip', at(0, 30))).toMatchObject({ kind: 'BLOCKED', retryAfterSeconds: 30 })
+    expect(await service.recordFailure('one', 'ip', at(0, 29))).toMatchObject({ kind: 'BLOCKED', retryAfterSeconds: 1 })
     expect(JSON.stringify([...store.states])).toBe(before)
   })
 
-  it('retains failures through cooldown expiry until the 15 minute window expires', async () => {
+  it('clears combo failures when cooldown expires but retains the account total', async () => {
     const { service, store } = policy()
-    for (let i = 0; i < 5; i++) await service.recordFailure('one', 'ip', at(0))
-    expect(await service.check('one', 'ip', at(1))).toEqual({ kind: 'ALLOW' })
+    for (let i = 0; i < 10; i++) await service.recordFailure('one', 'ip', at(0))
+    expect(await service.check('one', 'ip', at(0, 30))).toEqual({ kind: 'ALLOW' })
     const comboAfterExpiry = [...store.states.values()].find((row) => row.sourceRef !== '')!
-    expect(comboAfterExpiry.failureCount).toBe(5)
+    expect(comboAfterExpiry.failureCount).toBe(0)
     expect(comboAfterExpiry.cooldownUntil).toBeNull()
-    expect(await service.recordFailure('one', 'ip', at(1))).toMatchObject({ kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 60 })
-    expect([...store.states.values()].find((row) => row.sourceRef !== '')?.failureCount).toBe(6)
+    expect(await service.recordFailure('one', 'ip', at(0, 30))).toEqual({ kind: 'ALLOW' })
+    expect([...store.states.values()].find((row) => row.sourceRef !== '')?.failureCount).toBe(1)
+    expect([...store.states.values()].find((row) => row.sourceRef === '')?.failureCount).toBe(11)
     expect(await service.recordFailure('one', 'ip', at(15))).toEqual({ kind: 'ALLOW' })
   })
 
@@ -146,18 +195,18 @@ describe('login policy v2', () => {
 
   it('W3: success or password reset clears only the target account states', async () => {
     const { service } = policy()
-    for (let i = 0; i < 5; i++) { await service.recordFailure('one', 'same-ip', at(0)); await service.recordFailure('two', 'same-ip', at(0)) }
+    for (let i = 0; i < 10; i++) { await service.recordFailure('one', 'same-ip', at(0)); await service.recordFailure('two', 'same-ip', at(0)) }
     await service.clearAccount('one')
     expect(await service.check('one', 'same-ip', at(0))).toEqual({ kind: 'ALLOW' })
     expect(await service.check('two', 'same-ip', at(0))).toMatchObject({ kind: 'BLOCKED' })
   })
 
-  it('serializes concurrent failures so the fifth and later attempts cannot bypass a cooldown', async () => {
+  it('serializes concurrent failures so attempts after the tenth cannot bypass a cooldown', async () => {
     const { service, store } = policy()
     const outcomes = await Promise.all(Array.from({ length: 20 }, () => service.recordFailure('one', 'ip', at(0))))
-    expect(outcomes.filter((outcome) => outcome.kind === 'ALLOW')).toHaveLength(4)
-    expect(outcomes.filter((outcome) => outcome.kind === 'BLOCKED')).toHaveLength(16)
-    expect([...store.states.values()].find((row) => row.sourceRef === '')?.failureCount).toBe(5)
+    expect(outcomes.filter((outcome) => outcome.kind === 'ALLOW')).toHaveLength(9)
+    expect(outcomes.filter((outcome) => outcome.kind === 'BLOCKED')).toHaveLength(11)
+    expect([...store.states.values()].find((row) => row.sourceRef === '')?.failureCount).toBe(10)
   })
 
   it('defaults to v1 and fails closed with 503 if v2 keys or state storage are unavailable', async () => {
