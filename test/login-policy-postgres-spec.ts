@@ -49,6 +49,18 @@ const sourceRef = (source: string) => createHmac('sha256', sourceKey)
   .update(source.trim())
   .digest('hex')
 
+const waitForAdvisoryWaiters = async (expected: number) => {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const rows = await prisma.$queryRaw<Array<{ waiters: number }>>`
+      SELECT count(*)::int AS waiters FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+        AND pid <> pg_backend_pid()`
+    if (rows[0]?.waiters >= expected) return
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  throw new Error(`Timed out waiting for ${expected} PostgreSQL advisory lock waiters`)
+}
+
 const policyRows = (account: string) => prisma.$queryRaw<Array<{
   scope: string
   sourceRef: string
@@ -173,6 +185,23 @@ describe('V2 login policy with disposable PostgreSQL', () => {
     })
   })
 
+  it('returns the account cooldown when one source reaches its third round of ten failures', async () => {
+    let last: Awaited<ReturnType<typeof policy.recordFailure>> | undefined
+    for (let round = 0; round < 3; round += 1) {
+      const now = at(0, round * 30)
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        last = await policy.recordFailure('pg-three-combo-rounds', 'same-source', now)
+      }
+      if (round < 2) expect(last).toMatchObject({ kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 30 })
+    }
+
+    expect(last).toEqual({ kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 60 })
+    expect(await policyRows('pg-three-combo-rounds')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'account', failureCount: 30, cooldownUntil: at(2) }),
+      expect.objectContaining({ scope: 'combo', failureCount: 10, cooldownUntil: at(1, 30) }),
+    ]))
+  })
+
   it('serializes concurrent failures for one combo and does not increase counts while blocked', async () => {
     const outcomes = await Promise.all(Array.from({ length: 20 }, () =>
       policy.recordFailure('pg-concurrent-combo', 'one-source', at())))
@@ -210,6 +239,16 @@ describe('V2 login policy with disposable PostgreSQL', () => {
     expect(refreshed).toMatchObject({ failureCount: 0, windowStartedAt: at(1), cooldownUntil: null })
     expect(await policy.recordFailure('pg-account-window', 'new-source', at(1))).toEqual({ kind: 'ALLOW' })
     expect((await policyRows('pg-account-window')).find((row) => row.scope === 'account')).toMatchObject({ failureCount: 1 })
+  })
+
+  it('starts the observation window at the first failure, not when a blank row was inserted', async () => {
+    expect(await policy.check('pg-delayed-first-failure', 'same-source', at())).toEqual({ kind: 'ALLOW' })
+    expect(await policy.recordFailure('pg-delayed-first-failure', 'same-source', at(10))).toEqual({ kind: 'ALLOW' })
+
+    expect(await policyRows('pg-delayed-first-failure')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'account', failureCount: 1, windowStartedAt: at(10) }),
+      expect.objectContaining({ scope: 'combo', failureCount: 1, windowStartedAt: at(10) }),
+    ]))
   })
 
   it('preserves an active account cooldown across the fifteen-minute window boundary', async () => {
@@ -267,6 +306,36 @@ describe('V2 login policy with disposable PostgreSQL', () => {
     })
   })
 
+  it('preserves an existing account lockedUntil and does not apply the old V2 account threshold', async () => {
+    const legacyAccount = await createLoginAccount(prisma, 'pg-legacy-account-lock')
+    const legacyLockedUntil = at(5)
+    await prisma.account.update({
+      where: { id: legacyAccount.id },
+      data: { failedLoginCount: 20, lockedUntil: legacyLockedUntil },
+    })
+
+    expect(await policy.check(legacyAccount.username, 'legacy-source', at(1), legacyLockedUntil)).toEqual({
+      kind: 'BLOCKED', scope: 'legacy', retryAfterSeconds: 240,
+    })
+    expect((await policyRows(legacyAccount.username)).find((row) => row.scope === 'account')).toMatchObject({
+      failureCount: 0, cooldownUntil: null,
+    })
+    expect(await policy.check(legacyAccount.username, 'legacy-source', at(5), legacyLockedUntil)).toEqual({ kind: 'ALLOW' })
+    expect((await prisma.account.findUniqueOrThrow({ where: { id: legacyAccount.id } })).lockedUntil).toEqual(legacyLockedUntil)
+
+    const oldCountIdentifier = accountRef('pg-old-uncooled-count')
+    await prisma.loginPolicyState.create({
+      data: {
+        scope: 'account', identifier: oldCountIdentifier, sourceRef: '',
+        windowStartedAt: at(), failureCount: 20, cooldownUntil: null, expiresAt: at(15), updatedAt: at(),
+      },
+    })
+    expect(await policy.recordFailure('pg-old-uncooled-count', 'new-source', at())).toEqual({ kind: 'ALLOW' })
+    expect((await policyRows('pg-old-uncooled-count')).find((row) => row.scope === 'account')).toMatchObject({
+      failureCount: 21, cooldownUntil: null,
+    })
+  })
+
   it('keeps business failure counters isolated for accounts sharing the same source', async () => {
     for (let attempt = 0; attempt < 10; attempt += 1) {
       await policy.recordFailure('pg-shared-ip-one', 'shared-source', at())
@@ -289,6 +358,50 @@ describe('V2 login policy with disposable PostgreSQL', () => {
     expect(await prisma.loginPolicyState.count()).toBe(0)
     expect(await prisma.loginRateLimit.count()).toBe(1)
   })
+
+  it('serializes expiry cleanup and a new failure at the same window boundary', async () => {
+    await policy.recordFailure('pg-cleanup-race', 'shared-source', at())
+    const identifier = accountRef('pg-cleanup-race')
+    const blockerReady = deferred()
+    const releaseBlocker = deferred()
+    const blockerResult = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${identifier}, 0)) IS NULL AS locked`
+      blockerReady.resolve()
+      await releaseBlocker.promise
+    }).then(() => ({ ok: true as const }), (error) => ({ ok: false as const, error }))
+    await blockerReady.promise
+
+    let cleanupResult: Promise<{ value: number } | { error: unknown }> | undefined
+    let failureResult: Promise<{ value: Awaited<ReturnType<typeof policy.recordFailure>> } | { error: unknown }> | undefined
+    let waitBarrierPassed = false
+    try {
+      cleanupResult = policy.cleanupExpired(at(15)).then((value) => ({ value }), (error) => ({ error }))
+      await waitForAdvisoryWaiters(1)
+      failureResult = policy.recordFailure('pg-cleanup-race', 'shared-source', at(15))
+        .then((value) => ({ value }), (error) => ({ error }))
+      await waitForAdvisoryWaiters(2)
+      waitBarrierPassed = true
+    } finally {
+      releaseBlocker.resolve()
+    }
+
+    const [blocker, cleanup, failure] = await Promise.all([
+      blockerResult,
+      cleanupResult ?? Promise.resolve({ error: new Error('cleanup did not start') }),
+      failureResult ?? Promise.resolve({ error: new Error('failure did not start') }),
+    ])
+    expect(waitBarrierPassed).toBe(true)
+    expect(blocker.ok).toBe(true)
+    expect('error' in cleanup).toBe(false)
+    expect('error' in failure).toBe(false)
+    if ('error' in cleanup || 'error' in failure) throw new Error('cleanup/failure raced with an error')
+    expect([0, 2]).toContain(cleanup.value)
+    expect(failure.value).toEqual({ kind: 'ALLOW' })
+    expect(await policyRows('pg-cleanup-race')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ scope: 'account', failureCount: 1, windowStartedAt: at(15) }),
+      expect.objectContaining({ scope: 'combo', failureCount: 1, windowStartedAt: at(15) }),
+    ]))
+  }, 30_000)
 
   it('A1: accepts a verified password after an unrelated account version increment', async () => {
     const account = await createLoginAccount(prisma, 'pg-version-race')

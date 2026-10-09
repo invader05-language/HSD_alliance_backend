@@ -128,6 +128,23 @@ describe('login policy v2', () => {
     expect(await service.check('one', 'another-ip', at(1))).toEqual({ kind: 'ALLOW' })
   })
 
+  it('uses account cooldown when one combo reaches its third round of ten failures', async () => {
+    const { service, store } = policy()
+    let last: Awaited<ReturnType<typeof service.recordFailure>> | undefined
+    for (let round = 0; round < 3; round += 1) {
+      const now = at(0, round * 30)
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        last = await service.recordFailure('one', 'same-source', now)
+      }
+      if (round < 2) expect(last).toMatchObject({ kind: 'BLOCKED', scope: 'combo', retryAfterSeconds: 30 })
+    }
+
+    expect(last).toEqual({ kind: 'BLOCKED', scope: 'account', retryAfterSeconds: 60 })
+    expect([...store.states.values()].find((row) => row.sourceRef === '')).toMatchObject({
+      failureCount: 30, cooldownUntil: at(2),
+    })
+  })
+
   it('keeps an active combo cooldown at the fifteen-minute window boundary', async () => {
     const { service } = policy()
     for (let i = 0; i < 9; i++) {
