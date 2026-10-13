@@ -423,6 +423,7 @@ export class MembersService {
     const asset = await tx.mediaAsset.findFirst({
       where: {
         id: avatarAssetId,
+        purpose: null,
         kind: 'IMAGE',
         status: 'READY',
         upload: { is: { createdByAccountId: accountId, kind: 'IMAGE', status: 'READY' } },

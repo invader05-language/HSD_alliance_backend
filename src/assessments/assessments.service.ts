@@ -10,6 +10,7 @@ import type { AdvanceAssessmentDto } from './dto/advance-assessment.dto'
 import type { CreateAdjustmentProposalDto } from './dto/create-adjustment-proposal.dto'
 import type { DecideAdjustmentDto } from './dto/decide-adjustment.dto'
 import type { PublishAssessmentDto } from './dto/publish-assessment.dto'
+import { RoundPublicationService } from './round-publication.service'
 
 const activeApplicationStatuses = ['SUBMITTED', 'PROCESSING', 'COMPLETED'] as const
 
@@ -18,6 +19,7 @@ export class AssessmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly rounds: RoundPublicationService,
   ) {}
 
   async listCandidates(accountId: string, batchId: string) {
@@ -219,6 +221,9 @@ export class AssessmentsService {
       if (state.status !== 'ASSESSING') {
         throw new DomainError('ASSESSMENT_NOT_EDITABLE', 'Assessment results are no longer editable', 409)
       }
+      if (await tx.recruitmentRoundPublication.findUnique({ where: { batchId_round: { batchId, round: input.round } } })) {
+        throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published round results are immutable', 409)
+      }
       this.assertAssessmentVersion(state.version, input.expectedVersion)
 
       const application = await tx.recruitmentApplication.findFirst({
@@ -246,9 +251,8 @@ export class AssessmentsService {
       if (application.roundResults.some(({ round }) => round === input.round)) {
         throw new DomainError('ROUND_RESULT_ALREADY_RECORDED', 'Round results are immutable', 409)
       }
-      if (input.round > 1 && !application.roundResults
-        .filter(({ round }) => round < input.round)
-        .every(({ outcome }) => outcome === 'PASSED')) {
+      if (input.round > 1 && !Array.from({ length: input.round - 1 }, (_, i) => i + 1)
+        .every(round => application.roundResults.some(result => result.round === round && result.outcome === 'PASSED'))) {
         throw new DomainError('ASSESSMENT_PREVIOUS_ROUND_NOT_PASSED', 'Previous rounds must be passed', 409)
       }
 
@@ -340,6 +344,7 @@ export class AssessmentsService {
         if (current.outcome === 'PASSED' && state.currentRound < maximumRound) hasNextRoundCandidate = true
       }
 
+      await this.rounds.publishCompletedRounds(tx, actor, batchId, state.currentRound, state.version, input.previewFingerprint)
       const next = await tx.recruitmentAssessmentBatch.update({
         where: { batchId },
         data: hasNextRoundCandidate
@@ -534,11 +539,16 @@ export class AssessmentsService {
       await this.assertLiveOwner(tx, actor.id)
       const batch = await tx.recruitmentBatch.findUnique({ where: { id: batchId } })
       if (!batch) throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
+      const state = await tx.recruitmentAssessmentBatch.findUnique({ where: { batchId } })
+      if (!state) throw new DomainError('ASSESSMENT_NOT_READY', 'Assessment is not ready to publish', 409)
+      if (state.status === 'PUBLISHED') {
+        const total = await tx.recruitmentFinalResult.count({ where: { batchId } })
+        const admitted = await tx.recruitmentFinalResult.count({ where: { batchId, decision: 'ADMITTED' } })
+        return { currentRound: state.currentRound, status: state.status, version: state.version, publishedAt: state.publishedAt?.toISOString() ?? null, summary: { admitted, notAdmitted: total - admitted, total } }
+      }
       if (getEffectiveRecruitmentBatchStatus(batch, now).status !== 'closed') {
         throw new DomainError('ASSESSMENT_BATCH_NOT_CLOSED', 'Only a closed batch can publish results', 409)
       }
-      const state = await tx.recruitmentAssessmentBatch.findUnique({ where: { batchId } })
-      if (!state) throw new DomainError('ASSESSMENT_NOT_READY', 'Assessment is not ready to publish', 409)
       this.assertAssessmentVersion(state.version, input.expectedVersion)
       if (state.status !== 'READY_TO_PUBLISH') {
         throw new DomainError('ASSESSMENT_NOT_READY', 'Assessment is not ready to publish', 409)
@@ -546,6 +556,7 @@ export class AssessmentsService {
       if (await tx.recruitmentFinalResult.count({ where: { batchId } })) {
         throw new DomainError('ASSESSMENT_ALREADY_PUBLISHED', 'Assessment results are already published', 409)
       }
+      await this.rounds.publishCompletedRounds(tx, actor, batchId, state.currentRound, state.version)
       const applications = await tx.recruitmentApplication.findMany({
         where: { batchId, status: { in: [...activeApplicationStatuses] } },
         include: {

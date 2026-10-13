@@ -488,6 +488,11 @@ export class RecruitmentService {
         this.assertMutableBatch(batch)
         this.assertVersion(batch.version, input.expectedVersion)
 
+        await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
+        if (await tx.recruitmentRoundPublication.count({ where: { batchId } })) {
+          throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published assessment batches cannot change enrollment configuration', 409)
+        }
+
         const startAt = input.startAt ? new Date(input.startAt) : batch.startAt
         const endAt = input.endAt ? new Date(input.endAt) : batch.endAt
         this.assertValidWindow(startAt, endAt)
@@ -560,9 +565,7 @@ export class RecruitmentService {
       return await this.prisma.$transaction(async (tx) => {
         await this.lockBatchConfiguration(tx)
         await this.assertLiveOwner(tx, actor.id)
-        if (command === 'archive') {
-          await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
-        }
+        await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
         const batch = await this.findBatch(tx, batchId)
         this.assertMutableBatch(batch)
         this.assertVersion(batch.version, input.expectedVersion)
@@ -570,6 +573,9 @@ export class RecruitmentService {
         const now = new Date()
         const current = getEffectiveRecruitmentBatchStatus(batch, now).status
         assertLifecycleTransition(current, command)
+        if (['reopen', 'open-now', 'resume'].includes(command) && await tx.recruitmentRoundPublication.count({ where: { batchId } })) {
+          throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published assessment batches cannot reopen enrollment', 409)
+        }
         if (command === 'publish') {
           const publishSlots = await tx.recruitmentInterviewSlot.findMany({
             where: { batchId: batch.id },
@@ -1096,6 +1102,9 @@ export class RecruitmentService {
 
   private async invalidateInterviewSelections(tx: Prisma.TransactionClient, slotId: string, now: Date, reason: string) {
     const affected = await tx.recruitmentInterviewSelection.findMany({ where: { slotId, status: 'CONFIRMED' }, select: { applicationId: true, version: true, application: { select: { person: { select: { account: { select: { id: true } } } } } } } })
+    if (await tx.recruitmentRoundPublicationItem.count({ where: { applicationId: { in: affected.map(selection => selection.applicationId) } } })) {
+      throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published candidates cannot be forced to reselect an interview slot', 409)
+    }
     for (const selection of affected) {
       await tx.recruitmentInterviewSelection.update({ where: { applicationId: selection.applicationId }, data: { status: 'RESELECTION_REQUIRED', invalidatedAt: now, invalidationReason: reason, version: { increment: 1 } } })
       const accountId = selection.application.person.account?.id

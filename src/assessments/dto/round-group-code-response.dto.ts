@@ -1,0 +1,61 @@
+import { ApiProperty } from '@nestjs/swagger'
+
+export class GroupCodeReferenceDto {
+  @ApiProperty({ type: String, nullable: true }) id!: string | null
+  @ApiProperty() round!: number
+  @ApiProperty() version!: number
+  @ApiProperty({ enum: ['READY', 'MISSING'] }) status!: 'READY' | 'MISSING'
+  @ApiProperty({ type: String, nullable: true }) imageUrl!: string | null
+}
+export class GroupCodeCenterDto {
+  @ApiProperty() id!: string
+  @ApiProperty() name!: string
+  @ApiProperty() slug!: string
+  @ApiProperty({ type: [GroupCodeReferenceDto] }) rounds!: GroupCodeReferenceDto[]
+}
+export class GroupCodeListDto {
+  @ApiProperty() batchId!: string
+  @ApiProperty({ type: [GroupCodeCenterDto] }) centers!: GroupCodeCenterDto[]
+}
+export class RoundPublicationCenterDto {
+  @ApiProperty() round!: number
+  @ApiProperty() centerId!: string
+  @ApiProperty() centerName!: string
+  @ApiProperty() applicable!: boolean
+  @ApiProperty() eligibleCount!: number
+  @ApiProperty() recordedCount!: number
+  @ApiProperty() missingCount!: number
+  @ApiProperty() passedCount!: number
+  @ApiProperty() failedCount!: number
+  @ApiProperty({ enum: ['READY', 'MISSING'] }) groupCodeStatus!: 'READY' | 'MISSING'
+}
+export class RoundPublicationPreviewDto {
+  @ApiProperty() batchId!: string
+  @ApiProperty() batchName!: string
+  @ApiProperty() round!: number
+  @ApiProperty() assessmentVersion!: number
+  @ApiProperty() previewFingerprint!: string
+  @ApiProperty() canPublish!: boolean
+  @ApiProperty({ type: [String] }) blockingReasons!: string[]
+  @ApiProperty({ type: String, nullable: true }) publishedAt!: string | null
+  @ApiProperty({ type: [Number] }) roundsToPublish!: number[]
+  @ApiProperty({ type: [Number] }) publishedRounds!: number[]
+  @ApiProperty({ type: [RoundPublicationCenterDto] }) centers!: RoundPublicationCenterDto[]
+}
+export class PublishedStageDto {
+  @ApiProperty() round!: number
+  @ApiProperty({ enum: ['PASSED', 'FAILED'] }) outcome!: 'PASSED' | 'FAILED'
+  @ApiProperty() publishedAt!: string
+  @ApiProperty({ type: GroupCodeReferenceDto, nullable: true }) groupCode!: GroupCodeReferenceDto | null
+}
+export class StageCenterDto {
+  @ApiProperty() id!: string
+  @ApiProperty() name!: string
+}
+export class MemberStageResultsDto {
+  @ApiProperty({ type: String, nullable: true }) batchId!: string | null
+  @ApiProperty({ type: String, nullable: true }) batchName!: string | null
+  @ApiProperty({ type: StageCenterDto, nullable: true }) center!: StageCenterDto | null
+  @ApiProperty({ type: [PublishedStageDto] }) stages!: PublishedStageDto[]
+  @ApiProperty({ type: GroupCodeReferenceDto, nullable: true }) finalGroupCode!: GroupCodeReferenceDto | null
+}

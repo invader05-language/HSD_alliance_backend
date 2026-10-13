@@ -38,6 +38,9 @@ const uploadMetadataSelect = {
 } satisfies Prisma.UploadSelect
 
 const uploadCompletionSelect = {
+  purpose: true,
+  groupCodeBatchId: true,
+  groupCodeRound: true,
   id: true,
   centerId: true,
   createdByAccountId: true,
@@ -82,6 +85,13 @@ export class UploadsService {
     return this.createIntentRecord(actor, normalized, (tx) => this.requireMemberAvatarScope(tx, actor, centerId, input.centerId))
   }
 
+  async createGroupCodeIntent(actor: Actor, input: CreateUploadIntentDto, batchId: string, round: number) {
+    if (input.expectedVersion !== 0) throw this.versionConflict()
+    if (input.kind !== 'image' || input.byteSize > 5 * 1024 * 1024) throw new DomainError('UPLOAD_SIZE_LIMIT_EXCEEDED', 'Group code must be an image no larger than 5 MiB', 413)
+    this.validateIntentInput(input)
+    return this.createIntentRecord(actor, input, tx => this.requireScope(tx, actor.id, input.centerId), { purpose: 'ASSESSMENT_GROUP_CODE', groupCodeBatchId: batchId, groupCodeRound: round })
+  }
+
   private validateIntentInput(input: CreateUploadIntentDto) {
     if (!mimeByKind[input.kind].includes(input.mimeType as never)) {
       throw new DomainError('UPLOAD_MIME_NOT_ALLOWED', 'Upload MIME type is not allowed', 422)
@@ -93,6 +103,7 @@ export class UploadsService {
     actor: Actor | MemberAvatarActor,
     input: CreateUploadIntentDto,
     authorize: (tx: Prisma.TransactionClient) => Promise<void>,
+    context: { purpose: string; groupCodeBatchId: string; groupCodeRound: number } | undefined = undefined,
   ) {
     const ttl = process.env.NODE_ENV === 'test'
       ? Math.max(0, Number(process.env.UPLOAD_INTENT_TTL_SECONDS ?? 900))
@@ -101,6 +112,7 @@ export class UploadsService {
     const intent = await this.storage.createMultipartIntent({
       centerId: input.centerId, fileName: input.fileName, mimeType: input.mimeType,
       byteSize: input.byteSize, checksumSha256: input.checksumSha256, expiresAt,
+      ...(context ? { privateOnly: true } : {}),
     })
     const saved = await this.prisma.$transaction(async (tx) => {
       await authorize(tx)
@@ -110,6 +122,7 @@ export class UploadsService {
           declaredMimeType: input.mimeType, declaredByteSize: input.byteSize,
           checksumSha256: input.checksumSha256, kind: input.kind === 'image' ? MediaKind.IMAGE : MediaKind.VIDEO,
           objectKey: intent.objectKey, storageUploadId: intent.storageUploadId, expiresAt,
+          ...context,
         },
         select: uploadMetadataSelect,
       })
@@ -163,10 +176,12 @@ export class UploadsService {
         expectedByteSize: upload.declaredByteSize,
         expectedChecksumSha256: upload.checksumSha256,
         expectedMimeType: upload.declaredMimeType,
+        ...(upload.purpose === 'ASSESSMENT_GROUP_CODE' ? { privateOnly: true } : {}),
         maximumByteSize: upload.kind === MediaKind.IMAGE ? limits.image : limits.video,
         testContentBase64: input.testContentBase64,
       })
       this.assertIntegrity(upload, stored)
+      if (upload.purpose === 'ASSESSMENT_GROUP_CODE' && !stored.safeObjectKey.startsWith('private/verified/')) throw new DomainError('PRIVATE_STORAGE_REQUIRED', 'Storage bridge must support private group codes', 503)
       await this.scanner.assertClean(stored)
     } catch (error) {
       const domain = error instanceof DomainError ? error : new DomainError('UPLOAD_PROCESSING_FAILED', 'Upload processing failed', 503)
@@ -176,6 +191,7 @@ export class UploadsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      if (upload.purpose === 'ASSESSMENT_GROUP_CODE') await this.requireScope(tx, actor.id, upload.centerId)
       const current = await tx.upload.findUniqueOrThrow({
         where: { id: upload.id }, select: { version: true, status: true },
       })
@@ -186,6 +202,7 @@ export class UploadsService {
           mimeType: stored.detectedMimeType, byteSize: stored.byteSize, checksumSha256: stored.checksumSha256,
           objectKey: upload.objectKey, safeObjectKey: stored.safeObjectKey,
           thumbnailObjectKey: stored.thumbnailObjectKey, status: 'READY',
+          purpose: upload.purpose,
         },
       })
       const saved = await tx.upload.update({
@@ -306,7 +323,7 @@ export class UploadsService {
 
   private async visibleMemberAvatarUploadForCompletion(actor: MemberAvatarActor, uploadId: string) {
     const upload = await this.prisma.upload.findUnique({ where: { id: uploadId }, select: uploadCompletionSelect })
-    if (!upload || upload.createdByAccountId !== actor.id || upload.kind !== MediaKind.IMAGE) {
+    if (!upload || upload.purpose !== null || upload.createdByAccountId !== actor.id || upload.kind !== MediaKind.IMAGE) {
       throw new DomainError('UPLOAD_NOT_FOUND', 'Upload not found', 404)
     }
     await this.requireMemberAvatarScope(this.prisma, actor, upload.centerId)

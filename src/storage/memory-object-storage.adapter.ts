@@ -23,7 +23,7 @@ export class MemoryObjectStorageAdapter implements ObjectStoragePort {
     if (process.env.OBJECT_STORAGE_UNAVAILABLE === 'true') throw this.unavailable()
     const storageUploadId = randomUUID()
     const safeName = input.fileName.replace(/[^A-Za-z0-9._-]/g, '_').slice(-120)
-    const objectKey = `private/${input.centerId}/${randomUUID()}/${safeName}`
+    const objectKey = `private/${input.privateOnly ? 'group-codes/' : ''}${input.centerId}/${randomUUID()}/${safeName}`
     this.intents.set(storageUploadId, { objectKey })
     return {
       storageUploadId,
@@ -46,11 +46,11 @@ export class MemoryObjectStorageAdapter implements ObjectStoragePort {
       throw new DomainError('UPLOAD_SIZE_LIMIT_EXCEEDED', 'Upload exceeds size limit', 413)
     }
     const bytes = Buffer.from(input.testContentBase64, 'base64')
-    const safeObjectKey = input.objectKey.replace(/^private\//, 'safe/')
-    const thumbnailObjectKey = `${safeObjectKey}.thumbnail`
+    const safeObjectKey = input.privateOnly ? input.objectKey.replace(/^private\//, 'private/verified/') : input.objectKey.replace(/^private\//, 'safe/')
+    const thumbnailObjectKey = input.privateOnly ? undefined : `${safeObjectKey}.thumbnail`
     this.objects.set(input.objectKey, bytes)
     this.objects.set(safeObjectKey, Buffer.from(bytes))
-    this.objects.set(thumbnailObjectKey, Buffer.from(bytes))
+    if (thumbnailObjectKey) this.objects.set(thumbnailObjectKey, Buffer.from(bytes))
     return {
       objectKey: input.objectKey,
       safeObjectKey,

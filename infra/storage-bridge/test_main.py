@@ -154,6 +154,37 @@ class StorageBridgeBoundsTest(unittest.TestCase):
         self.assertEqual(storage.uploaded[1][1], result["thumbnailObjectKey"])
         self.assertEqual(storage.copied, [])
 
+    def test_private_group_code_never_creates_a_public_object_or_thumbnail(self):
+        image = BytesIO()
+        Image.new("RGB", (40, 40), "white").save(image, format="PNG")
+        payload = image.getvalue()
+        storage = ClosingUploadS3(content_length=len(payload), data=payload)
+        main.internal_s3 = storage
+        request = completion(expected=len(payload), maximum=1024)
+        request = main.MultipartCompletion(**{**request.model_dump(), "privateOnly": True})
+        def staged_image(body, staged, *args):
+            staged.write(payload)
+            return (len(payload), "a" * 64, payload[:32])
+        with patch.object(main, "ingest_and_scan", side_effect=staged_image), \
+             patch.object(main, "generate_image_thumbnail", return_value=BytesIO(b"thumbnail")):
+            result = main.multipart_completion(request)
+        self.assertTrue(result["safeObjectKey"].startswith("private/verified/"))
+        self.assertIsNone(result["thumbnailObjectKey"])
+        self.assertEqual(len(storage.uploaded), 1)
+
+    def test_private_group_code_rejects_header_only_fake_image(self):
+        payload = b"\x89PNG\r\n\x1a\n" + b"x" * 8
+        storage = ClosingUploadS3(content_length=len(payload), data=payload)
+        main.internal_s3 = storage
+        request = main.MultipartCompletion(**{**completion(expected=len(payload), maximum=1024).model_dump(), "privateOnly": True})
+        def staged_image(body, staged, *args):
+            staged.write(payload)
+            return (len(payload), "a" * 64, payload[:32])
+        with patch.object(main, "ingest_and_scan", side_effect=staged_image), self.assertRaises(HTTPException) as raised:
+            main.multipart_completion(request)
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(storage.uploaded, [])
+
     def test_image_thumbnail_is_resized_and_keeps_image_content(self):
         source = BytesIO()
         Image.new("RGB", (1800, 1200), (191, 31, 48)).save(source, format="JPEG")
@@ -163,6 +194,14 @@ class StorageBridgeBoundsTest(unittest.TestCase):
         with Image.open(thumbnail) as image:
             self.assertLessEqual(max(image.size), main.THUMBNAIL_MAX_EDGE)
             self.assertEqual(image.format, "JPEG")
+
+    def test_stream_handles_botocore_utc_date_objects(self):
+        from dateutil.tz import tzutc
+        storage = FakeS3(content_length=1, data=b"x")
+        storage.head_object = lambda **kwargs: {"ContentLength": 1, "LastModified": datetime(2026, 10, 14, tzinfo=tzutc())}
+        main.internal_s3 = storage
+        response = main.stream_object(main.ReadRequest(objectKey="private/verified/test"))
+        self.assertEqual(response.headers["Last-Modified"], "Wed, 14 Oct 2026 00:00:00 GMT")
 
 
 if __name__ == "__main__":

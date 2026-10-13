@@ -162,7 +162,7 @@ describe('QA seed safety guards', () => {
     }).localMigrationManifest()
 
     expect(manifest.length).toBeGreaterThan(40)
-    expect(manifest.at(-1)?.name).toBe('20261007000100_login_policy_v2')
+    expect(manifest.at(-1)?.name).toBe('20261014093000_assessment_round_group_qr')
     expect(manifest.every((entry) => /^[a-f0-9]{64}$/.test(entry.checksum))).toBe(true)
   })
 

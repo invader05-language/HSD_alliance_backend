@@ -12,6 +12,8 @@ import { AdvanceAssessmentDto } from './dto/advance-assessment.dto'
 import { CreateAdjustmentProposalDto } from './dto/create-adjustment-proposal.dto'
 import { DecideAdjustmentDto } from './dto/decide-adjustment.dto'
 import { PublishAssessmentDto } from './dto/publish-assessment.dto'
+import { RoundPublicationService } from './round-publication.service'
+import { RoundPublicationPreviewDto } from './dto/round-group-code-response.dto'
 import {
   AssessmentBatchResponseDto,
   AssessmentAdjustmentTargetCatalogResponseDto,
@@ -28,7 +30,14 @@ import {
 @RequireAdmin()
 @UseGuards(SessionGuard, AdminGuard)
 export class AssessmentsAdminController {
-  constructor(private readonly assessments: AssessmentsService) {}
+  constructor(private readonly assessments: AssessmentsService, private readonly rounds: RoundPublicationService) {}
+
+  @Get('advance-preview') @RequireOwner() @UseGuards(SessionGuard, OwnerGuard)
+  @ApiOperation({ summary: 'Preview all round results disclosed by the existing advance operation' })
+  @ApiOkResponse({ type: RoundPublicationPreviewDto })
+  advancePreview(@CurrentAccount() actor: AuthenticatedAccount, @Param('batchId', ParseUUIDPipe) batchId: string) {
+    return this.rounds.preview(actor.id, batchId)
+  }
 
   @Get('adjustment-targets')
   @ApiOperation({ summary: 'List active non-Baize adjustment targets for assessment decisions' })

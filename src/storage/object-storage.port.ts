@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream'
 
 export interface UploadIntentInput {
+  privateOnly?: boolean
   centerId: string
   fileName: string
   mimeType: string
@@ -17,6 +18,7 @@ export interface UploadIntentResult {
 }
 
 export interface CompleteUploadInput {
+  privateOnly?: boolean
   storageUploadId: string
   objectKey: string
   parts: Array<{ partNumber: number; etag: string }>
