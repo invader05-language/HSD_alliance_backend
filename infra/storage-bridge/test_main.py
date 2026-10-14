@@ -77,6 +77,12 @@ def completion(expected: int, maximum: int):
 
 
 class StorageBridgeBoundsTest(unittest.TestCase):
+    def test_production_signer_requires_https_and_an_origin_without_proxy_prefix(self):
+        for endpoint in ('http://114.132.236.244', 'https://114.132.236.244/storage'):
+            with self.assertRaises(ValueError):
+                main.validate_public_endpoint(endpoint, require_https=True)
+        self.assertEqual(main.validate_public_endpoint('https://114.132.236.244', require_https=True), 'https://114.132.236.244')
+
     def setUp(self):
         self.original_s3 = main.internal_s3
 

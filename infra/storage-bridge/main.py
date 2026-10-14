@@ -22,7 +22,18 @@ BRIDGE_TOKEN = os.environ["OBJECT_STORAGE_BRIDGE_TOKEN"]
 BUCKET = os.environ["OBJECT_STORAGE_BUCKET"]
 REGION = os.getenv("OBJECT_STORAGE_REGION", "us-east-1")
 INTERNAL_ENDPOINT = os.environ["OBJECT_STORAGE_ENDPOINT"]
-PUBLIC_ENDPOINT = os.environ["OBJECT_STORAGE_PUBLIC_ENDPOINT"]
+def validate_public_endpoint(endpoint: str, require_https: bool = False) -> str:
+    parsed = urlsplit(endpoint)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("OBJECT_STORAGE_PUBLIC_ENDPOINT must be a valid public origin")
+    if parsed.path not in ("", "/"):
+        raise ValueError("Set proxy prefix separately from the signing origin")
+    if require_https and parsed.scheme != "https":
+        raise ValueError("Production browser uploads require HTTPS")
+    return endpoint.rstrip("/")
+
+
+PUBLIC_ENDPOINT = validate_public_endpoint(os.environ["OBJECT_STORAGE_PUBLIC_ENDPOINT"], os.getenv("OBJECT_STORAGE_REQUIRE_HTTPS", "false").lower() == "true")
 PUBLIC_PATH_PREFIX = os.getenv("OBJECT_STORAGE_PUBLIC_PATH_PREFIX", "").rstrip("/")
 CLAMAV_HOST = os.getenv("CLAMAV_HOST", "clamav")
 CLAMAV_PORT = int(os.getenv("CLAMAV_PORT", "3310"))

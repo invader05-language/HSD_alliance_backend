@@ -7,11 +7,16 @@ export class GroupCodeReferenceDto {
   @ApiProperty({ enum: ['READY', 'MISSING'] }) status!: 'READY' | 'MISSING'
   @ApiProperty({ type: String, nullable: true }) imageUrl!: string | null
 }
+// Upload metadata is management-only; member projections use GroupCodeReferenceDto.
+export class AdminGroupCodeReferenceDto extends GroupCodeReferenceDto {
+  @ApiProperty({ type: String, nullable: true }) uploadId!: string | null
+  @ApiProperty({ type: String, nullable: true }) updatedAt!: string | null
+}
 export class GroupCodeCenterDto {
   @ApiProperty() id!: string
   @ApiProperty() name!: string
   @ApiProperty() slug!: string
-  @ApiProperty({ type: [GroupCodeReferenceDto] }) rounds!: GroupCodeReferenceDto[]
+  @ApiProperty({ type: [AdminGroupCodeReferenceDto] }) rounds!: AdminGroupCodeReferenceDto[]
 }
 export class GroupCodeListDto {
   @ApiProperty() batchId!: string
