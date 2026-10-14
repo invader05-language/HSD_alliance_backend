@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common'
-import { ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiTags, OmitType } from '@nestjs/swagger'
+import { Body, Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, ParseBoolPipe, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common'
+import { ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiQuery, ApiTags, OmitType } from '@nestjs/swagger'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { CurrentAccount, RequireAdmin } from '../auth/decorators/current-account'
 import { AdminGuard } from '../auth/guards/admin.guard'
@@ -17,7 +17,9 @@ export class CreateGroupCodeUploadDto extends OmitType(CreateUploadIntentDto, ['
 export class RoundGroupCodeAdminController {
   constructor(private readonly codes: RoundGroupCodeService, private readonly uploads: UploadsService) {}
   @Get('assessment-group-codes') @ApiOkResponse({ type: GroupCodeListDto })
-  list(@CurrentAccount() actor: AuthenticatedAccount, @Param('batchId', ParseUUIDPipe) batchId: string) { return this.codes.list(actor.id, batchId) }
+  @ApiQuery({ name: 'includeUploadMetadata', required: false, type: Boolean })
+  list(@CurrentAccount() actor: AuthenticatedAccount, @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Query('includeUploadMetadata', new ParseBoolPipe({ optional: true })) includeUploadMetadata?: boolean) { return this.codes.list(actor.id, batchId, includeUploadMetadata === true) }
 
   @Post(configPath + '/uploads') @ApiCreatedResponse({ type: UploadIntentResponseDto }) @ApiHeader({ name: 'X-CSRF-Token', required: true })
   async upload(@CurrentAccount() actor: AuthenticatedAccount, @Param('batchId', ParseUUIDPipe) batchId: string,

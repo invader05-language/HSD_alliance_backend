@@ -27,7 +27,7 @@ export class RoundGroupCodeService {
       && !await tx.recruitmentFinalResult.findFirst({ where: { batchId, finalCenterId: centerId } })) throw this.notFound()
     return center
   }
-  async list(actorId: string, batchId: string) {
+  async list(actorId: string, batchId: string, includeUploadMetadata = false) {
     const actor = await readLiveAdmin(this.prisma, actorId)
     const batch = await this.prisma.recruitmentBatch.findUnique({ where: { id: batchId }, include: { openCenters: { include: { center: true } } } })
     if (!batch) throw this.notFound()
@@ -40,7 +40,7 @@ export class RoundGroupCodeService {
     return { batchId, centers: centers.map(c => ({ id: c.id, name: c.name, slug: c.slug, rounds: Array.from({ length: c.slug === BAIZE_CENTER_SLUG ? 3 : 1 }, (_, i) => {
       const code = codes.find(code => code.centerId === c.id && code.round === i + 1)
       return { id: code?.id ?? null, round: i + 1, version: code?.version ?? 0, status: code?.asset?.status === 'READY' ? 'READY' : 'MISSING',
-        uploadId: code?.asset?.uploadId ?? null, updatedAt: code?.updatedAt.toISOString() ?? null,
+        ...(includeUploadMetadata ? { uploadId: code?.asset?.uploadId ?? null, updatedAt: code?.updatedAt.toISOString() ?? null } : {}),
         imageUrl: code?.asset?.status === 'READY' ? `/api/v1/admin/recruitment/batches/${batchId}/centers/${c.id}/assessment-rounds/${i + 1}/group-code/image?version=${code.version}` : null }
     }) })) }
   }

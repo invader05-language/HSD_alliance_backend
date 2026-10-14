@@ -94,7 +94,9 @@ describe('global round publication and private group codes', () => {
     const c=await seed();const u=await upload(c)
     const bind=await app.inject({method:'PUT',url:u.url,headers:c.admin,payload:{expectedVersion:0,uploadId:u.uploadId}})
     expect(bind.statusCode,bind.body).toBe(200)
-    const configuration=(await app.inject({method:'GET',url:`${c.base}/assessment-group-codes`,headers:c.admin})).json()
+    const legacy=(await app.inject({method:'GET',url:`${c.base}/assessment-group-codes`,headers:c.admin})).json()
+    expect(JSON.stringify(legacy)).not.toMatch(/uploadId|updatedAt/)
+    const configuration=(await app.inject({method:'GET',url:`${c.base}/assessment-group-codes?includeUploadMetadata=true`,headers:c.admin})).json()
     expect(configuration.centers[0].rounds[0]).toMatchObject({uploadId:u.uploadId,updatedAt:expect.any(String)})
     expect((await app.inject({method:'GET',url:`${u.url}/image`,headers:c.colleague})).statusCode).toBe(200)
     const code=bind.json();const imageUrl=`/api/v1/recruitment/results/me/group-codes/${code.id}/image?version=${code.version}`

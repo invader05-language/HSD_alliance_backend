@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger'
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 
 export class GroupCodeReferenceDto {
   @ApiProperty({ type: String, nullable: true }) id!: string | null
@@ -9,8 +9,8 @@ export class GroupCodeReferenceDto {
 }
 // Upload metadata is management-only; member projections use GroupCodeReferenceDto.
 export class AdminGroupCodeReferenceDto extends GroupCodeReferenceDto {
-  @ApiProperty({ type: String, nullable: true }) uploadId!: string | null
-  @ApiProperty({ type: String, nullable: true }) updatedAt!: string | null
+  @ApiPropertyOptional({ type: String, nullable: true }) uploadId?: string | null
+  @ApiPropertyOptional({ type: String, nullable: true }) updatedAt?: string | null
 }
 export class GroupCodeCenterDto {
   @ApiProperty() id!: string
