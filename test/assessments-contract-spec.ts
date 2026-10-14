@@ -18,6 +18,18 @@ describe('assessment OpenAPI contract', () => {
 
   afterAll(async () => app?.close())
 
+  it('documents required personal versions as compatibility fields rather than batch version gates', async () => {
+    const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
+    for (const name of ['RecordRoundResultDto', 'CreateAdjustmentProposalDto', 'DecideAdjustmentDto']) {
+      const schema = document.components?.schemas?.[name] as { required: string[]; properties: Record<string, unknown> }
+      expect(schema.required).toContain('expectedVersion')
+      expect(schema.properties.expectedVersion).toMatchObject({
+        type: 'number', minimum: 1,
+        description: 'Compatibility field. Required positive integer; ignored for personal mutation version checks.',
+      })
+    }
+  })
+
   it('documents versioned assessment and result routes with schemas, session security and CSRF', async () => {
     const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
     const routes = [

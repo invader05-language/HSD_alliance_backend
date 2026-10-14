@@ -224,8 +224,6 @@ export class AssessmentsService {
       if (await tx.recruitmentRoundPublication.findUnique({ where: { batchId_round: { batchId, round: input.round } } })) {
         throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published round results are immutable', 409)
       }
-      this.assertAssessmentVersion(state.version, input.expectedVersion)
-
       const application = await tx.recruitmentApplication.findFirst({
         where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
         include: {
@@ -392,7 +390,6 @@ export class AssessmentsService {
       if (!state || state.status !== 'ASSESSING') {
         throw new DomainError('ASSESSMENT_NOT_EDITABLE', 'Assessment results are no longer editable', 409)
       }
-      this.assertAssessmentVersion(state.version, input.expectedVersion)
       const application = await tx.recruitmentApplication.findFirst({
         where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
         include: {
@@ -468,7 +465,6 @@ export class AssessmentsService {
       if (!state || state.status !== 'ASSESSING') {
         throw new DomainError('ASSESSMENT_NOT_EDITABLE', 'Assessment results are no longer editable', 409)
       }
-      this.assertAssessmentVersion(state.version, input.expectedVersion)
       const application = await tx.recruitmentApplication.findFirst({
         where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
         include: { roundResults: true, adjustmentProposal: true, adjustmentDecision: true, interviewSelection: { select: { status: true } } },

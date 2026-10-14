@@ -408,7 +408,7 @@ describe('recruitment assessment HTTP API', () => {
     expect(scoped.body).not.toContain(context.centers.baize.id)
   })
 
-  it('appends one immutable round result with optimistic versioning and an audit record', async () => {
+  it('appends one immutable round result with an atomic version increment and audit record', async () => {
     const context = await seedAssessmentContext()
 
     const recorded = await app.inject({
@@ -453,6 +453,206 @@ describe('recruitment assessment HTTP API', () => {
       requestId: assertOpaqueRequestId(recorded),
       targetId: context.mediaApplication.id,
     }])
+  })
+
+  it.each(['different centers', 'the same center'])('accepts concurrent results for different candidates in %s with the same old version', async (scope) => {
+    const context = await seedAssessmentContext()
+    const sameCenter = scope === 'the same center'
+    if (sameCenter) {
+      await prisma.recruitmentApplicationPreference.delete({
+        where: { applicationId_rank: { applicationId: context.planningApplication.id, rank: 'SECOND' } },
+      })
+      await prisma.recruitmentApplicationPreference.update({
+        where: { applicationId_rank: { applicationId: context.planningApplication.id, rank: 'FIRST' } },
+        data: { centerId: context.centers.media.id },
+      })
+    }
+    const colleague = await createLoginAccount(prisma, 'assessment-concurrent-admin', {
+      adminLevel: 'ADMIN',
+      adminCenterId: sameCenter ? context.centers.media.id : context.centers.planning.id,
+    })
+    const colleagueHeaders = await login(colleague.username)
+    const writes = [
+      { applicationId: context.mediaApplication.id, headers: context.mediaAdminHeaders },
+      { applicationId: context.planningApplication.id, headers: colleagueHeaders },
+    ]
+    const responses = await Promise.all(writes.map(({ applicationId, headers }) => app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${applicationId}/round-results`,
+      headers,
+      payload: { expectedVersion: 1, round: 1, outcome: 'PASSED' },
+    })))
+
+    expect(responses.map(response => response.statusCode)).toEqual([201, 201])
+    expect(responses.map(response => response.json().version).sort()).toEqual([2, 3])
+    expect(await prisma.recruitmentRoundResult.count({ where: { batchId: context.batch.id } })).toBe(2)
+    expect((await prisma.recruitmentAssessmentBatch.findUniqueOrThrow({ where: { batchId: context.batch.id } })).version).toBe(3)
+    expect(await prisma.auditEvent.findMany({
+      where: { action: 'recruitment.assessment.round-recorded' },
+      select: { targetId: true, requestId: true },
+    })).toEqual(expect.arrayContaining(writes.map((write, index) => ({
+      targetId: write.applicationId, requestId: assertOpaqueRequestId(responses[index]),
+    }))))
+    expect(await prisma.auditEvent.count({ where: { action: 'recruitment.assessment.round-recorded' } })).toBe(2)
+  })
+
+  it.each(['PASSED', 'FAILED'] as const)('commits only one concurrent result for the same candidate when the competing outcome is %s', async (competingOutcome) => {
+    const context = await seedAssessmentContext()
+    const url = `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/round-results`
+    const inputs = [
+      { expectedVersion: 1, round: 1, outcome: 'PASSED', internalNote: 'first panel note' },
+      { expectedVersion: 1, round: 1, outcome: competingOutcome, internalNote: 'competing panel note' },
+    ]
+    const responses = await Promise.all(inputs.map(payload => app.inject({
+      method: 'POST', url, headers: context.mediaAdminHeaders, payload,
+    })))
+    expect(responses.map(response => response.statusCode).sort()).toEqual([201, 409])
+    const winnerIndex = responses.findIndex(response => response.statusCode === 201)
+    const winner = inputs[winnerIndex]
+    const loser = responses.find(response => response.statusCode === 409)!
+    expect(loser.json().code).toBe('ROUND_RESULT_ALREADY_RECORDED')
+    const duplicate = await app.inject({ method: 'POST', url, headers: context.mediaAdminHeaders, payload: inputs[1 - winnerIndex] })
+    expect(duplicate.statusCode).toBe(409)
+    expect(duplicate.json().code).toBe('ROUND_RESULT_ALREADY_RECORDED')
+    expect(await prisma.recruitmentRoundResult.findMany({
+      where: { applicationId: context.mediaApplication.id },
+      select: { round: true, outcome: true, internalNote: true },
+    })).toEqual([{ round: 1, outcome: winner.outcome, internalNote: winner.internalNote }])
+    expect((await prisma.recruitmentAssessmentBatch.findUniqueOrThrow({ where: { batchId: context.batch.id } })).version).toBe(2)
+    expect(await prisma.auditEvent.findMany({
+      where: { action: 'recruitment.assessment.round-recorded' },
+      select: { targetId: true, requestId: true, after: true },
+    })).toEqual([{
+      targetId: context.mediaApplication.id,
+      requestId: assertOpaqueRequestId(responses[winnerIndex]),
+      after: { round: 1, outcome: winner.outcome },
+    }])
+  })
+
+  it('does not claim a candidate result when audit persistence fails after the write; a valid retry can commit', async () => {
+    const context = await seedAssessmentContext()
+    const url = `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/round-results`
+    let reachedAudit = false
+    const auditFailure = vi.spyOn(app.get(AuditService), 'record').mockImplementationOnce(async (tx) => {
+      expect(await tx.recruitmentRoundResult.count({ where: { applicationId: context.mediaApplication.id } })).toBe(1)
+      expect((await tx.recruitmentAssessmentBatch.findUniqueOrThrow({ where: { batchId: context.batch.id } })).version).toBe(2)
+      reachedAudit = true
+      throw new Error('injected result audit failure')
+    })
+    try {
+      const failed = await app.inject({
+        method: 'POST', url, headers: context.mediaAdminHeaders,
+        payload: { expectedVersion: 1, round: 1, outcome: 'FAILED', internalNote: 'rolled back note' },
+      })
+      expect(failed.statusCode).toBe(500)
+      expect(reachedAudit).toBe(true)
+      expect(await prisma.recruitmentRoundResult.count()).toBe(0)
+      expect(await prisma.recruitmentAssessmentBatch.findUnique({ where: { batchId: context.batch.id } })).toBeNull()
+      expect(await prisma.recruitmentApplication.findUniqueOrThrow({
+        where: { id: context.mediaApplication.id }, select: { status: true, processingAt: true },
+      })).toEqual({ status: 'SUBMITTED', processingAt: null })
+      expect(await prisma.auditEvent.count({ where: { action: 'recruitment.assessment.round-recorded' } })).toBe(0)
+    } finally {
+      auditFailure.mockRestore()
+    }
+    const retried = await app.inject({
+      method: 'POST', url, headers: context.mediaAdminHeaders,
+      payload: { expectedVersion: 1, round: 1, outcome: 'PASSED', internalNote: 'committed note' },
+    })
+    expect(retried.statusCode).toBe(201)
+    expect(retried.json()).toMatchObject({ version: 2, result: { outcome: 'PASSED', internalNote: 'committed note' } })
+    expect(await prisma.recruitmentRoundResult.count()).toBe(1)
+    expect(await prisma.auditEvent.count({ where: { action: 'recruitment.assessment.round-recorded' } })).toBe(1)
+  })
+
+  it('accepts stale personal adjustment versions while retaining center scope, OWNER authority and immutable decisions', async () => {
+    const context = await seedAssessmentContext()
+    const base = `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments`
+    const mutate = (path: string, headers: LoginHeaders, payload: object) => app.inject({ method: 'POST', url: `${base}/${path}`, headers, payload })
+    expect((await mutate(`${context.mediaApplication.id}/round-results`, context.mediaAdminHeaders,
+      { expectedVersion: 1, round: 1, outcome: 'FAILED' })).statusCode).toBe(201)
+    expect((await mutate(`${context.planningApplication.id}/round-results`, context.ownerHeaders,
+      { expectedVersion: 2, round: 1, outcome: 'FAILED' })).statusCode).toBe(201)
+    const proposalInput = { expectedVersion: 1, targetCenterId: context.centers.talent.id }
+    const outsideScope = await mutate(`${context.planningApplication.id}/adjustment-proposals`, context.mediaAdminHeaders, proposalInput)
+    expect(outsideScope.statusCode).toBe(403)
+    expect(outsideScope.json().code).toBe('ASSESSMENT_CENTER_SCOPE_FORBIDDEN')
+    const proposal = await mutate(`${context.mediaApplication.id}/adjustment-proposals`, context.mediaAdminHeaders, proposalInput)
+    expect(proposal.statusCode).toBe(201)
+    expect(proposal.json()).toMatchObject({ version: 4, proposal: { targetCenter: { id: context.centers.talent.id } } })
+    const duplicateProposal = await mutate(`${context.mediaApplication.id}/adjustment-proposals`, context.mediaAdminHeaders, proposalInput)
+    expect(duplicateProposal.statusCode).toBe(409)
+    expect(duplicateProposal.json().code).toBe('ADJUSTMENT_PROPOSAL_ALREADY_EXISTS')
+    const decisionInput = { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: context.centers.planning.id }
+    const denied = await mutate(`${context.mediaApplication.id}/adjustment-decisions`, context.mediaAdminHeaders, decisionInput)
+    expect(denied.statusCode).toBe(403)
+    expect(denied.json().code).toBe('OWNER_PERMISSION_REQUIRED')
+    const decision = await mutate(`${context.mediaApplication.id}/adjustment-decisions`, context.ownerHeaders, decisionInput)
+    expect(decision.statusCode).toBe(201)
+    expect(decision.json()).toMatchObject({ version: 5, decision: { decision: 'ADMITTED', targetCenter: { id: context.centers.planning.id } } })
+    const duplicateDecision = await mutate(`${context.mediaApplication.id}/adjustment-decisions`, context.ownerHeaders,
+      { expectedVersion: 1, decision: 'NOT_ADMITTED' })
+    expect(duplicateDecision.statusCode).toBe(409)
+    expect(duplicateDecision.json().code).toBe('ADJUSTMENT_DECISION_ALREADY_EXISTS')
+    expect((await prisma.recruitmentAssessmentBatch.findUniqueOrThrow({ where: { batchId: context.batch.id } })).version).toBe(5)
+    expect(await prisma.recruitmentAdjustmentProposal.count()).toBe(1)
+    expect(await prisma.recruitmentAdjustmentDecision.findMany({ select: { applicationId: true, decision: true, targetCenterId: true } }))
+      .toEqual([{ applicationId: context.mediaApplication.id, decision: 'ADMITTED', targetCenterId: context.centers.planning.id }])
+    expect(await prisma.auditEvent.count({ where: { action: 'recruitment.assessment.adjustment-proposed' } })).toBe(1)
+    expect(await prisma.auditEvent.count({ where: { action: 'recruitment.assessment.adjustment-decided' } })).toBe(1)
+  })
+
+  it('still requires a positive integer compatibility version on every personal mutation', async () => {
+    const context = await seedAssessmentContext()
+    for (const [path, input] of [
+      ['round-results', { round: 1, outcome: 'PASSED' }],
+      ['adjustment-proposals', { targetCenterId: context.centers.talent.id }],
+      ['adjustment-decisions', { decision: 'NOT_ADMITTED' }],
+    ] as const) {
+      for (const expectedVersion of [undefined, 0, -1, 1.5, '1']) {
+        const response = await app.inject({
+          method: 'POST',
+          url: `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments/${context.mediaApplication.id}/${path}`,
+          headers: context.ownerHeaders,
+          payload: { ...input, ...(expectedVersion === undefined ? {} : { expectedVersion }) },
+        })
+        expect(response.statusCode, `${path} expectedVersion=${expectedVersion}: ${response.body}`).toBe(400)
+      }
+    }
+    expect(await prisma.recruitmentRoundResult.count()).toBe(0)
+    expect(await prisma.recruitmentAssessmentBatch.count()).toBe(0)
+  })
+
+  it('retains strict versions for OWNER advancement and publication and rejects a changed preview', async () => {
+    const context = await seedAssessmentContext()
+    const base = `/api/v1/admin/recruitment/batches/${context.batch.id}/assessments`
+    await prisma.recruitmentBatch.update({ where: { id: context.batch.id }, data: { lifecycleStatus: 'CLOSED', manualOverride: 'FORCE_CLOSED' } })
+    const before = await app.inject({ method: 'GET', url: `${base}/advance-preview`, headers: context.ownerHeaders })
+    expect(before.statusCode).toBe(200)
+    for (const [index, applicationId] of [context.mediaApplication.id, context.planningApplication.id].entries()) {
+      expect((await app.inject({ method: 'POST', url: `${base}/${applicationId}/round-results`, headers: context.ownerHeaders,
+        payload: { expectedVersion: index + 1, round: 1, outcome: 'PASSED' } })).statusCode).toBe(201)
+    }
+    const advance = (headers: LoginHeaders, payload: object) => app.inject({ method: 'POST', url: `${base}/advance`, headers, payload })
+    const stale = await advance(context.ownerHeaders, { expectedVersion: 1, confirmed: true })
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().code).toBe('ASSESSMENT_VERSION_CONFLICT')
+    const changed = await advance(context.ownerHeaders, { expectedVersion: 3, previewFingerprint: before.json().previewFingerprint, confirmed: true })
+    expect(changed.statusCode).toBe(409)
+    expect(changed.json().code).toBe('ASSESSMENT_PREVIEW_STALE')
+    expect((await advance(context.mediaAdminHeaders, { expectedVersion: 3, confirmed: true })).statusCode).toBe(403)
+    expect(await prisma.recruitmentRoundPublication.count()).toBe(0)
+    expect((await prisma.recruitmentAssessmentBatch.findUniqueOrThrow({ where: { batchId: context.batch.id } })).version).toBe(3)
+    const fresh = await app.inject({ method: 'GET', url: `${base}/advance-preview`, headers: context.ownerHeaders })
+    expect((await advance(context.ownerHeaders, { expectedVersion: 3, previewFingerprint: fresh.json().previewFingerprint, confirmed: true })).statusCode).toBe(201)
+    const publish = (headers: LoginHeaders, expectedVersion: number) => app.inject({ method: 'POST', url: `${base}/publish`, headers, payload: { expectedVersion, confirmed: true } })
+    const stalePublication = await publish(context.ownerHeaders, 3)
+    expect(stalePublication.statusCode).toBe(409)
+    expect(stalePublication.json().code).toBe('ASSESSMENT_VERSION_CONFLICT')
+    expect((await publish(context.mediaAdminHeaders, 4)).statusCode).toBe(403)
+    expect(await prisma.recruitmentFinalResult.count()).toBe(0)
+    expect((await prisma.recruitmentAssessmentBatch.findUniqueOrThrow({ where: { batchId: context.batch.id } })).version).toBe(4)
+    expect((await publish(context.ownerHeaders, 4)).statusCode).toBe(201)
   })
 
   it('advances only a closed batch and requires three rounds only for a first-choice Baize candidate', async () => {

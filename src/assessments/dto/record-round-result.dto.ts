@@ -3,7 +3,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator'
 
 export class RecordRoundResultDto {
-  @ApiProperty({ minimum: 1 })
+  @ApiProperty({ minimum: 1, description: 'Compatibility field. Required positive integer; ignored for personal mutation version checks.' })
   @IsInt()
   @Min(1)
   expectedVersion!: number
