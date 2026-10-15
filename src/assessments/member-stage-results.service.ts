@@ -24,7 +24,7 @@ export class MemberStageResultsService {
     const center = application.preferences[0]?.center
     const final = application.finalResult
     const transfer = application.publishedAssessmentTransfers.find(i => i.publication.round === 1)
-    const adjustment = application.adjustmentDecision ? {
+    const adjustment = application.adjustmentDecision && final ? {
       decision: application.adjustmentDecision.decision,
       targetCenter: application.adjustmentDecision.targetCenter ? this.safeCenter(application.adjustmentDecision.targetCenter) : null,
       decidedAt: application.adjustmentDecision.createdAt.toISOString(),
@@ -76,7 +76,7 @@ export class MemberStageResultsService {
       center: this.safeCenter(item.center),
       groupCode: item.outcome === 'PASSED' ? reference(item.centerIdAtPublication, item.publication.round) : null,
     }))
-    const adjustment = application.adjustmentDecision ? {
+    const adjustment = application.adjustmentDecision && application.publishedStageResults.length > 0 ? {
       decision: application.adjustmentDecision.decision,
       targetCenter: application.adjustmentDecision.targetCenter ? this.safeCenter(application.adjustmentDecision.targetCenter) : null,
       decidedAt: application.adjustmentDecision.createdAt.toISOString(),
@@ -120,19 +120,20 @@ export class MemberStageResultsService {
       id?: string
       adjustmentDecision?: { decision: string; targetCenter: { id: string; slug: string; name: string } | null } | null
       finalResult?: { decision: string } | null
+      publishedStageResults?: Array<{ publication: { round: number }; outcome: string }>
     },
     codes: Array<{ id: string; centerId: string; round: number; version: number; asset: { status: string; purpose: string | null } | null }>,
     reference: (centerId: string, round: number) => { id: string | null; round: number; version: number; status: 'READY' | 'MISSING'; imageUrl: string | null },
     final: { decision: string } | null,
   ) {
-    const adjustment = application.adjustmentDecision
-    if (adjustment?.decision === 'ADMITTED' && adjustment.targetCenter) {
-      return { type: 'ADJUSTED' as const, center: this.safeCenter(adjustment.targetCenter), round: 1, groupCode: reference(adjustment.targetCenter.id, 1) }
-    }
     const path = assessmentPath(application)
     const transfer = (application as { assessmentTransfer?: { publicationItem?: unknown } | null }).assessmentTransfer?.publicationItem ? path.transfer : null
-    const results = application.roundResults
-    const lastPassed = path.rounds.filter(round => results.some(result => result.round === round && result.outcome === 'PASSED')).at(-1)
+    const publishedResults = application.publishedStageResults ?? []
+    const adjustment = application.adjustmentDecision
+    if (publishedResults.length > 0 && adjustment?.decision === 'ADMITTED' && adjustment.targetCenter) {
+      return { type: 'ADJUSTED' as const, center: this.safeCenter(adjustment.targetCenter), round: 1, groupCode: reference(adjustment.targetCenter.id, 1) }
+    }
+    const lastPassed = path.rounds.filter(round => publishedResults.some(result => result.publication.round === round && result.outcome === 'PASSED')).at(-1)
     const nextRound = transfer && !lastPassed ? transfer.entryRound : lastPassed !== undefined ? path.rounds.find(round => round > lastPassed!) : undefined
     if (nextRound !== undefined && nextRound <= path.rounds[path.rounds.length - 1]) {
       const center = path.centerAtRound(nextRound)
@@ -142,7 +143,7 @@ export class MemberStageResultsService {
       const center = path.centerAtRound(lastPassed)
       return { type: transfer ? 'BAIZE_TRANSFER' as const : 'PASSED_CONTINUE' as const, center: this.safeCenter(center), round: lastPassed, groupCode: reference(center.id, lastPassed) }
     }
-    if (transfer && !path.failed) {
+    if (transfer && publishedResults.length === 0) {
       const center = path.centerAtRound(transfer.entryRound)
       return { type: 'BAIZE_TRANSFER' as const, center: this.safeCenter(center), round: transfer.entryRound, groupCode: reference(center.id, transfer.entryRound) }
     }

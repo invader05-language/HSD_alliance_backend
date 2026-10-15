@@ -113,24 +113,41 @@ describe('Baize assessment transfer HTTP and persistence', () => {
       batch: { id: c.batch.id, lifecycleStatus: 'CLOSED', assessmentStatus: 'ASSESSING' },
       application: { id: c.application.id, status: 'SUBMITTED', firstCenter: { id: c.source.id }, acceptsAdjustment: true },
       stages: [],
-      adjustment: { decision: 'ADMITTED', targetCenter: { id: c.other.id }, finalPublished: false },
-      currentRouting: { type: 'ADJUSTED', center: { id: c.other.id }, round: 1, groupCode: { status: 'MISSING' } },
+      adjustment: null,
+      currentRouting: null,
       assessmentTransfer: null,
       finalResult: null,
     })
     expect(context.body).not.toContain('internalNote')
   })
 
-  it('requires a ready target QR before advancing an ordinary admitted adjustment', async () => {
+  it('keeps ordinary admitted adjustment routing readable while its target QR is missing', async () => {
     const c = await seed()
     await close(c)
     expect((await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers,
       payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id } })).statusCode).toBe(201)
     const preview = await app.inject({ method: 'GET', url: `${c.base}/advance-preview`, headers: c.headers })
-    expect(preview.json()).toMatchObject({ canPublish: false, blockingReasons: expect.arrayContaining(['ASSESSMENT_GROUP_CODE_NOT_READY']) })
-    expect((await advance(c)).statusCode).toBe(409)
-    await bindCode(c, 1, c.other.id)
+    expect(preview.json()).toMatchObject({ canPublish: true })
     expect((await advance(c)).json()).toMatchObject({ status: 'READY_TO_PUBLISH' })
+  })
+
+  it('projects an ordinary adjustment and ready target QR after the closed-batch round is published', async () => {
+    const c = await seed()
+    await close(c)
+    expect((await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers,
+      payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id } })).statusCode).toBe(201)
+    const targetQr = await bindCode(c, 1, c.other.id)
+    const advanced = await advance(c)
+    expect(advanced.json()).toMatchObject({ status: 'READY_TO_PUBLISH' })
+    const member = await login(c.candidate.username)
+    const context = await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: member })
+    expect(context.statusCode, context.body).toBe(200)
+    expect(context.json()).toMatchObject({
+      adjustment: { decision: 'ADMITTED', targetCenter: { id: c.other.id }, finalPublished: false },
+      currentRouting: { type: 'ADJUSTED', center: { id: c.other.id }, round: 1, groupCode: { status: 'READY', imageUrl: targetQr } },
+      stages: [{ round: 1, outcome: 'FAILED', center: { id: c.source.id } }],
+      finalResult: null,
+    })
   })
 
   it('requires OWNER, CSRF, direction and round one and rejects passing/nonadjusting/inactive candidates', async () => {
@@ -208,10 +225,8 @@ describe('Baize assessment transfer HTTP and persistence', () => {
       return response.json()
     }
     const missing = await preview()
-    expect(missing.canPublish).toBe(false)
-    expect(missing.blockingReasons).toContain('ASSESSMENT_GROUP_CODE_NOT_READY')
+    expect(missing.canPublish).toBe(true)
     expect(missing.centers.find((center: { centerId: string }) => center.centerId === c.baize.id)).toMatchObject({ round: 1, eligibleCount: 0, recordedCount: 0, passedCount: 0, failedCount: 0, groupCodeStatus: 'MISSING' })
-    await bindCode(c, 2)
     const ready = await preview()
     expect(ready.canPublish).toBe(true)
     expect(ready.centers.find((center: { centerId: string }) => center.centerId === c.baize.id)).toMatchObject({ round: 1, eligibleCount: 0, passedCount: 0, failedCount: 0, groupCodeStatus: 'MISSING' })
