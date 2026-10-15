@@ -86,7 +86,7 @@ export class MemberResultBatchDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty() name!: string
   @ApiProperty({ enum: ['DRAFT', 'PUBLISHED', 'CLOSED', 'ARCHIVED'] }) lifecycleStatus!: string
-  @ApiProperty({ minimum: 1, maximum: 3, nullable: true }) currentRound!: number | null
+  @ApiProperty({ type: Number, minimum: 1, maximum: 3, nullable: true }) currentRound!: number | null
   @ApiProperty({ enum: ['ASSESSING', 'READY_TO_PUBLISH', 'PUBLISHED'], nullable: true }) assessmentStatus!: string | null
 }
 
