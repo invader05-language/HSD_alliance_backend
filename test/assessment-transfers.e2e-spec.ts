@@ -58,9 +58,9 @@ describe('Baize assessment transfer HTTP and persistence', () => {
   async function record(c: Context, round: number, outcome: 'PASSED' | 'FAILED') {
     return app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/round-results`, headers: await login(c.baizeAdmin.username), payload: { expectedVersion: 1, round, outcome } })
   }
-  async function bindCode(c: Context, round: number) {
-    const headers = await login(c.baizeAdmin.username)
-    const url = `/api/v1/admin/recruitment/batches/${c.batch.id}/centers/${c.baize.id}/assessment-rounds/${round}/group-code`
+  async function bindCode(c: Context, round: number, centerId = c.baize.id) {
+    const headers = centerId === c.baize.id ? await login(c.baizeAdmin.username) : c.headers
+    const url = `/api/v1/admin/recruitment/batches/${c.batch.id}/centers/${centerId}/assessment-rounds/${round}/group-code`
     const intent = await app.inject({ method: 'POST', url: `${url}/uploads`, headers, payload: { expectedVersion: 0, fileName: 'transfer.png', kind: 'image', mimeType: 'image/png', byteSize: png.length, checksumSha256: createHash('sha256').update(png).digest('hex') } })
     expect(intent.statusCode, intent.body).toBe(201)
     const completed = await app.inject({ method: 'POST', url: `/api/v1/admin/uploads/${intent.json().id}/complete`, headers, payload: { expectedVersion: 1, parts: [{ partNumber: 1, etag: 'test' }], testContentBase64: png.toString('base64') } })
@@ -94,6 +94,43 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     const modern = await app.inject({ method: 'GET', url: `${c.base}/adjustment-targets?includeAssessmentTransfers=true`, headers: c.headers })
     expect(modern.json()).toMatchObject({ capabilities: { assessmentTransfers: true } })
     expect(modern.json().items.find((i: { id: string }) => i.id === c.baize.id)).toMatchObject({ action: 'TRANSFER_TO_ASSESSMENT', available: true, blockReason: null })
+  })
+
+  it('returns the latest member result context from a closed batch with an ordinary adjustment route', async () => {
+    const c = await seed()
+    await close(c)
+    const decision = await app.inject({
+      method: 'POST',
+      url: `${c.base}/${c.application.id}/adjustment-decisions`,
+      headers: c.headers,
+      payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id },
+    })
+    expect(decision.statusCode, decision.body).toBe(201)
+    const member = await login(c.candidate.username)
+    const context = await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: member })
+    expect(context.statusCode, context.body).toBe(200)
+    expect(context.json()).toMatchObject({
+      batch: { id: c.batch.id, lifecycleStatus: 'CLOSED', assessmentStatus: 'ASSESSING' },
+      application: { id: c.application.id, status: 'SUBMITTED', firstCenter: { id: c.source.id }, acceptsAdjustment: true },
+      stages: [],
+      adjustment: { decision: 'ADMITTED', targetCenter: { id: c.other.id }, finalPublished: false },
+      currentRouting: { type: 'ADJUSTED', center: { id: c.other.id }, round: 1, groupCode: { status: 'MISSING' } },
+      assessmentTransfer: null,
+      finalResult: null,
+    })
+    expect(context.body).not.toContain('internalNote')
+  })
+
+  it('requires a ready target QR before advancing an ordinary admitted adjustment', async () => {
+    const c = await seed()
+    await close(c)
+    expect((await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers,
+      payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id } })).statusCode).toBe(201)
+    const preview = await app.inject({ method: 'GET', url: `${c.base}/advance-preview`, headers: c.headers })
+    expect(preview.json()).toMatchObject({ canPublish: false, blockingReasons: expect.arrayContaining(['ASSESSMENT_GROUP_CODE_NOT_READY']) })
+    expect((await advance(c)).statusCode).toBe(409)
+    await bindCode(c, 1, c.other.id)
+    expect((await advance(c)).json()).toMatchObject({ status: 'READY_TO_PUBLISH' })
   })
 
   it('requires OWNER, CSRF, direction and round one and rejects passing/nonadjusting/inactive candidates', async () => {
@@ -145,6 +182,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     await prisma.recruitmentRoundResult.create({ data: { batchId: c.batch.id, applicationId: ordinary.id, round: 1, outcome: 'PASSED', enteredByAccountId: c.owner.id } })
     expect((await transfer(c)).statusCode).toBe(201)
     await close(c)
+    await bindCode(c, 2)
     expect((await advance(c)).statusCode).toBe(201)
     const dashboard = async (username: string) => (await app.inject({ method: 'GET', url: '/api/v1/admin/dashboard', headers: username === c.owner.username ? c.headers : await login(username) })).json().recruitment
     expect(await dashboard(c.baizeAdmin.username)).toMatchObject({ applicationCount: 0, assessment: { total: 1, pending: 1, adjustmentPending: 0 } })
@@ -160,7 +198,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect(await dashboard(c.owner.username)).toMatchObject({ assessment: { pending: 0, adjustmentPending: 0, canPublish: true } })
   })
 
-  it('previews unopened Baize entry QR readiness without a fake round-one candidate or blocking a missing QR', async () => {
+  it('previews required Baize next-round QR readiness without requiring a completed round-one QR', async () => {
     const c = await seed()
     expect((await transfer(c)).statusCode).toBe(201)
     await close(c)
@@ -170,12 +208,13 @@ describe('Baize assessment transfer HTTP and persistence', () => {
       return response.json()
     }
     const missing = await preview()
-    expect(missing.canPublish).toBe(true)
+    expect(missing.canPublish).toBe(false)
+    expect(missing.blockingReasons).toContain('ASSESSMENT_GROUP_CODE_NOT_READY')
     expect(missing.centers.find((center: { centerId: string }) => center.centerId === c.baize.id)).toMatchObject({ round: 1, eligibleCount: 0, recordedCount: 0, passedCount: 0, failedCount: 0, groupCodeStatus: 'MISSING' })
-    await bindCode(c, 1)
+    await bindCode(c, 2)
     const ready = await preview()
     expect(ready.canPublish).toBe(true)
-    expect(ready.centers.find((center: { centerId: string }) => center.centerId === c.baize.id)).toMatchObject({ round: 1, eligibleCount: 0, passedCount: 0, failedCount: 0, groupCodeStatus: 'READY' })
+    expect(ready.centers.find((center: { centerId: string }) => center.centerId === c.baize.id)).toMatchObject({ round: 1, eligibleCount: 0, passedCount: 0, failedCount: 0, groupCodeStatus: 'MISSING' })
     expect((await advance(c)).json()).toMatchObject({ currentRound: 2 })
   })
 
@@ -186,6 +225,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     const hidden = await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/stages', headers: memberHeaders })
     expect(hidden.json().transfer ?? null).toBeNull()
     await close(c)
+    await bindCode(c, 2)
     const r1 = await advance(c)
     expect(r1.statusCode, r1.body).toBe(201)
     expect(r1.json()).toMatchObject({ currentRound: 2, status: 'ASSESSING' })
@@ -194,6 +234,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect((await list(c)).json()).toMatchObject({ pending: 1, adjustmentPending: 0 })
     expect((await advance(c)).statusCode).toBe(409)
     expect((await record(c, 2, 'PASSED')).statusCode).toBe(201)
+    await bindCode(c, 3)
     expect((await advance(c)).json()).toMatchObject({ currentRound: 3, status: 'ASSESSING' })
     expect((await record(c, 3, 'PASSED')).statusCode).toBe(201)
     expect((await advance(c)).json()).toMatchObject({ status: 'READY_TO_PUBLISH' })
@@ -212,11 +253,12 @@ describe('Baize assessment transfer HTTP and persistence', () => {
   it('permits ordinary final adjustment only after a later actual Baize failure', async () => {
     const c = await seed()
     expect((await transfer(c)).statusCode).toBe(201)
-    await close(c); expect((await advance(c)).statusCode).toBe(201)
+    await close(c); await bindCode(c, 2); expect((await advance(c)).statusCode).toBe(201)
     expect((await record(c, 2, 'FAILED')).statusCode).toBe(201)
     expect((await record(c, 3, 'PASSED')).statusCode).toBe(409)
     const decision = await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers, payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id } })
     expect(decision.statusCode, decision.body).toBe(201)
+    await bindCode(c, 1, c.other.id)
     expect((await advance(c)).json().status).toBe('READY_TO_PUBLISH')
     const state = (await list(c)).json()
     expect((await app.inject({ method: 'POST', url: `${c.base}/publish`, headers: c.headers, payload: { expectedVersion: state.version, confirmed: true } })).statusCode).toBe(201)
@@ -240,6 +282,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect((await transfer(c)).statusCode).toBe(201)
     const stale = await app.inject({ method: 'POST', url: `${c.base}/advance`, headers: c.headers, payload: { expectedVersion: 2, confirmed: true, previewFingerprint: old.previewFingerprint } })
     expect(stale.statusCode).toBe(409)
+    await bindCode(c, 2)
     expect((await advance(c)).statusCode).toBe(201)
     expect((await transfer(c)).statusCode).toBe(409)
     const targets = await app.inject({ method: 'GET', url: `${c.base}/adjustment-targets?includeAssessmentTransfers=true`, headers: c.headers })
@@ -276,7 +319,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
 
   it('enforces the Baize previous-pass path even when round-three state is inconsistent', async () => {
     const c = await seed(); expect((await transfer(c)).statusCode).toBe(201)
-    await close(c); expect((await advance(c)).statusCode).toBe(201)
+    await close(c); await bindCode(c, 2); expect((await advance(c)).statusCode).toBe(201)
     await prisma.recruitmentAssessmentBatch.update({ where: { batchId: c.batch.id }, data: { currentRound: 3 } })
     expect((await record(c, 3, 'PASSED')).statusCode).toBe(409)
     const preview = await app.inject({ method: 'GET', url: `${c.base}/advance-preview`, headers: c.headers })
@@ -286,7 +329,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
 
   it.each(['PASSED', 'FAILED'] as const)('reports an incomplete path when later %s exists without its required previous pass', async outcome => {
     const c = await seed(); expect((await transfer(c)).statusCode).toBe(201)
-    await close(c); expect((await advance(c)).statusCode).toBe(201)
+    await close(c); await bindCode(c, 2); expect((await advance(c)).statusCode).toBe(201)
     await prisma.recruitmentAssessmentBatch.update({ where: { batchId: c.batch.id }, data: { currentRound: 3 } })
     await prisma.recruitmentRoundResult.create({ data: { batchId: c.batch.id, applicationId: c.application.id, round: 3, outcome, enteredByAccountId: c.owner.id } })
     if (outcome === 'FAILED') await prisma.recruitmentAdjustmentDecision.create({ data: { batchId: c.batch.id, applicationId: c.application.id, decision: 'NOT_ADMITTED', decidedByAccountId: c.owner.id } })
@@ -295,7 +338,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
 
   it('preserves source administrator historical round-one detail without exposing future Baize notes or write scope', async () => {
     const c = await seed(); expect((await transfer(c)).statusCode).toBe(201)
-    await close(c); expect((await advance(c)).statusCode).toBe(201)
+    await close(c); await bindCode(c, 2); expect((await advance(c)).statusCode).toBe(201)
     expect((await record(c, 2, 'PASSED')).statusCode).toBe(201)
     await prisma.recruitmentRoundResult.updateMany({ where: { applicationId: c.application.id, round: 2 }, data: { internalNote: 'Baize future note must stay private' } })
     const source = await login(c.admin.username)
@@ -315,7 +358,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     const original = await prisma.recruitmentApplication.create({ data: { batchId: c.batch.id, personId: companion.person.id, contact: '13800000000', acceptsAdjustment: false, baizeDirection: 'UI_UX_DESIGN', batchNameSnapshot: c.batch.name, batchVersionAtSubmission: 1, applicantProfileSnapshot: {}, centerConfigurationSnapshot: [], preferences: { create: { rank: 'FIRST', centerId: c.baize.id, centerSnapshot: {} } } } })
     await prisma.recruitmentRoundResult.create({ data: { batchId: c.batch.id, applicationId: original.id, round: 1, outcome: 'PASSED', enteredByAccountId: c.owner.id } })
     expect((await transfer(c)).statusCode).toBe(201)
-    await close(c); expect((await advance(c)).json()).toMatchObject({ currentRound: 2, status: 'ASSESSING' })
+    await close(c); await bindCode(c, 2); expect((await advance(c)).json()).toMatchObject({ currentRound: 2, status: 'ASSESSING' })
     expect((await record(c, 2, 'FAILED')).statusCode).toBe(201)
     const recordOriginal = (round: number) => app.inject({ method: 'POST', url: `${c.base}/${original.id}/round-results`, headers: c.headers, payload: { expectedVersion: 1, round, outcome: 'PASSED' } })
     expect((await recordOriginal(2)).statusCode).toBe(201)
@@ -334,6 +377,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect(responses.map(r => r.statusCode).sort()).toEqual([201, 409])
     expect(await prisma.recruitmentAssessmentTransfer.count()).toBe(1)
     await close(c)
+    await bindCode(c, 2)
     const audit = vi.spyOn(app.get(AuditService), 'record').mockRejectedValueOnce(new Error('deliberate advance rollback'))
     expect((await advance(c)).statusCode).toBe(500); audit.mockRestore()
     expect(await prisma.recruitmentRoundPublication.count()).toBe(0)
@@ -396,6 +440,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect(await prisma.recruitmentRoundPublication.count()).toBe(0)
     expect(await prisma.auditEvent.count({ where: { action: 'recruitment.assessment.transferred' } })).toBe(1)
     expect((await prisma.recruitmentAssessmentBatch.findUniqueOrThrow({ where: { batchId: c.batch.id } }))).toMatchObject({ currentRound: 1, version: 2, status: 'ASSESSING' })
+    await bindCode(c, 2)
     expect((await advance(c)).statusCode).toBe(201)
     expect(await prisma.recruitmentAssessmentTransferPublicationItem.count()).toBe(1)
   })

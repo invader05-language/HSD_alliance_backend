@@ -42,6 +42,7 @@ describe('assessment OpenAPI contract', () => {
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/advance', '201', 'AssessmentBatchStateResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/publish', '201', 'AssessmentPublicationResponseDto'],
       ['get', '/api/v1/recruitment/results/me', '200', 'MyRecruitmentResultListDto'],
+      ['get', '/api/v1/recruitment/results/me/context', '200', 'MemberResultContextDto'],
     ] as const
 
     for (const [method, path, status, schemaName] of routes) {
@@ -106,5 +107,10 @@ describe('assessment OpenAPI contract', () => {
     expect(result.properties).toHaveProperty('finalBaizeDirection')
     const targets = document.paths['/api/v1/admin/recruitment/batches/{batchId}/assessments/adjustment-targets']?.get
     expect(targets?.parameters).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'includeAssessmentTransfers', in: 'query', required: false })]))
+    const context = document.components?.schemas?.MemberResultContextDto as { properties: Record<string, unknown> }
+    expect(context.properties).toEqual(expect.objectContaining({
+      batch: expect.anything(), application: expect.anything(), stages: expect.anything(), adjustment: expect.anything(),
+      assessmentTransfer: expect.anything(), currentRouting: expect.anything(), finalResult: expect.anything(),
+    }))
   })
 })

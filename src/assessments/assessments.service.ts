@@ -397,6 +397,7 @@ export class AssessmentsService {
         if (current.outcome === 'PASSED' && state.currentRound < path.rounds[path.rounds.length - 1]) hasNextRoundCandidate = true
       }
 
+      await this.rounds.assertRequiredGroupCodes(tx, batchId, state.currentRound)
       await this.rounds.publishCompletedRounds(tx, actor, batchId, state.currentRound, state.version, input.previewFingerprint)
       const next = await tx.recruitmentAssessmentBatch.update({
         where: { batchId },

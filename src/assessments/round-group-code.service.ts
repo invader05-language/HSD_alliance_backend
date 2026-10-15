@@ -80,9 +80,12 @@ export class RoundGroupCodeService {
     const stage = await this.prisma.recruitmentRoundPublicationItem.findFirst({ where: { personId, centerIdAtPublication: code.centerId, outcome: 'PASSED', publication: { batchId: code.batchId, round: code.round } } })
     const final = code.round === (code.center.slug === BAIZE_CENTER_SLUG ? 3 : 1)
       ? await this.prisma.recruitmentFinalResult.findFirst({ where: { personId, batchId: code.batchId, decision: 'ADMITTED', finalCenterId: code.centerId } }) : null
-    const entry = code.round === 1 ? await this.prisma.recruitmentAssessmentTransferPublicationItem.findFirst({ where: {
-      personId, toCenterId: code.centerId, entryRound: 2, publication: { batchId: code.batchId, round: 1 },
-    } }) : null
+    const entry = await this.prisma.recruitmentAssessmentTransferPublicationItem.findFirst({ where: {
+      personId,
+      toCenterId: code.centerId,
+      publication: { batchId: code.batchId, round: 1 },
+      OR: [{ entryRound: code.round }, ...(code.round === 1 ? [{ entryRound: 2 }] : [])],
+    } })
     if (!stage && !final && !entry) throw this.notFound()
     return this.image(code, version)
   }

@@ -55,6 +55,39 @@ export async function assertPublishedRound(tx: Prisma.TransactionClient, batchId
   }
 }
 
+type RequiredGroupCode = { centerId: string; centerName: string; centerSlug: string; round: number }
+
+/** QR references are part of the member result contract. Require only codes needed to enter or continue an assessment path. */
+export async function readRequiredGroupCodes(tx: Prisma.TransactionClient | PrismaService, batchId: string, round: number): Promise<RequiredGroupCode[]> {
+  const applications = await tx.recruitmentApplication.findMany({
+    where: { batchId, status: { in: ['SUBMITTED', 'PROCESSING', 'COMPLETED'] } },
+    include: {
+      preferences: { where: { rank: 'FIRST' }, include: { center: true } },
+      roundResults: true,
+      adjustmentDecision: { include: { targetCenter: true } },
+      assessmentTransfer: { include: { toCenter: true } },
+    },
+  })
+  const required = new Map<string, RequiredGroupCode>()
+  const add = (center: { id: string; slug: string; name: string }, codeRound: number) => {
+    required.set(`${center.id}:${codeRound}`, { centerId: center.id, centerName: center.name, centerSlug: center.slug, round: codeRound })
+  }
+  for (const application of applications) {
+    const path = assessmentPath(application)
+    if (application.adjustmentDecision?.decision === 'ADMITTED' && application.adjustmentDecision.targetCenter) add(application.adjustmentDecision.targetCenter, 1)
+    if (path.transfer && round === 1) {
+      add(path.transfer.toCenter, path.transfer.entryRound)
+      continue
+    }
+    if (!path.applies(round)) continue
+    const current = path.result(round)
+    if (current?.outcome !== 'PASSED') continue
+    const next = path.rounds.find(r => r > round)
+    if (next !== undefined) add(path.centerAtRound(next), next)
+  }
+  return [...required.values()].sort((a, b) => a.centerId.localeCompare(b.centerId) || a.round - b.round)
+}
+
 @Injectable()
 export class RoundPublicationService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
@@ -86,6 +119,11 @@ export class RoundPublicationService {
       const adjustmentCandidates = await tx.recruitmentApplication.findMany({ where: { batchId, status: { in: ['SUBMITTED', 'PROCESSING', 'COMPLETED'] }, acceptsAdjustment: true, adjustmentDecision: { is: null } }, include: { preferences: { include: { center: true } }, roundResults: true, assessmentTransfer: { include: { toCenter: true } } } })
       const pendingAdjustment = adjustmentCandidates.filter(a => assessmentPath(a).failed).length
       if (pendingAdjustment) blockingReasons.push('ASSESSMENT_ADJUSTMENT_PENDING')
+      const requiredGroupCodes = await readRequiredGroupCodes(tx, batchId, round)
+      const codesReady = await tx.recruitmentRoundGroupCode.findMany({ where: { batchId }, include: { asset: true } })
+      if (requiredGroupCodes.some(required => !codesReady.some(code => code.centerId === required.centerId && code.round === required.round && code.asset?.status === 'READY' && code.asset.purpose === 'ASSESSMENT_GROUP_CODE'))) {
+        blockingReasons.push('ASSESSMENT_GROUP_CODE_NOT_READY')
+      }
       return {
         batchId, batchName: batch.name, round, assessmentVersion: batch.assessment?.version ?? 1,
         previewFingerprint: prepared.fingerprint, canPublish: !blockingReasons.length,
@@ -103,6 +141,16 @@ export class RoundPublicationService {
         }),
       }
     }, { timeout: 15_000 })
+  }
+
+  async assertRequiredGroupCodes(tx: Prisma.TransactionClient, batchId: string, round: number) {
+    const required = await readRequiredGroupCodes(tx, batchId, round)
+    if (!required.length) return
+    const codes = await tx.recruitmentRoundGroupCode.findMany({ where: { batchId }, include: { asset: true } })
+    const missing = required.filter(item => !codes.some(code => code.centerId === item.centerId && code.round === item.round && code.asset?.status === 'READY' && code.asset.purpose === 'ASSESSMENT_GROUP_CODE'))
+    if (missing.length) {
+      throw new DomainError('ASSESSMENT_GROUP_CODE_NOT_READY', `Required assessment group code is not ready for ${missing.map(item => `${item.centerSlug} round ${item.round}`).join(', ')}`, 409)
+    }
   }
 
   /** Called only inside the existing OWNER advance/final transaction, under its batch lock. */

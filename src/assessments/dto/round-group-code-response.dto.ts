@@ -69,6 +69,8 @@ export class MemberStageResultsDto {
   @ApiProperty({ type: StageCenterDto, nullable: true }) center!: StageCenterDto | null
   @ApiProperty({ type: [PublishedStageDto] }) stages!: PublishedStageDto[]
   @ApiProperty({ type: GroupCodeReferenceDto, nullable: true }) finalGroupCode!: GroupCodeReferenceDto | null
+  @ApiPropertyOptional({ type: () => MemberResultAdjustmentDto, nullable: true }) adjustment?: MemberResultAdjustmentDto | null
+  @ApiPropertyOptional({ type: () => MemberCurrentRoutingDto, nullable: true }) currentRouting?: MemberCurrentRoutingDto | null
 }
 
 export class PublishedAssessmentTransferDto {
@@ -78,4 +80,60 @@ export class PublishedAssessmentTransferDto {
   @ApiProperty({ enum: [2] }) entryRound!: number
   @ApiProperty({ enum: BaizeDirection }) baizeDirection!: BaizeDirection
   @ApiProperty() publishedAt!: string
+}
+
+export class MemberResultBatchDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty() name!: string
+  @ApiProperty({ enum: ['DRAFT', 'PUBLISHED', 'CLOSED', 'ARCHIVED'] }) lifecycleStatus!: string
+  @ApiProperty({ minimum: 1, maximum: 3, nullable: true }) currentRound!: number | null
+  @ApiProperty({ enum: ['ASSESSING', 'READY_TO_PUBLISH', 'PUBLISHED'], nullable: true }) assessmentStatus!: string | null
+}
+
+export class MemberResultApplicationDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty() status!: string
+  @ApiProperty({ type: () => AssessmentCenterDto }) firstCenter!: AssessmentCenterDto
+  @ApiProperty() acceptsAdjustment!: boolean
+}
+
+export class MemberResultStageDto extends PublishedStageDto {}
+
+export class MemberResultAdjustmentDto {
+  @ApiProperty({ enum: ['ADMITTED', 'NOT_ADMITTED'] }) decision!: 'ADMITTED' | 'NOT_ADMITTED'
+  @ApiProperty({ type: () => AssessmentCenterDto, nullable: true }) targetCenter!: AssessmentCenterDto | null
+  @ApiProperty() decidedAt!: string
+  @ApiProperty() finalPublished!: boolean
+}
+
+export class MemberResultAssessmentTransferDto {
+  @ApiProperty({ type: () => AssessmentCenterDto }) fromCenter!: AssessmentCenterDto
+  @ApiProperty({ type: () => AssessmentCenterDto }) toCenter!: AssessmentCenterDto
+  @ApiProperty({ enum: [2] }) entryRound!: number
+  @ApiProperty({ enum: BaizeDirection }) baizeDirection!: BaizeDirection
+  @ApiProperty({ type: String, nullable: true }) publishedAt!: string | null
+  @ApiProperty({ type: GroupCodeReferenceDto, nullable: true }) entryGroupCode!: GroupCodeReferenceDto | null
+}
+
+export class MemberCurrentRoutingDto {
+  @ApiProperty({ enum: ['PASSED_CONTINUE', 'ADJUSTED', 'BAIZE_TRANSFER'] }) type!: 'PASSED_CONTINUE' | 'ADJUSTED' | 'BAIZE_TRANSFER'
+  @ApiProperty({ type: () => AssessmentCenterDto }) center!: AssessmentCenterDto
+  @ApiProperty({ minimum: 1, maximum: 3 }) round!: number
+  @ApiProperty({ type: GroupCodeReferenceDto, nullable: true }) groupCode!: GroupCodeReferenceDto | null
+}
+
+export class MemberResultFinalDto {
+  @ApiProperty({ enum: ['ADMITTED', 'NOT_ADMITTED'] }) decision!: 'ADMITTED' | 'NOT_ADMITTED'
+  @ApiProperty({ type: () => AssessmentCenterDto, nullable: true }) finalCenter!: AssessmentCenterDto | null
+  @ApiProperty() publishedAt!: string
+}
+
+export class MemberResultContextDto {
+  @ApiProperty({ type: () => MemberResultBatchDto, nullable: true }) batch!: MemberResultBatchDto | null
+  @ApiProperty({ type: () => MemberResultApplicationDto, nullable: true }) application!: MemberResultApplicationDto | null
+  @ApiProperty({ type: [MemberResultStageDto] }) stages!: MemberResultStageDto[]
+  @ApiProperty({ type: () => MemberResultAdjustmentDto, nullable: true }) adjustment!: MemberResultAdjustmentDto | null
+  @ApiProperty({ type: () => MemberResultAssessmentTransferDto, nullable: true }) assessmentTransfer!: MemberResultAssessmentTransferDto | null
+  @ApiProperty({ type: () => MemberCurrentRoutingDto, nullable: true }) currentRouting!: MemberCurrentRoutingDto | null
+  @ApiProperty({ type: () => MemberResultFinalDto, nullable: true }) finalResult!: MemberResultFinalDto | null
 }

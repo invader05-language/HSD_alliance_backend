@@ -7,7 +7,7 @@ import { SessionGuard } from '../auth/guards/session.guard'
 import { AssessmentsService } from './assessments.service'
 import { MemberStageResultsService } from './member-stage-results.service'
 import { RoundGroupCodeService } from './round-group-code.service'
-import { MemberStageResultsDto } from './dto/round-group-code-response.dto'
+import { MemberResultContextDto, MemberStageResultsDto } from './dto/round-group-code-response.dto'
 import { MyRecruitmentResultListDto, RecruitmentResponsibleContactValueDto } from '../common/openapi/assessment-response.dto'
 
 @ApiTags('Recruitment results')
@@ -21,6 +21,13 @@ export class AssessmentsMemberController {
   myStages(@CurrentAccount() actor: AuthenticatedAccount, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'private, no-store').header('Vary', 'Cookie')
     return this.stages.list(actor.person.id)
+  }
+
+  @Get('me/context') @ApiOperation({ summary: 'Read the latest effective personal recruitment result context' })
+  @ApiOkResponse({ type: MemberResultContextDto })
+  myContext(@CurrentAccount() actor: AuthenticatedAccount, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'private, no-store').header('Vary', 'Cookie')
+    return this.stages.context(actor.person.id)
   }
 
   @Get('me/group-codes/:groupCodeId/image')
