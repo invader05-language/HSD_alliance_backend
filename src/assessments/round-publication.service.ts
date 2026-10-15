@@ -32,6 +32,7 @@ export async function readRoundSnapshot(tx: Prisma.TransactionClient | PrismaSer
   const transfers = applications.filter(a => a.assessmentTransfer).map(a => ({ applicationId: a.id, personId: a.personId, transfer: a.assessmentTransfer! }))
   const centers = new Map<string, { id: string; slug: string; name: string }>(batch.openCenters.filter(c => round === 1 || c.center.slug === BAIZE_CENTER_SLUG).map(c => [c.centerId, c.center]))
   for (const a of candidates) centers.set(a.center.id, a.center)
+  if (round === 1) for (const a of transfers) centers.set(a.transfer.toCenterId, a.transfer.toCenter)
   const fingerprint = 'sha256:' + createHash('sha256').update(JSON.stringify({
     batchId, round, lifecycleStatus: batch.lifecycleStatus, manualOverride: batch.manualOverride,
     startAt: batch.startAt.toISOString(), endAt: batch.endAt.toISOString(),

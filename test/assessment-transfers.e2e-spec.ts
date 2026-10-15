@@ -125,6 +125,60 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect(premature.statusCode).toBe(422)
   })
 
+  it('keeps source dashboard application history while routing waiting closed-batch assessment work to unopened Baize', async () => {
+    const c = await seed()
+    expect((await transfer(c)).statusCode).toBe(201)
+    await close(c)
+    const dashboard = async (username: string) => {
+      const response = await app.inject({ method: 'GET', url: '/api/v1/admin/dashboard', headers: username === c.owner.username ? c.headers : await login(username) })
+      expect(response.statusCode, response.body).toBe(200)
+      return response.json().recruitment
+    }
+    expect(await dashboard(c.admin.username)).toMatchObject({ applicationCount: 1, assessment: { total: 0, pending: 0, adjustmentPending: 0 } })
+    expect(await dashboard(c.baizeAdmin.username)).toMatchObject({ selection: 'unfinished-work', batch: { id: c.batch.id }, applicationCount: 0, assessment: { total: 1, pending: 0, adjustmentPending: 0 }, actions: [expect.objectContaining({ capability: 'recruitment.assessment.edit' })] })
+    expect(await dashboard(c.owner.username)).toMatchObject({ selection: 'unfinished-work', applicationCount: 1, assessment: { total: 1, pending: 0, adjustmentPending: 0 } })
+  })
+
+  it('shows actual Baize round-two pending and failure adjustment on the dashboard without counting completed ordinary rounds', async () => {
+    const c = await seed()
+    const ordinary = await prisma.recruitmentApplication.create({ data: { batchId: c.batch.id, personId: c.outsider.person.id, contact: '13800000000', acceptsAdjustment: false, batchNameSnapshot: c.batch.name, batchVersionAtSubmission: 1, applicantProfileSnapshot: {}, centerConfigurationSnapshot: [], preferences: { create: { rank: 'FIRST', centerId: c.source.id, centerSnapshot: {} } } } })
+    await prisma.recruitmentRoundResult.create({ data: { batchId: c.batch.id, applicationId: ordinary.id, round: 1, outcome: 'PASSED', enteredByAccountId: c.owner.id } })
+    expect((await transfer(c)).statusCode).toBe(201)
+    await close(c)
+    expect((await advance(c)).statusCode).toBe(201)
+    const dashboard = async (username: string) => (await app.inject({ method: 'GET', url: '/api/v1/admin/dashboard', headers: username === c.owner.username ? c.headers : await login(username) })).json().recruitment
+    expect(await dashboard(c.baizeAdmin.username)).toMatchObject({ applicationCount: 0, assessment: { total: 1, pending: 1, adjustmentPending: 0 } })
+    expect((await record(c, 2, 'FAILED')).statusCode).toBe(201)
+    expect(await prisma.recruitmentAdjustmentProposal.count()).toBe(0)
+    expect(await dashboard(c.baizeAdmin.username)).toMatchObject({ assessment: { total: 1, pending: 0, adjustmentPending: 1 } })
+    expect(await dashboard(c.admin.username)).toMatchObject({ applicationCount: 2, assessment: { total: 1, pending: 0, adjustmentPending: 0 } })
+    expect(await dashboard(c.owner.username)).toMatchObject({ applicationCount: 2, assessment: { total: 2, pending: 0, adjustmentPending: 1 } })
+    const decision = await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers, payload: { expectedVersion: 1, decision: 'NOT_ADMITTED' } })
+    expect(decision.statusCode, decision.body).toBe(201)
+    expect(await dashboard(c.owner.username)).toMatchObject({ selection: 'unfinished-work', assessment: { pending: 0, adjustmentPending: 0 } })
+    expect((await advance(c)).statusCode).toBe(201)
+    expect(await dashboard(c.owner.username)).toMatchObject({ assessment: { pending: 0, adjustmentPending: 0, canPublish: true } })
+  })
+
+  it('previews unopened Baize entry QR readiness without a fake round-one candidate or blocking a missing QR', async () => {
+    const c = await seed()
+    expect((await transfer(c)).statusCode).toBe(201)
+    await close(c)
+    const preview = async () => {
+      const response = await app.inject({ method: 'GET', url: `${c.base}/advance-preview`, headers: c.headers })
+      expect(response.statusCode, response.body).toBe(200)
+      return response.json()
+    }
+    const missing = await preview()
+    expect(missing.canPublish).toBe(true)
+    expect(missing.centers.find((center: { centerId: string }) => center.centerId === c.baize.id)).toMatchObject({ round: 1, eligibleCount: 0, recordedCount: 0, passedCount: 0, failedCount: 0, groupCodeStatus: 'MISSING' })
+    await bindCode(c, 1)
+    const ready = await preview()
+    expect(ready.canPublish).toBe(true)
+    expect(ready.centers.find((center: { centerId: string }) => center.centerId === c.baize.id)).toMatchObject({ round: 1, eligibleCount: 0, passedCount: 0, failedCount: 0, groupCodeStatus: 'READY' })
+    expect((await advance(c)).json()).toMatchObject({ currentRound: 2 })
+  })
+
   it('advances a transfer-only batch into round two, preserves original FAILED publication, completes actual rounds and publishes single adjusted membership', async () => {
     const c = await seed()
     const memberHeaders = await login(c.candidate.username)
