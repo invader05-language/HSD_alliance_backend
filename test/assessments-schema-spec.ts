@@ -42,4 +42,23 @@ describe('assessment persistence schema', () => {
       'recruitment_round_results',
     ])
   })
+
+  it('adds transfer and publication qualification tables without rewriting existing assessment tables', async () => {
+    const rows = await prisma.$queryRaw<Array<{ table_name: string }>>`
+      SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
+      AND table_name IN ('recruitment_assessment_transfers', 'recruitment_assessment_transfer_publication_items') ORDER BY table_name
+    `
+    expect(rows.map(r => r.table_name)).toEqual(['recruitment_assessment_transfer_publication_items', 'recruitment_assessment_transfers'])
+    const constraints = await prisma.$queryRaw<Array<{ table_name: string; constraint_type: string }>>`
+      SELECT table_name, constraint_type FROM information_schema.table_constraints WHERE table_schema = current_schema()
+      AND table_name IN ('recruitment_assessment_transfers', 'recruitment_assessment_transfer_publication_items')
+    `
+    expect(constraints.filter(c => c.constraint_type === 'FOREIGN KEY')).toHaveLength(12)
+    const uniqueIndexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
+      SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
+      AND tablename IN ('recruitment_assessment_transfers', 'recruitment_assessment_transfer_publication_items')
+      AND indexdef LIKE 'CREATE UNIQUE INDEX%' AND indexname NOT LIKE '%pkey'
+    `
+    expect(uniqueIndexes).toHaveLength(3)
+  })
 })

@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { BaizeDirection } from '@prisma/client'
+import { AssessmentCenterDto } from '../../common/openapi/assessment-response.dto'
 
 export class GroupCodeReferenceDto {
   @ApiProperty({ type: String, nullable: true }) id!: string | null
@@ -48,6 +50,8 @@ export class RoundPublicationPreviewDto {
   @ApiProperty({ type: [RoundPublicationCenterDto] }) centers!: RoundPublicationCenterDto[]
 }
 export class PublishedStageDto {
+  @ApiPropertyOptional({ type: () => AssessmentCenterDto }) center?: AssessmentCenterDto
+  @ApiPropertyOptional({ enum: BaizeDirection, type: String, nullable: true }) baizeDirection?: BaizeDirection | null
   @ApiProperty() round!: number
   @ApiProperty({ enum: ['PASSED', 'FAILED'] }) outcome!: 'PASSED' | 'FAILED'
   @ApiProperty() publishedAt!: string
@@ -58,9 +62,20 @@ export class StageCenterDto {
   @ApiProperty() name!: string
 }
 export class MemberStageResultsDto {
+  @ApiPropertyOptional({ type: () => PublishedAssessmentTransferDto, nullable: true }) transfer?: PublishedAssessmentTransferDto | null
+  @ApiPropertyOptional({ type: () => GroupCodeReferenceDto, nullable: true }) entryGroupCode?: GroupCodeReferenceDto | null
   @ApiProperty({ type: String, nullable: true }) batchId!: string | null
   @ApiProperty({ type: String, nullable: true }) batchName!: string | null
   @ApiProperty({ type: StageCenterDto, nullable: true }) center!: StageCenterDto | null
   @ApiProperty({ type: [PublishedStageDto] }) stages!: PublishedStageDto[]
   @ApiProperty({ type: GroupCodeReferenceDto, nullable: true }) finalGroupCode!: GroupCodeReferenceDto | null
+}
+
+export class PublishedAssessmentTransferDto {
+  @ApiProperty() id!: string
+  @ApiProperty({ type: () => AssessmentCenterDto }) fromCenter!: AssessmentCenterDto
+  @ApiProperty({ type: () => AssessmentCenterDto }) toCenter!: AssessmentCenterDto
+  @ApiProperty({ enum: [2] }) entryRound!: number
+  @ApiProperty({ enum: BaizeDirection }) baizeDirection!: BaizeDirection
+  @ApiProperty() publishedAt!: string
 }

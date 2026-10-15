@@ -24,7 +24,8 @@ export class RoundGroupCodeService {
     if (round > 1 && center.slug !== BAIZE_CENTER_SLUG) throw new DomainError('ASSESSMENT_ROUND_NOT_APPLICABLE', 'Only Baize has later rounds', 422)
     const applies = await tx.recruitmentBatchOpenCenter.findUnique({ where: { batchId_centerId: { batchId, centerId } } })
     if (!applies && !await tx.recruitmentApplicationPreference.findFirst({ where: { centerId, application: { batchId } } })
-      && !await tx.recruitmentFinalResult.findFirst({ where: { batchId, finalCenterId: centerId } })) throw this.notFound()
+      && !await tx.recruitmentFinalResult.findFirst({ where: { batchId, finalCenterId: centerId } })
+      && !await tx.recruitmentAssessmentTransfer.findFirst({ where: { batchId, toCenterId: centerId } })) throw this.notFound()
     return center
   }
   async list(actorId: string, batchId: string, includeUploadMetadata = false) {
@@ -33,6 +34,7 @@ export class RoundGroupCodeService {
     if (!batch) throw this.notFound()
     const extra = await this.prisma.center.findMany({ where: { OR: [
       { recruitmentPreferences: { some: { application: { batchId } } } }, { recruitmentFinalResults: { some: { batchId } } },
+      { assessmentTransfersTo: { some: { batchId } } },
     ] } })
     const centers = [...new Map([...batch.openCenters.map(c => c.center), ...extra].map(c => [c.id, c])).values()]
       .filter(c => actor.adminLevel === 'OWNER' || c.id === actor.adminCenterId)
@@ -78,7 +80,10 @@ export class RoundGroupCodeService {
     const stage = await this.prisma.recruitmentRoundPublicationItem.findFirst({ where: { personId, centerIdAtPublication: code.centerId, outcome: 'PASSED', publication: { batchId: code.batchId, round: code.round } } })
     const final = code.round === (code.center.slug === BAIZE_CENTER_SLUG ? 3 : 1)
       ? await this.prisma.recruitmentFinalResult.findFirst({ where: { personId, batchId: code.batchId, decision: 'ADMITTED', finalCenterId: code.centerId } }) : null
-    if (!stage && !final) throw this.notFound()
+    const entry = code.round === 1 ? await this.prisma.recruitmentAssessmentTransferPublicationItem.findFirst({ where: {
+      personId, toCenterId: code.centerId, entryRound: 2, publication: { batchId: code.batchId, round: 1 },
+    } }) : null
+    if (!stage && !final && !entry) throw this.notFound()
     return this.image(code, version)
   }
   private async image(code: { version: number; asset: { status: string; purpose: string | null; objectKey: string; safeObjectKey: string } | null } | null, version?: number) {

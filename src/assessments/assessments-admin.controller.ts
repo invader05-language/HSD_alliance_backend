@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common'
-import { ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
+import { Body, Controller, DefaultValuePipe, Get, Param, ParseBoolPipe, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common'
+import { ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger'
 import type { FastifyRequest } from 'fastify'
 import { CurrentAccount, RequireAdmin, RequireOwner } from '../auth/decorators/current-account'
 import { AdminGuard } from '../auth/guards/admin.guard'
@@ -12,6 +12,7 @@ import { AdvanceAssessmentDto } from './dto/advance-assessment.dto'
 import { CreateAdjustmentProposalDto } from './dto/create-adjustment-proposal.dto'
 import { DecideAdjustmentDto } from './dto/decide-adjustment.dto'
 import { PublishAssessmentDto } from './dto/publish-assessment.dto'
+import { CreateAssessmentTransferDto } from './dto/create-assessment-transfer.dto'
 import { RoundPublicationService } from './round-publication.service'
 import { RoundPublicationPreviewDto } from './dto/round-group-code-response.dto'
 import {
@@ -22,6 +23,7 @@ import {
   AssessmentProposalMutationResponseDto,
   AssessmentPublicationResponseDto,
   AssessmentRoundMutationResponseDto,
+  AssessmentTransferMutationResponseDto,
 } from '../common/openapi/assessment-response.dto'
 
 @ApiTags('Recruitment assessments')
@@ -40,13 +42,26 @@ export class AssessmentsAdminController {
   }
 
   @Get('adjustment-targets')
+  @ApiQuery({ name: 'includeAssessmentTransfers', required: false, type: Boolean })
   @ApiOperation({ summary: 'List active non-Baize adjustment targets for assessment decisions' })
   @ApiOkResponse({ type: AssessmentAdjustmentTargetCatalogResponseDto })
   listAdjustmentTargets(
     @CurrentAccount() actor: AuthenticatedAccount,
     @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Query('includeAssessmentTransfers', new DefaultValuePipe(false), ParseBoolPipe) includeAssessmentTransfers: boolean,
   ) {
-    return this.assessments.listAdjustmentTargets(actor.id, batchId)
+    return this.assessments.listAdjustmentTargets(actor.id, batchId, includeAssessmentTransfers)
+  }
+
+  @Post(':applicationId/assessment-transfers')
+  @RequireOwner()
+  @UseGuards(SessionGuard, OwnerGuard)
+  @ApiHeader({ name: 'X-CSRF-Token', required: true })
+  @ApiOperation({ summary: 'Confirm immutable transfer from original round-one failure into actual Baize rounds two and three' })
+  @ApiCreatedResponse({ type: AssessmentTransferMutationResponseDto })
+  createAssessmentTransfer(@CurrentAccount() actor: AuthenticatedAccount, @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Param('applicationId', ParseUUIDPipe) applicationId: string, @Body() input: CreateAssessmentTransferDto, @Req() request: FastifyRequest) {
+    return this.assessments.createAssessmentTransfer({ id: actor.id, requestId: request.requestId }, batchId, applicationId, input, new Date())
   }
 
   @Get()

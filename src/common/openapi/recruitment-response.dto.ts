@@ -1,4 +1,4 @@
-import { BaizeDirection } from '@prisma/client'
+import { BaizeDirection, RecruitmentRoundOutcome } from '@prisma/client'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import {
   jsonScalarOrArrayOpenApiSchema,
@@ -240,7 +240,15 @@ export class AdminRecruitmentApplicationPreferenceDto {
   @ApiProperty({ type: () => RecruitmentApplicationCenterDto }) center!: RecruitmentApplicationCenterDto
 }
 
+export class RecruitmentOriginalRoundResultDto {
+  @ApiProperty({ enum: [1] }) round!: number
+  @ApiProperty({ enum: RecruitmentRoundOutcome }) outcome!: RecruitmentRoundOutcome
+  @ApiProperty({ type: String, nullable: true }) internalNote!: string | null
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+}
+
 export class AdminRecruitmentApplicationDto {
+  @ApiPropertyOptional({ type: () => RecruitmentOriginalRoundResultDto }) originalRoundResult?: RecruitmentOriginalRoundResultDto
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ format: 'uuid' }) batchId!: string
   @ApiProperty() contact!: string
@@ -294,6 +302,7 @@ export const PHASE_TWO_RESPONSE_MODELS = [
   RecruitmentBatchLifecycleEventListDto,
   RecruitmentApplicantSnapshotDto,
   AdminRecruitmentApplicationPreferenceDto,
+  RecruitmentOriginalRoundResultDto,
   AdminRecruitmentApplicationDto,
   AdminRecruitmentApplicationListDto,
   PublicRecruitmentInterviewSlotDto,

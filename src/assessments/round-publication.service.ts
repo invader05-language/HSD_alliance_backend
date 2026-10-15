@@ -7,6 +7,7 @@ import { readLiveAdmin } from '../auth/live-admin'
 import { DomainError } from '../common/errors/domain-error'
 import { getEffectiveRecruitmentBatchStatus } from '../recruitment/recruitment-status'
 import { BAIZE_CENTER_SLUG } from '../recruitment/recruitment.constants'
+import { assessmentPath } from './assessment-path'
 
 export function assertRound(round: number) {
   if (!Number.isInteger(round) || round < 1 || round > 3) throw new DomainError('ASSESSMENT_ROUND_NOT_APPLICABLE', 'Round must be between 1 and 3', 422)
@@ -18,36 +19,38 @@ export async function readRoundSnapshot(tx: Prisma.TransactionClient | PrismaSer
   if (!batch) throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
   const applications = await tx.recruitmentApplication.findMany({
     where: { batchId, status: { in: ['SUBMITTED', 'PROCESSING', 'COMPLETED'] } },
-    include: { preferences: { where: { rank: 'FIRST' }, include: { center: true } }, roundResults: true, interviewSelection: true },
+    include: { preferences: { where: { rank: 'FIRST' }, include: { center: true } }, roundResults: true, interviewSelection: true, assessmentTransfer: { include: { fromCenter: true, toCenter: true } } },
     orderBy: { id: 'asc' },
   })
   const candidates = applications.filter(a => {
-    const first = a.preferences[0]
-    if (!first) throw new DomainError('ASSESSMENT_FIRST_PREFERENCE_REQUIRED', 'First preference is required', 422)
-    if (round > 1 && first.center.slug !== BAIZE_CENTER_SLUG) return false
-    if (a.roundResults.some(r => r.round < round && r.outcome === 'FAILED')) return false
-    for (let previous = 1; previous < round; previous++) {
-      if (!a.roundResults.some(r => r.round === previous && r.outcome === 'PASSED')) throw new DomainError('ASSESSMENT_PREVIOUS_ROUND_NOT_PASSED', 'Every previous round must exist and be passed', 409)
-    }
+    const path = assessmentPath(a)
+    if (round > 1 && !path.applies(round)) return false
+    if (path.priorFailed(round)) return false
+    if (round > 1 && !path.priorPassed(round)) throw new DomainError('ASSESSMENT_PREVIOUS_ROUND_NOT_PASSED', 'Every required previous round must exist and be passed', 409)
     return true
-  }).map(a => ({ applicationId: a.id, personId: a.personId, center: a.preferences[0].center, result: a.roundResults.find(r => r.round === round), interviewStatus: a.interviewSelection?.status ?? null }))
-  const centers = new Map(batch.openCenters.filter(c => round === 1 || c.center.slug === BAIZE_CENTER_SLUG).map(c => [c.centerId, c.center]))
+  }).map(a => ({ applicationId: a.id, personId: a.personId, center: assessmentPath(a).centerAtRound(round), result: a.roundResults.find(r => r.round === round), interviewStatus: a.interviewSelection?.status ?? null }))
+  const transfers = applications.filter(a => a.assessmentTransfer).map(a => ({ applicationId: a.id, personId: a.personId, transfer: a.assessmentTransfer! }))
+  const centers = new Map<string, { id: string; slug: string; name: string }>(batch.openCenters.filter(c => round === 1 || c.center.slug === BAIZE_CENTER_SLUG).map(c => [c.centerId, c.center]))
   for (const a of candidates) centers.set(a.center.id, a.center)
   const fingerprint = 'sha256:' + createHash('sha256').update(JSON.stringify({
     batchId, round, lifecycleStatus: batch.lifecycleStatus, manualOverride: batch.manualOverride,
     startAt: batch.startAt.toISOString(), endAt: batch.endAt.toISOString(),
     centers: [...centers.keys()].sort(), candidates: candidates.map(a => [a.applicationId, a.personId, a.center.id, a.interviewStatus, a.result?.id ?? null, a.result?.outcome ?? null]),
+    transfers: transfers.map(a => [a.applicationId, a.personId, a.transfer.id, a.transfer.fromCenterId, a.transfer.toCenterId, a.transfer.sourceRoundResultId, a.transfer.entryRound, a.transfer.baizeDirection]),
   })).digest('hex')
-  return { round, batch, candidates, centers: [...centers.values()].sort((a, b) => a.id.localeCompare(b.id)), fingerprint }
+  return { round, batch, candidates, transfers, centers: [...centers.values()].sort((a, b) => a.id.localeCompare(b.id)), fingerprint }
 }
 
 /** Shared by advance/final transitions; no implicit publication on a write path. */
 export async function assertPublishedRound(tx: Prisma.TransactionClient, batchId: string, round: number) {
-  const publication = await tx.recruitmentRoundPublication.findUnique({ where: { batchId_round: { batchId, round } }, include: { items: true } })
+  const publication = await tx.recruitmentRoundPublication.findUnique({ where: { batchId_round: { batchId, round } }, include: { items: true, transferItems: true } })
   if (!publication) throw new DomainError('ASSESSMENT_PREVIOUS_ROUND_NOT_PUBLISHED', 'Publish the complete round before advancing or final publication', 409)
   const snapshot = await readRoundSnapshot(tx, batchId, round)
   if (snapshot.candidates.length !== publication.items.length || snapshot.candidates.some(a => !publication.items.some(i => i.applicationId === a.applicationId && i.personId === a.personId && i.centerIdAtPublication === a.center.id && i.sourceRoundResultId === a.result?.id && i.outcome === a.result?.outcome))) {
     throw new DomainError('ASSESSMENT_PUBLICATION_SCOPE_CHANGED', 'Published candidates have changed; transition refused', 409)
+  }
+  if (round === 1 && (snapshot.transfers.length !== publication.transferItems.length || snapshot.transfers.some(a => !publication.transferItems.some(i => i.transferId === a.transfer.id && i.applicationId === a.applicationId && i.personId === a.personId && i.fromCenterId === a.transfer.fromCenterId && i.toCenterId === a.transfer.toCenterId && i.entryRound === a.transfer.entryRound && i.baizeDirection === a.transfer.baizeDirection)))) {
+    throw new DomainError('ASSESSMENT_PUBLICATION_SCOPE_CHANGED', 'Published transfer qualifications have changed', 409)
   }
 }
 
@@ -79,7 +82,8 @@ export class RoundPublicationService {
       if (getEffectiveRecruitmentBatchStatus(batch, new Date()).status !== 'closed') blockingReasons.push('ASSESSMENT_BATCH_NOT_CLOSED')
       if (!batch.assessment || batch.assessment.status !== 'ASSESSING') blockingReasons.push('ASSESSMENT_NOT_EDITABLE')
       if (prepared.snapshots.some(s => s.candidates.some(a => !a.result || a.interviewStatus === 'RESELECTION_REQUIRED'))) blockingReasons.push('ASSESSMENT_ROUND_INCOMPLETE')
-      const pendingAdjustment = await tx.recruitmentApplication.count({ where: { batchId, status: { in: ['SUBMITTED', 'PROCESSING', 'COMPLETED'] }, acceptsAdjustment: true, roundResults: { some: { outcome: 'FAILED' } }, adjustmentDecision: { is: null } } })
+      const adjustmentCandidates = await tx.recruitmentApplication.findMany({ where: { batchId, status: { in: ['SUBMITTED', 'PROCESSING', 'COMPLETED'] }, acceptsAdjustment: true, adjustmentDecision: { is: null } }, include: { preferences: { include: { center: true } }, roundResults: true, assessmentTransfer: { include: { toCenter: true } } } })
+      const pendingAdjustment = adjustmentCandidates.filter(a => assessmentPath(a).failed).length
       if (pendingAdjustment) blockingReasons.push('ASSESSMENT_ADJUSTMENT_PENDING')
       return {
         batchId, batchName: batch.name, round, assessmentVersion: batch.assessment?.version ?? 1,
@@ -111,6 +115,11 @@ export class RoundPublicationService {
         batchId, round: snapshotRound, assessmentVersionAtPublication: version, previewFingerprint: s.fingerprint, publishedBy: actor.id,
         totalCount: s.candidates.length, passedCount: s.candidates.filter(a => a.result!.outcome === 'PASSED').length, failedCount: s.candidates.filter(a => a.result!.outcome === 'FAILED').length,
         items: { create: s.candidates.map(a => ({ applicationId: a.applicationId, personId: a.personId, centerIdAtPublication: a.center.id, sourceRoundResultId: a.result!.id, outcome: a.result!.outcome })) },
+        ...(snapshotRound === 1 ? { transferItems: { create: s.transfers.map(a => ({ transferId: a.transfer.id, applicationId: a.applicationId, personId: a.personId,
+          fromCenterId: a.transfer.fromCenterId, toCenterId: a.transfer.toCenterId,
+          fromCenterSnapshot: { id: a.transfer.fromCenter.id, slug: a.transfer.fromCenter.slug, name: a.transfer.fromCenter.name },
+          toCenterSnapshot: { id: a.transfer.toCenter.id, slug: a.transfer.toCenter.slug, name: a.transfer.toCenter.name },
+          entryRound: a.transfer.entryRound, baizeDirection: a.transfer.baizeDirection })) } } : {}),
       } })
       await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'recruitment.assessment.round-published', targetType: 'RecruitmentRoundPublication', targetId: publication.id,
         after: { batchId, round: snapshotRound, totalCount: publication.totalCount, trigger: 'existing-assessment-transition' }, requestId: actor.requestId })

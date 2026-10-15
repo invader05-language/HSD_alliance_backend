@@ -38,6 +38,7 @@ describe('assessment OpenAPI contract', () => {
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/round-results', '201', 'AssessmentRoundMutationResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/adjustment-proposals', '201', 'AssessmentProposalMutationResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/adjustment-decisions', '201', 'AssessmentDecisionMutationResponseDto'],
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/assessment-transfers', '201', 'AssessmentTransferMutationResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/advance', '201', 'AssessmentBatchStateResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/publish', '201', 'AssessmentPublicationResponseDto'],
       ['get', '/api/v1/recruitment/results/me', '200', 'MyRecruitmentResultListDto'],
@@ -92,5 +93,18 @@ describe('assessment OpenAPI contract', () => {
       'advanceBlocker',
       'nextAction',
     ]))
+  })
+
+  it('documents an explicit round-one transfer capability and keeps final direction separate from application intent', async () => {
+    const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
+    const transfer = document.components?.schemas?.CreateAssessmentTransferDto as { required: string[]; properties: Record<string, unknown> }
+    expect(transfer.required).toEqual(expect.arrayContaining(['targetCenterId', 'baizeDirection', 'expectedCurrentRound']))
+    expect(transfer.properties.expectedCurrentRound).toMatchObject({ enum: [1] })
+    expect(transfer.properties).not.toHaveProperty('expectedVersion')
+    const result = document.components?.schemas?.MyRecruitmentResultDto as { properties: Record<string, unknown> }
+    expect(result.properties).toHaveProperty('baizeDirection')
+    expect(result.properties).toHaveProperty('finalBaizeDirection')
+    const targets = document.paths['/api/v1/admin/recruitment/batches/{batchId}/assessments/adjustment-targets']?.get
+    expect(targets?.parameters).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'includeAssessmentTransfers', in: 'query', required: false })]))
   })
 })

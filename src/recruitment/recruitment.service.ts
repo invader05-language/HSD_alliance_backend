@@ -97,9 +97,17 @@ const applicationInclude = {
   },
 } satisfies Prisma.RecruitmentApplicationInclude
 
+// Historical FIRST-choice administration may read the original grade only.
+// Keep later assessment notes out of this query and out of member application paths.
+const adminApplicationInclude = {
+  ...applicationInclude,
+  roundResults: { where: { round: 1 }, select: { round: true, outcome: true, internalNote: true, createdAt: true } },
+} satisfies Prisma.RecruitmentApplicationInclude
+
 type BatchAggregate = Prisma.RecruitmentBatchGetPayload<{ include: typeof batchInclude }>
 type ApplicationBatchAggregate = Prisma.RecruitmentBatchGetPayload<{ include: typeof applicationBatchInclude }>
 type ApplicationAggregate = Prisma.RecruitmentApplicationGetPayload<{ include: typeof applicationInclude }>
+type AdminApplicationAggregate = Prisma.RecruitmentApplicationGetPayload<{ include: typeof adminApplicationInclude }>
 type BatchWriter = PrismaService | Prisma.TransactionClient
 
 const preferenceRanks = ['FIRST', 'SECOND', 'THIRD'] as const
@@ -705,7 +713,7 @@ export class RecruitmentService {
       this.prisma.recruitmentApplication.count({ where: roster.where }),
       this.prisma.recruitmentApplication.findMany({
         where: roster.where,
-        include: applicationInclude,
+        include: adminApplicationInclude,
         orderBy: roster.orderBy,
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
@@ -726,7 +734,7 @@ export class RecruitmentService {
     const roster = this.buildRosterQuery(actor, batchId, query)
     const application = await this.prisma.recruitmentApplication.findFirst({
       where: { ...roster.where, id: applicationId },
-      include: applicationInclude,
+      include: adminApplicationInclude,
     })
     if (application) return this.toAdminApplication(application)
 
@@ -754,7 +762,7 @@ export class RecruitmentService {
     const roster = this.buildRosterQuery(actor, batchId, query)
     const applications = await this.prisma.recruitmentApplication.findMany({
       where: roster.where,
-      include: applicationInclude,
+      include: adminApplicationInclude,
       orderBy: roster.orderBy,
     })
     return {
@@ -1590,9 +1598,11 @@ export class RecruitmentService {
     }
   }
 
-  private toAdminApplication(application: ApplicationAggregate) {
+  private toAdminApplication(application: AdminApplicationAggregate) {
     const applicant = this.jsonObject(application.applicantProfileSnapshot)
+    const original = application.roundResults[0]
     return {
+      ...(original ? { originalRoundResult: { round: original.round, outcome: original.outcome, internalNote: original.internalNote, createdAt: original.createdAt.toISOString() } } : {}),
       id: application.id,
       batchId: application.batchId,
       contact: application.contact,

@@ -155,6 +155,7 @@ model Person {
   growthRecords           GrowthRecord[]
   avatarAsset             MediaAsset?              @relation("PersonAvatarAsset", fields: [avatarAssetId], references: [id], onDelete: Restrict)
   publishedStageResults   RecruitmentRoundPublicationItem[]
+  publishedAssessmentTransfers RecruitmentAssessmentTransferPublicationItem[]
 
   @@map("people")
 }
@@ -180,6 +181,10 @@ model Center {
   uploads                 Upload[]
   assessmentGroupCodes    RecruitmentRoundGroupCode[]
   publishedStageResults   RecruitmentRoundPublicationItem[]
+  assessmentTransfersFrom RecruitmentAssessmentTransfer[] @relation("AssessmentTransferFrom")
+  assessmentTransfersTo RecruitmentAssessmentTransfer[] @relation("AssessmentTransferTo")
+  publishedTransfersFrom RecruitmentAssessmentTransferPublicationItem[] @relation("PublishedTransferFrom")
+  publishedTransfersTo RecruitmentAssessmentTransferPublicationItem[] @relation("PublishedTransferTo")
   mediaAssets             MediaAsset[]
   mediaAttachments        MediaAttachment[]
   projects                Project[]
@@ -209,6 +214,7 @@ model Account {
   sessions                       Session[]
   roundPublications              RecruitmentRoundPublication[]
   updatedGroupCodes              RecruitmentRoundGroupCode[]
+  confirmedAssessmentTransfers   RecruitmentAssessmentTransfer[]
   passwordRecoveryTargets        PasswordRecoveryRequest[]              @relation("PasswordRecoveryTarget")
   passwordRecoveryResolutions    PasswordRecoveryRequest[]              @relation("PasswordRecoveryResolver")
   notifications                  MemberNotification[]
@@ -425,6 +431,7 @@ model RecruitmentBatch {
   roundPublications   RecruitmentRoundPublication[]
   groupCodes          RecruitmentRoundGroupCode[]
   groupCodeUploads    Upload[]
+  assessmentTransfers RecruitmentAssessmentTransfer[]
 
   @@index([lifecycleStatus, startAt, endAt])
   @@map("recruitment_batches")
@@ -458,6 +465,8 @@ model RecruitmentApplication {
   finalResult                 RecruitmentFinalResult?
   interviewSelection          RecruitmentInterviewSelection?
   publishedStageResults       RecruitmentRoundPublicationItem[]
+  assessmentTransfer          RecruitmentAssessmentTransfer?
+  publishedAssessmentTransfers RecruitmentAssessmentTransferPublicationItem[]
 
   @@unique([batchId, personId])
   @@index([batchId, status])
@@ -587,6 +596,7 @@ model RecruitmentRoundResult {
   createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
   application        RecruitmentApplication  @relation(fields: [applicationId], references: [id], onDelete: Restrict)
   publicationItems   RecruitmentRoundPublicationItem[]
+  assessmentTransfers RecruitmentAssessmentTransfer[]
 
   @@unique([applicationId, round])
   @@index([batchId, round])
@@ -640,6 +650,7 @@ model RecruitmentRoundPublication {
   batch            RecruitmentBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
   operator         Account @relation(fields: [publishedBy], references: [id], onDelete: Restrict)
   items            RecruitmentRoundPublicationItem[]
+  transferItems    RecruitmentAssessmentTransferPublicationItem[]
 
   @@unique([batchId, round])
   @@map("recruitment_round_publications")
@@ -662,6 +673,53 @@ model RecruitmentRoundPublicationItem {
   @@unique([publicationId, applicationId])
   @@index([personId, publicationId])
   @@map("recruitment_round_publication_items")
+}
+
+model RecruitmentAssessmentTransfer {
+  id String @id @default(uuid()) @db.Uuid
+  batchId String @map("batch_id") @db.Uuid
+  applicationId String @unique @map("application_id") @db.Uuid
+  fromCenterId String @map("from_center_id") @db.Uuid
+  toCenterId String @map("to_center_id") @db.Uuid
+  sourceRoundResultId String @map("source_round_result_id") @db.Uuid
+  entryRound Int @default(2) @map("entry_round")
+  baizeDirection BaizeDirection @map("baize_direction")
+  confirmedByAccountId String @map("confirmed_by_account_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  batch RecruitmentBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  application RecruitmentApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  fromCenter Center @relation("AssessmentTransferFrom", fields: [fromCenterId], references: [id], onDelete: Restrict)
+  toCenter Center @relation("AssessmentTransferTo", fields: [toCenterId], references: [id], onDelete: Restrict)
+  sourceResult RecruitmentRoundResult @relation(fields: [sourceRoundResultId], references: [id], onDelete: Restrict)
+  confirmedBy Account @relation(fields: [confirmedByAccountId], references: [id], onDelete: Restrict)
+  publicationItem RecruitmentAssessmentTransferPublicationItem?
+
+  @@index([batchId, toCenterId])
+  @@map("recruitment_assessment_transfers")
+}
+
+model RecruitmentAssessmentTransferPublicationItem {
+  id String @id @default(uuid()) @db.Uuid
+  publicationId String @map("publication_id") @db.Uuid
+  transferId String @unique @map("transfer_id") @db.Uuid
+  applicationId String @map("application_id") @db.Uuid
+  personId String @map("person_id") @db.Uuid
+  fromCenterId String @map("from_center_id") @db.Uuid
+  toCenterId String @map("to_center_id") @db.Uuid
+  fromCenterSnapshot Json @map("from_center_snapshot")
+  toCenterSnapshot Json @map("to_center_snapshot")
+  entryRound Int @map("entry_round")
+  baizeDirection BaizeDirection @map("baize_direction")
+  publication RecruitmentRoundPublication @relation(fields: [publicationId], references: [id], onDelete: Restrict)
+  transfer RecruitmentAssessmentTransfer @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  application RecruitmentApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  person Person @relation(fields: [personId], references: [id], onDelete: Restrict)
+  fromCenter Center @relation("PublishedTransferFrom", fields: [fromCenterId], references: [id], onDelete: Restrict)
+  toCenter Center @relation("PublishedTransferTo", fields: [toCenterId], references: [id], onDelete: Restrict)
+
+  @@unique([publicationId, applicationId])
+  @@index([personId, publicationId])
+  @@map("recruitment_assessment_transfer_publication_items")
 }
 
 model RecruitmentAdjustmentDecision {
