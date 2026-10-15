@@ -148,6 +148,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
       stages: [{ round: 1, outcome: 'FAILED', center: { id: c.source.id } }],
       finalResult: null,
     })
+    expect((await app.inject({ method: 'GET', url: targetQr, headers: member })).statusCode).toBe(200)
   })
 
   it('requires OWNER, CSRF, direction and round one and rejects passing/nonadjusting/inactive candidates', async () => {

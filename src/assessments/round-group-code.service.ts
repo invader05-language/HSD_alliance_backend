@@ -86,7 +86,19 @@ export class RoundGroupCodeService {
       publication: { batchId: code.batchId, round: 1 },
       OR: [{ entryRound: code.round }, ...(code.round === 1 ? [{ entryRound: 2 }] : [])],
     } })
-    if (!stage && !final && !entry) throw this.notFound()
+    const adjustment = code.round === 1
+      ? await this.prisma.recruitmentApplication.findFirst({
+          where: {
+            batchId: code.batchId,
+            personId,
+            status: { in: ['SUBMITTED', 'PROCESSING', 'COMPLETED'] },
+            adjustmentDecision: { is: { decision: 'ADMITTED', targetCenterId: code.centerId } },
+            publishedStageResults: { some: { outcome: 'FAILED', publication: { batchId: code.batchId, round: 1 } } },
+          },
+          select: { id: true },
+        })
+      : null
+    if (!stage && !final && !entry && !adjustment) throw this.notFound()
     return this.image(code, version)
   }
   private async image(code: { version: number; asset: { status: string; purpose: string | null; objectKey: string; safeObjectKey: string } | null } | null, version?: number) {
