@@ -137,9 +137,13 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect((await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers,
       payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id } })).statusCode).toBe(201)
     const targetQr = await bindCode(c, 1, c.other.id)
+    const member = await login(c.candidate.username)
+    const outsider = await login(c.outsider.username)
+    const hidden = await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: member })
+    expect(hidden.json()).toMatchObject({ adjustment: null, currentRouting: null, stages: [] })
+    expect((await app.inject({ method: 'GET', url: targetQr, headers: member })).statusCode).toBe(404)
     const advanced = await advance(c)
     expect(advanced.json()).toMatchObject({ status: 'READY_TO_PUBLISH' })
-    const member = await login(c.candidate.username)
     const context = await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: member })
     expect(context.statusCode, context.body).toBe(200)
     expect(context.json()).toMatchObject({
@@ -148,7 +152,63 @@ describe('Baize assessment transfer HTTP and persistence', () => {
       stages: [{ round: 1, outcome: 'FAILED', center: { id: c.source.id } }],
       finalResult: null,
     })
-    expect((await app.inject({ method: 'GET', url: targetQr, headers: member })).statusCode).toBe(200)
+    const image = await app.inject({ method: 'GET', url: targetQr, headers: member })
+    expect(image.statusCode).toBe(200)
+    expect(image.rawPayload).toEqual(png)
+    expect((await app.inject({ method: 'GET', url: targetQr, headers: outsider })).statusCode).toBe(404)
+  })
+
+  it('projects a closed-batch Baize transfer with only the published round-one join QR configured', async () => {
+    const c = await seed()
+    expect((await transfer(c)).statusCode).toBe(201)
+    await close(c)
+    const entryQr = await bindCode(c, 1)
+    const member = await login(c.candidate.username)
+    const outsider = await login(c.outsider.username)
+    const context = () => app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: member })
+    expect((await context()).json()).toMatchObject({ assessmentTransfer: null, currentRouting: null, stages: [] })
+    expect((await app.inject({ method: 'GET', url: entryQr, headers: member })).statusCode).toBe(404)
+    expect((await advance(c)).json()).toMatchObject({ currentRound: 2, status: 'ASSESSING' })
+    const visible = await context()
+    expect(visible.statusCode, visible.body).toBe(200)
+    expect(visible.json()).toMatchObject({
+      batch: { lifecycleStatus: 'CLOSED', currentRound: 2 },
+      application: { firstCenter: { id: c.source.id } },
+      assessmentTransfer: { entryRound: 2, toCenter: { id: c.baize.id }, entryGroupCode: { round: 1, status: 'READY', imageUrl: entryQr } },
+      currentRouting: { type: 'BAIZE_TRANSFER', center: { id: c.baize.id }, round: 2, groupCode: { round: 1, status: 'READY', imageUrl: entryQr } },
+      stages: [{ round: 1, outcome: 'FAILED', center: { id: c.source.id }, groupCode: null }],
+    })
+    const image = await app.inject({ method: 'GET', url: visible.json().currentRouting.groupCode.imageUrl, headers: member })
+    expect(image.statusCode, image.body).toBe(200)
+    expect(image.rawPayload).toEqual(png)
+    expect((await app.inject({ method: 'GET', url: entryQr, headers: outsider })).statusCode).toBe(404)
+    const legacy = (await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/stages', headers: member })).json()
+    expect(legacy.currentRouting).toEqual(visible.json().currentRouting)
+    expect(legacy.entryGroupCode).toEqual(visible.json().assessmentTransfer.entryGroupCode)
+  })
+
+  it('keeps original Baize members on their latest published passed QR while assessment rounds advance', async () => {
+    const c = await seed()
+    await prisma.recruitmentApplicationPreference.updateMany({ where: { applicationId: c.application.id }, data: { centerId: c.baize.id } })
+    await prisma.recruitmentApplication.update({ where: { id: c.application.id }, data: { baizeDirection: 'UI_UX_DESIGN' } })
+    await prisma.recruitmentRoundResult.update({ where: { id: c.result.id }, data: { outcome: 'PASSED' } })
+    const firstQr = await bindCode(c, 1), secondQr = await bindCode(c, 2), thirdQr = await bindCode(c, 3)
+    const member = await login(c.candidate.username)
+    const context = async () => (await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: member })).json()
+    await close(c)
+    expect((await advance(c)).json()).toMatchObject({ currentRound: 2 })
+    expect((await context()).currentRouting).toMatchObject({ type: 'PASSED_CONTINUE', center: { id: c.baize.id }, round: 2, groupCode: { round: 1, imageUrl: firstQr } })
+    const firstImage = await app.inject({ method: 'GET', url: firstQr, headers: member })
+    expect(firstImage.statusCode).toBe(200)
+    expect(firstImage.rawPayload).toEqual(png)
+    expect((await app.inject({ method: 'GET', url: secondQr, headers: member })).statusCode).toBe(404)
+    expect((await record(c, 2, 'PASSED')).statusCode).toBe(201)
+    expect((await advance(c)).json()).toMatchObject({ currentRound: 3 })
+    expect((await context()).currentRouting).toMatchObject({ round: 3, groupCode: { round: 2, imageUrl: secondQr } })
+    const secondImage = await app.inject({ method: 'GET', url: secondQr, headers: member })
+    expect(secondImage.statusCode).toBe(200)
+    expect(secondImage.rawPayload).toEqual(png)
+    expect((await app.inject({ method: 'GET', url: thirdQr, headers: member })).statusCode).toBe(404)
   })
 
   it('requires OWNER, CSRF, direction and round one and rejects passing/nonadjusting/inactive candidates', async () => {
@@ -262,6 +322,11 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect(await prisma.person.findUniqueOrThrow({ where: { id: c.candidate.person.id } })).toMatchObject({ status: 'FORMAL_MEMBER', baizeDirection: 'BACKEND_ARCHITECTURE' })
     const results = await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me', headers: memberHeaders })
     expect(results.json().items[0]).toMatchObject({ finalCenter: { id: c.baize.id }, admissionSource: 'ADJUSTMENT', baizeDirection: null, finalBaizeDirection: 'BACKEND_ARCHITECTURE' })
+    const context = await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: memberHeaders })
+    expect(context.json()).toMatchObject({
+      finalResult: { decision: 'ADMITTED', finalCenter: { id: c.baize.id } },
+      currentRouting: { type: 'BAIZE_TRANSFER', center: { id: c.baize.id }, round: 3, groupCode: { round: 3, status: 'READY' } },
+    })
     const items = await prisma.recruitmentRoundPublicationItem.findMany({ where: { applicationId: c.application.id }, include: { publication: true }, orderBy: { publication: { round: 'asc' } } })
     expect(items.map(i => [i.publication.round, i.centerIdAtPublication, i.outcome])).toEqual([[1, c.source.id, 'FAILED'], [2, c.baize.id, 'PASSED'], [3, c.baize.id, 'PASSED']])
   })
@@ -274,11 +339,26 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect((await record(c, 3, 'PASSED')).statusCode).toBe(409)
     const decision = await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers, payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id } })
     expect(decision.statusCode, decision.body).toBe(201)
-    await bindCode(c, 1, c.other.id)
+    const targetQr = await bindCode(c, 1, c.other.id)
+    const member = await login(c.candidate.username)
+    const context = () => app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: member })
+    expect((await context()).json()).toMatchObject({ adjustment: null, currentRouting: { type: 'BAIZE_TRANSFER', center: { id: c.baize.id } } })
+    expect((await app.inject({ method: 'GET', url: targetQr, headers: member })).statusCode).toBe(404)
     expect((await advance(c)).json().status).toBe('READY_TO_PUBLISH')
+    expect((await context()).json()).toMatchObject({
+      adjustment: { decision: 'ADMITTED', targetCenter: { id: c.other.id }, finalPublished: false },
+      currentRouting: { type: 'ADJUSTED', center: { id: c.other.id }, round: 1, groupCode: { round: 1, imageUrl: targetQr } },
+    })
+    const targetImage = await app.inject({ method: 'GET', url: targetQr, headers: member })
+    expect(targetImage.statusCode).toBe(200)
+    expect(targetImage.rawPayload).toEqual(png)
     const state = (await list(c)).json()
     expect((await app.inject({ method: 'POST', url: `${c.base}/publish`, headers: c.headers, payload: { expectedVersion: state.version, confirmed: true } })).statusCode).toBe(201)
     expect(await prisma.person.findUniqueOrThrow({ where: { id: c.candidate.person.id } })).toMatchObject({ baizeDirection: null })
+    expect((await context()).json()).toMatchObject({
+      finalResult: { decision: 'ADMITTED', finalCenter: { id: c.other.id } },
+      currentRouting: { type: 'ADJUSTED', center: { id: c.other.id }, groupCode: { round: 1, imageUrl: targetQr } },
+    })
   })
 
   it('serializes transfer and final adjustment and rolls back all transfer state when audit fails', async () => {
@@ -442,6 +522,10 @@ describe('Baize assessment transfer HTTP and persistence', () => {
     expect((await advance(c)).statusCode).toBe(201)
     const stage = (await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/stages', headers: self })).json()
     expect(stage.stages[1]).toMatchObject({ outcome: 'FAILED', groupCode: null, center: { id: c.baize.id } })
+    expect(stage.currentRouting).toBeNull()
+    const context = (await app.inject({ method: 'GET', url: '/api/v1/recruitment/results/me/context', headers: self })).json()
+    expect(context.currentRouting).toBeNull()
+    expect(context.assessmentTransfer.entryGroupCode).toMatchObject({ round: 1, status: 'READY', imageUrl: entry })
     expect((await app.inject({ method: 'GET', url: entry, headers: self })).statusCode).toBe(200)
     expect((await app.inject({ method: 'GET', url: later, headers: self })).statusCode).toBe(404)
   })

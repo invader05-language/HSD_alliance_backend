@@ -80,12 +80,14 @@ export class RoundGroupCodeService {
     const stage = await this.prisma.recruitmentRoundPublicationItem.findFirst({ where: { personId, centerIdAtPublication: code.centerId, outcome: 'PASSED', publication: { batchId: code.batchId, round: code.round } } })
     const final = code.round === (code.center.slug === BAIZE_CENTER_SLUG ? 3 : 1)
       ? await this.prisma.recruitmentFinalResult.findFirst({ where: { personId, batchId: code.batchId, decision: 'ADMITTED', finalCenterId: code.centerId } }) : null
-    const entry = await this.prisma.recruitmentAssessmentTransferPublicationItem.findFirst({ where: {
-      personId,
-      toCenterId: code.centerId,
-      publication: { batchId: code.batchId, round: 1 },
-      OR: [{ entryRound: code.round }, ...(code.round === 1 ? [{ entryRound: 2 }] : [])],
-    } })
+    const entry = code.round === 1
+      ? await this.prisma.recruitmentAssessmentTransferPublicationItem.findFirst({ where: {
+          personId,
+          toCenterId: code.centerId,
+          publication: { batchId: code.batchId, round: 1 },
+          entryRound: 2,
+        } })
+      : null
     const adjustment = code.round === 1
       ? await this.prisma.recruitmentApplication.findFirst({
           where: {
@@ -93,7 +95,11 @@ export class RoundGroupCodeService {
             personId,
             status: { in: ['SUBMITTED', 'PROCESSING', 'COMPLETED'] },
             adjustmentDecision: { is: { decision: 'ADMITTED', targetCenterId: code.centerId } },
-            publishedStageResults: { some: { outcome: 'FAILED', publication: { batchId: code.batchId, round: 1 } } },
+            finalResult: { is: null },
+            OR: [
+              { assessmentTransfer: { is: null }, publishedStageResults: { some: { outcome: 'FAILED', publication: { batchId: code.batchId } } } },
+              { assessmentTransfer: { isNot: null }, publishedStageResults: { some: { outcome: 'FAILED', publication: { batchId: code.batchId, round: { in: [2, 3] } } } } },
+            ],
           },
           select: { id: true },
         })

@@ -24,13 +24,13 @@ export class MemberStageResultsService {
     const center = application.preferences[0]?.center
     const final = application.finalResult
     const transfer = application.publishedAssessmentTransfers.find(i => i.publication.round === 1)
-    const adjustment = application.adjustmentDecision && final ? {
+    const adjustment = application.adjustmentDecision && this.adjustmentPublished(application) ? {
       decision: application.adjustmentDecision.decision,
       targetCenter: application.adjustmentDecision.targetCenter ? this.safeCenter(application.adjustmentDecision.targetCenter) : null,
       decidedAt: application.adjustmentDecision.createdAt.toISOString(),
       finalPublished: Boolean(final),
     } : null
-    const currentRouting = this.currentRouting(application, codes, reference, final)
+    const currentRouting = this.currentRouting(application, reference, final)
     return { batchId: application.batchId, batchName: application.batch.name, center: center ? { id: center.id, name: center.name } : null,
       stages: application.publishedStageResults.sort((a, b) => a.publication.round - b.publication.round).map(item => ({
         round: item.publication.round, outcome: item.outcome, publishedAt: item.publication.publishedAt.toISOString(),
@@ -76,7 +76,7 @@ export class MemberStageResultsService {
       center: this.safeCenter(item.center),
       groupCode: item.outcome === 'PASSED' ? reference(item.centerIdAtPublication, item.publication.round) : null,
     }))
-    const adjustment = application.adjustmentDecision && application.publishedStageResults.length > 0 ? {
+    const adjustment = application.adjustmentDecision && this.adjustmentPublished(application) ? {
       decision: application.adjustmentDecision.decision,
       targetCenter: application.adjustmentDecision.targetCenter ? this.safeCenter(application.adjustmentDecision.targetCenter) : null,
       decidedAt: application.adjustmentDecision.createdAt.toISOString(),
@@ -89,10 +89,10 @@ export class MemberStageResultsService {
           entryRound: application.assessmentTransfer.entryRound,
           baizeDirection: application.assessmentTransfer.baizeDirection,
           publishedAt: application.assessmentTransfer.publicationItem.publication.publishedAt.toISOString(),
-          entryGroupCode: reference(application.assessmentTransfer.toCenterId, application.assessmentTransfer.entryRound),
+          entryGroupCode: reference(application.assessmentTransfer.toCenterId, 1),
         }
       : null
-    const currentRouting = this.currentRouting(application, codes, reference, application.finalResult)
+    const currentRouting = this.currentRouting(application, reference, application.finalResult)
     return {
       batch: {
         id: application.batch.id,
@@ -122,33 +122,46 @@ export class MemberStageResultsService {
       finalResult?: { decision: string } | null
       publishedStageResults?: Array<{ publication: { round: number }; outcome: string }>
     },
-    codes: Array<{ id: string; centerId: string; round: number; version: number; asset: { status: string; purpose: string | null } | null }>,
     reference: (centerId: string, round: number) => { id: string | null; round: number; version: number; status: 'READY' | 'MISSING'; imageUrl: string | null },
-    final: { decision: string } | null,
+    final: { decision: string; finalCenter: { id: string; slug: string; name: string } | null } | null,
   ) {
     const path = assessmentPath(application)
     const transfer = (application as { assessmentTransfer?: { publicationItem?: unknown } | null }).assessmentTransfer?.publicationItem ? path.transfer : null
     const publishedResults = application.publishedStageResults ?? []
     const adjustment = application.adjustmentDecision
-    if (publishedResults.length > 0 && adjustment?.decision === 'ADMITTED' && adjustment.targetCenter) {
+    if (final) {
+      if (final.decision !== 'ADMITTED' || !final.finalCenter) return null
+      const center = final.finalCenter
+      const round = center.slug === BAIZE_CENTER_SLUG ? 3 : 1
+      const type = adjustment?.decision === 'ADMITTED' && adjustment.targetCenter?.id === center.id
+        ? 'ADJUSTED' as const : transfer?.toCenterId === center.id ? 'BAIZE_TRANSFER' as const : 'PASSED_CONTINUE' as const
+      return { type, center: this.safeCenter(center), round, groupCode: reference(center.id, round) }
+    }
+    if (this.adjustmentPublished(application) && adjustment?.decision === 'ADMITTED' && adjustment.targetCenter) {
       return { type: 'ADJUSTED' as const, center: this.safeCenter(adjustment.targetCenter), round: 1, groupCode: reference(adjustment.targetCenter.id, 1) }
     }
+    if (publishedResults.some(result => path.applies(result.publication.round) && result.outcome === 'FAILED')) return null
     const lastPassed = path.rounds.filter(round => publishedResults.some(result => result.publication.round === round && result.outcome === 'PASSED')).at(-1)
     const nextRound = transfer && !lastPassed ? transfer.entryRound : lastPassed !== undefined ? path.rounds.find(round => round > lastPassed!) : undefined
     if (nextRound !== undefined && nextRound <= path.rounds[path.rounds.length - 1]) {
       const center = path.centerAtRound(nextRound)
-      return { type: transfer ? 'BAIZE_TRANSFER' as const : 'PASSED_CONTINUE' as const, center: this.safeCenter(center), round: nextRound, groupCode: reference(center.id, nextRound) }
+      // The next assessment round uses the latest published join group, including transfer entry at round one.
+      return { type: transfer ? 'BAIZE_TRANSFER' as const : 'PASSED_CONTINUE' as const, center: this.safeCenter(center), round: nextRound, groupCode: reference(center.id, lastPassed ?? 1) }
     }
-    if (lastPassed !== undefined && !final) {
+    if (lastPassed !== undefined) {
       const center = path.centerAtRound(lastPassed)
       return { type: transfer ? 'BAIZE_TRANSFER' as const : 'PASSED_CONTINUE' as const, center: this.safeCenter(center), round: lastPassed, groupCode: reference(center.id, lastPassed) }
     }
-    if (transfer && publishedResults.length === 0) {
-      const center = path.centerAtRound(transfer.entryRound)
-      return { type: 'BAIZE_TRANSFER' as const, center: this.safeCenter(center), round: transfer.entryRound, groupCode: reference(center.id, transfer.entryRound) }
-    }
-    if (final?.decision === 'ADMITTED') return null
     return null
+  }
+
+  private adjustmentPublished(application: Parameters<typeof assessmentPath>[0] & {
+    finalResult?: { decision: string } | null
+    publishedStageResults?: Array<{ publication: { round: number }; outcome: string }>
+  }) {
+    if (application.finalResult) return true
+    const path = assessmentPath(application)
+    return application.publishedStageResults?.some(result => path.applies(result.publication.round) && result.outcome === 'FAILED') ?? false
   }
 
   private safeCenter(center: { id: string; slug: string; name: string }) {
