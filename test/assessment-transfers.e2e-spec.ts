@@ -133,6 +133,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
 
   it('projects an ordinary adjustment and ready target QR after the closed-batch round is published', async () => {
     const c = await seed()
+    await prisma.recruitmentBatchOpenCenter.create({ data: { batchId: c.batch.id, centerId: c.other.id } })
     await close(c)
     expect((await app.inject({ method: 'POST', url: `${c.base}/${c.application.id}/adjustment-decisions`, headers: c.headers,
       payload: { expectedVersion: 1, decision: 'ADMITTED', targetCenterId: c.other.id } })).statusCode).toBe(201)
@@ -333,6 +334,7 @@ describe('Baize assessment transfer HTTP and persistence', () => {
 
   it('permits ordinary final adjustment only after a later actual Baize failure', async () => {
     const c = await seed()
+    await prisma.recruitmentBatchOpenCenter.create({ data: { batchId: c.batch.id, centerId: c.other.id } })
     expect((await transfer(c)).statusCode).toBe(201)
     await close(c); await bindCode(c, 2); expect((await advance(c)).statusCode).toBe(201)
     expect((await record(c, 2, 'FAILED')).statusCode).toBe(201)
