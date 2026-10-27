@@ -18,6 +18,18 @@ describe('assessment OpenAPI contract', () => {
 
   afterAll(async () => app?.close())
 
+  it('documents required personal versions as compatibility fields rather than batch version gates', async () => {
+    const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
+    for (const name of ['RecordRoundResultDto', 'CreateAdjustmentProposalDto', 'DecideAdjustmentDto']) {
+      const schema = document.components?.schemas?.[name] as { required: string[]; properties: Record<string, unknown> }
+      expect(schema.required).toContain('expectedVersion')
+      expect(schema.properties.expectedVersion).toMatchObject({
+        type: 'number', minimum: 1,
+        description: 'Compatibility field. Required positive integer; ignored for personal mutation version checks.',
+      })
+    }
+  })
+
   it('documents versioned assessment and result routes with schemas, session security and CSRF', async () => {
     const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
     const routes = [
@@ -26,9 +38,11 @@ describe('assessment OpenAPI contract', () => {
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/round-results', '201', 'AssessmentRoundMutationResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/adjustment-proposals', '201', 'AssessmentProposalMutationResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/adjustment-decisions', '201', 'AssessmentDecisionMutationResponseDto'],
+      ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/{applicationId}/assessment-transfers', '201', 'AssessmentTransferMutationResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/advance', '201', 'AssessmentBatchStateResponseDto'],
       ['post', '/api/v1/admin/recruitment/batches/{batchId}/assessments/publish', '201', 'AssessmentPublicationResponseDto'],
       ['get', '/api/v1/recruitment/results/me', '200', 'MyRecruitmentResultListDto'],
+      ['get', '/api/v1/recruitment/results/me/context', '200', 'MemberResultContextDto'],
     ] as const
 
     for (const [method, path, status, schemaName] of routes) {
@@ -80,5 +94,23 @@ describe('assessment OpenAPI contract', () => {
       'advanceBlocker',
       'nextAction',
     ]))
+  })
+
+  it('documents an explicit round-one transfer capability and keeps final direction separate from application intent', async () => {
+    const document = (await app.inject({ method: 'GET', url: '/api/docs-json' })).json() as OpenAPIObject
+    const transfer = document.components?.schemas?.CreateAssessmentTransferDto as { required: string[]; properties: Record<string, unknown> }
+    expect(transfer.required).toEqual(expect.arrayContaining(['targetCenterId', 'baizeDirection', 'expectedCurrentRound']))
+    expect(transfer.properties.expectedCurrentRound).toMatchObject({ enum: [1] })
+    expect(transfer.properties).not.toHaveProperty('expectedVersion')
+    const result = document.components?.schemas?.MyRecruitmentResultDto as { properties: Record<string, unknown> }
+    expect(result.properties).toHaveProperty('baizeDirection')
+    expect(result.properties).toHaveProperty('finalBaizeDirection')
+    const targets = document.paths['/api/v1/admin/recruitment/batches/{batchId}/assessments/adjustment-targets']?.get
+    expect(targets?.parameters).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'includeAssessmentTransfers', in: 'query', required: false })]))
+    const context = document.components?.schemas?.MemberResultContextDto as { properties: Record<string, unknown> }
+    expect(context.properties).toEqual(expect.objectContaining({
+      batch: expect.anything(), application: expect.anything(), stages: expect.anything(), adjustment: expect.anything(),
+      assessmentTransfer: expect.anything(), currentRouting: expect.anything(), finalResult: expect.anything(),
+    }))
   })
 })

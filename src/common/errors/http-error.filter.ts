@@ -41,6 +41,7 @@ function validationFieldErrors(exception: DtoValidationException): Record<string
 
 export function toErrorResponse(exception: unknown, requestId: string): ErrorResponse {
   if (exception instanceof DomainError) {
+    const retryAfterSeconds = safeRetryAfter(exception)
     return {
       status: exception.status,
       body: {
@@ -48,6 +49,7 @@ export function toErrorResponse(exception: unknown, requestId: string): ErrorRes
         message: exception.message,
         requestId,
         ...(exception.fieldErrors ? { fieldErrors: exception.fieldErrors } : {}),
+        ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
       },
     }
   }
@@ -106,6 +108,13 @@ export function toErrorResponse(exception: unknown, requestId: string): ErrorRes
   }
 }
 
+function safeRetryAfter(exception: DomainError): number | undefined {
+  const seconds = exception.retryAfterSeconds
+  return [423, 429, 503].includes(exception.status) && Number.isSafeInteger(seconds) && seconds! >= 0 && seconds! <= 3600
+    ? seconds
+    : undefined
+}
+
 @Catch()
 export class HttpErrorFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpErrorFilter.name)
@@ -115,6 +124,15 @@ export class HttpErrorFilter implements ExceptionFilter {
     const request = context.getRequest<FastifyRequest>()
     const reply = context.getResponse<FastifyReply>()
     const requestId = request.requestId ?? 'unknown'
+    if (exception instanceof DomainError && exception.cause instanceof Error) {
+      // Keep the original frames for operators without printing its message,
+      // which may contain a username, address, or supplied credential.
+      const frames = exception.cause.stack?.split(/\r?\n/)
+        .map((line) => line.replace(/\\/g, '/').match(/\/(src|dist)\/([A-Za-z0-9_./-]+:\d+:\d+)/)?.[0])
+        .filter((line): line is string => Boolean(line))
+        .slice(0, 4).join('\n')
+      this.logger.error(`Domain failure code=${exception.code} cause=${exception.cause.name}`, frames)
+    }
     if (!(exception instanceof DomainError) && !(exception instanceof HttpException)) {
       this.logger.error(
         `Unhandled exception for requestId=${requestId}`,
@@ -122,6 +140,10 @@ export class HttpErrorFilter implements ExceptionFilter {
       )
     }
     const response = toErrorResponse(exception, requestId)
+    if (exception instanceof DomainError) {
+      const seconds = safeRetryAfter(exception)
+      if (seconds !== undefined) reply.header('Retry-After', String(seconds))
+    }
     reply.status(response.status).send(response.body)
   }
 }

@@ -6,6 +6,7 @@ import { createApp } from '../src/app.factory'
 import { AuditService } from '../src/audit/audit.service'
 import { resetDatabase } from './helpers/database'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for Help HTTP tests')
@@ -156,12 +157,12 @@ describe('help HTTP API', () => {
     const headers = await login(owner.username)
     const created = await app.inject({ method: 'POST', url: '/api/v1/admin/help', headers, payload: draft })
     const edited = await app.inject({ method: 'PATCH', url: `/api/v1/admin/help/${created.json().id}/draft`, headers, payload: { expectedVersion: created.json().version, title: 'Audited draft' } })
-    await app.inject({ method: 'POST', url: `/api/v1/admin/help/${created.json().id}/publish`, headers, payload: { expectedVersion: edited.json().version, confirmed: true } })
+    const published = await app.inject({ method: 'POST', url: `/api/v1/admin/help/${created.json().id}/publish`, headers, payload: { expectedVersion: edited.json().version, confirmed: true } })
     const events = await prisma.auditEvent.findMany({ where: { targetType: 'HelpDocument', targetId: created.json().id }, orderBy: { createdAt: 'asc' } })
     expect(events.map((event) => [event.action, event.requestId])).toEqual([
-      ['help.draft.created', 'help-help-audit-owner'],
-      ['help.draft.updated', 'help-help-audit-owner'],
-      ['help.published', 'help-help-audit-owner'],
+      ['help.draft.created', assertOpaqueRequestId(created)],
+      ['help.draft.updated', assertOpaqueRequestId(edited)],
+      ['help.published', assertOpaqueRequestId(published)],
     ])
   })
 })

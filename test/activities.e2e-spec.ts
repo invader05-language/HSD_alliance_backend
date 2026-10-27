@@ -32,8 +32,8 @@ describe('activities HTTP API', () => {
   }
   async function createDraft(headers: Awaited<ReturnType<typeof login>>, centerId: string, slug: string) {
     return app.inject({ method: 'POST', url: '/api/v1/admin/activities', headers, payload: {
-      expectedVersion: 0, centerId, slug, title: 'Activity title', type: 'workshop', date: '2026-10-12', time: '19:00-21:00',
-      location: 'Lab', summary: 'Public summary', content: 'Public content', agenda: ['Welcome'], registrationEndAt: '2026-10-11T23:59:59.000Z',
+      expectedVersion: 0, centerId, slug, title: 'Activity title', type: 'workshop', date: '2099-10-12', time: '19:00-21:00',
+      location: 'Lab', summary: 'Public summary', content: 'Public content', agenda: ['Welcome'], registrationEndAt: '2099-10-11T23:59:59.000Z',
     } })
   }
   async function cover(headers: Awaited<ReturnType<typeof login>>, centerId: string, ownerId: string) {
@@ -183,7 +183,7 @@ describe('activities HTTP API', () => {
     expect(opened.statusCode).toBe(200)
     expect(opened.json().registrationOpen).toBe(true)
     const event = await prisma.outboxEvent.findFirstOrThrow({ where: { eventType: 'activity.registration.opened' } })
-    expect(event.payload).toEqual({ title: 'Activity title', slug: 'registration-open-event', route: '/activities/registration-open-event', registrationEndAt: '2026-10-11T23:59:59.000Z', registrationOpen: true })
+    expect(event.payload).toEqual({ title: 'Activity title', slug: 'registration-open-event', route: '/activities/registration-open-event', registrationEndAt: '2099-10-11T23:59:59.000Z', registrationOpen: true })
     expect(JSON.stringify(event.payload)).not.toMatch(/id|center|account|audit|object/i)
     expect((await app.inject({ method: 'POST', url: `/api/v1/admin/activities/${draft.json().id}/registration/open`, headers, payload: { expectedVersion: opened.json().version } })).statusCode).toBe(409)
     expect(await prisma.outboxEvent.count({ where: { eventType: 'activity.registration.opened' } })).toBe(1)

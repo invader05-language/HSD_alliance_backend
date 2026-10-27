@@ -5,7 +5,7 @@ import socket
 import struct
 import tempfile
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import format_datetime
 from io import BytesIO
 from urllib.parse import urlsplit, urlunsplit
@@ -22,7 +22,18 @@ BRIDGE_TOKEN = os.environ["OBJECT_STORAGE_BRIDGE_TOKEN"]
 BUCKET = os.environ["OBJECT_STORAGE_BUCKET"]
 REGION = os.getenv("OBJECT_STORAGE_REGION", "us-east-1")
 INTERNAL_ENDPOINT = os.environ["OBJECT_STORAGE_ENDPOINT"]
-PUBLIC_ENDPOINT = os.environ["OBJECT_STORAGE_PUBLIC_ENDPOINT"]
+def validate_public_endpoint(endpoint: str, require_https: bool = False) -> str:
+    parsed = urlsplit(endpoint)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("OBJECT_STORAGE_PUBLIC_ENDPOINT must be a valid public origin")
+    if parsed.path not in ("", "/"):
+        raise ValueError("Set proxy prefix separately from the signing origin")
+    if require_https and parsed.scheme != "https":
+        raise ValueError("Production browser uploads require HTTPS")
+    return endpoint.rstrip("/")
+
+
+PUBLIC_ENDPOINT = validate_public_endpoint(os.environ["OBJECT_STORAGE_PUBLIC_ENDPOINT"], os.getenv("OBJECT_STORAGE_REQUIRE_HTTPS", "false").lower() == "true")
 PUBLIC_PATH_PREFIX = os.getenv("OBJECT_STORAGE_PUBLIC_PATH_PREFIX", "").rstrip("/")
 CLAMAV_HOST = os.getenv("CLAMAV_HOST", "clamav")
 CLAMAV_PORT = int(os.getenv("CLAMAV_PORT", "3310"))
@@ -152,6 +163,7 @@ def ingest_and_scan(body, output, expected_byte_size: int, maximum_byte_size: in
 
 
 class MultipartIntent(BaseModel):
+    privateOnly: bool = False
     centerId: uuid.UUID
     fileName: str
     mimeType: str
@@ -168,6 +180,7 @@ class MultipartCompletion(BaseModel):
     expectedChecksumSha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
     expectedMimeType: str
     maximumByteSize: int = Field(gt=0, le=MAX_MEDIA_BYTES)
+    privateOnly: bool = False
 
 
 class ReadRequest(BaseModel):
@@ -191,7 +204,8 @@ def scanner_health():
 
 @app.post("/multipart-intents", dependencies=[Depends(authorized)])
 def multipart_intent(input: MultipartIntent):
-    object_key = f"private/{input.centerId}/{uuid.uuid4()}/{clean_name(input.fileName)}"
+    prefix = "private/group-codes" if input.privateOnly else "private"
+    object_key = f"{prefix}/{input.centerId}/{uuid.uuid4()}/{clean_name(input.fileName)}"
     params = {
         "Bucket": BUCKET,
         "Key": object_key,
@@ -229,7 +243,8 @@ def multipart_completion(input: MultipartCompletion):
         raise HTTPException(status_code=503, detail="object storage unavailable") from error
 
     public_token = uuid.uuid4().hex
-    safe_key = f"public/{public_token}"
+    private_only = input.privateOnly or input.objectKey.startswith("private/group-codes/")
+    safe_key = f"private/verified/{public_token}" if private_only else f"public/{public_token}"
     with tempfile.TemporaryFile() as staged:
         byte_size, checksum, sample = ingest_and_scan(
             response["Body"], staged, input.expectedByteSize,
@@ -238,7 +253,19 @@ def multipart_completion(input: MultipartCompletion):
         mime_type = detected_mime(sample)
         if mime_type != input.expectedMimeType:
             bridge_error(422, "UPLOAD_MIME_MISMATCH", "stored object MIME type does not match")
-        thumbnail_key = f"public/{public_token}.thumbnail" if mime_type.startswith("image/") else None
+        if private_only:
+            try:
+                staged.seek(0)
+                with Image.open(staged) as image:
+                    if image.width * image.height > 25_000_000:
+                        raise ValueError("image dimensions exceed the permitted size")
+                    image.verify()
+                staged.seek(0)
+                with Image.open(staged) as image:
+                    image.load()
+            except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as error:
+                bridge_error(422, "UPLOAD_IMAGE_INVALID", "stored image cannot be decoded")
+        thumbnail_key = f"public/{public_token}.thumbnail" if mime_type.startswith("image/") and not private_only else None
         thumbnail_file = generate_image_thumbnail(staged, mime_type) if thumbnail_key else None
         try:
             staged.seek(0)
@@ -301,5 +328,5 @@ def stream_object(input: ReadRequest):
     if head.get("ETag"):
         headers["ETag"] = str(head["ETag"])
     if head.get("LastModified"):
-        headers["Last-Modified"] = format_datetime(head["LastModified"], usegmt=True)
+        headers["Last-Modified"] = format_datetime(head["LastModified"].astimezone(timezone.utc), usegmt=True)
     return StreamingResponse(chunks(), media_type=mime_type, headers=headers)

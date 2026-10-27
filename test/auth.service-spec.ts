@@ -155,8 +155,23 @@ describe('authentication domain', () => {
     await delayedAuth.changePassword(account.id, 'new-password-long-enough', contextAt(now))
     delayedPasswords.release()
 
-    await expect(staleLogin).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' })
+    await expect(staleLogin).rejects.toMatchObject({ code: 'AUTH_STATE_CHANGED', status: 409 })
     expect(await prisma.session.count({ where: { accountId: account.id, revokedAt: null } })).toBe(1)
+  })
+
+  it('accepts a verified password when an unrelated account version changes during verification', async () => {
+    const account = await createAccount('member-version-race', 'safe-password')
+    const delayedPasswords = new PausingPasswordService()
+    const delayedAuth = new AuthService(prisma as PrismaService, delayedPasswords, sessions, new AuditService())
+    delayedPasswords.pauseNextVerification()
+
+    const login = delayedAuth.login('member-version-race', 'safe-password', contextAt(now))
+    await delayedPasswords.waitForVerification()
+    await prisma.account.update({ where: { id: account.id }, data: { version: { increment: 1 } } })
+    delayedPasswords.release()
+
+    await expect(login).resolves.toMatchObject({ sessionToken: expect.any(String) })
+    expect(await prisma.account.findUniqueOrThrow({ where: { id: account.id } })).toMatchObject({ version: 2 })
   })
 
   it('does not clear a fifth-failure lock that is established before a verified login commits', async () => {
@@ -192,7 +207,7 @@ describe('authentication domain', () => {
     await delayedAuth.changePassword(account.id, 'new-password-long-enough', contextAt(now))
     delayedPasswords.release()
 
-    await expect(staleFailure).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' })
+    await expect(staleFailure).rejects.toMatchObject({ code: 'AUTH_STATE_CHANGED', status: 409 })
     expect(await prisma.account.findUniqueOrThrow({ where: { id: account.id } })).toMatchObject({
       failedLoginCount: 0,
       lockedUntil: null,
@@ -366,7 +381,7 @@ describe('authentication domain', () => {
     )
 
     await expect(callbackStartedAuth.login('member-started-transaction', 'wrong-password', contextAt(now)))
-      .rejects.toMatchObject({ code: 'P2028' })
+      .rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED', status: 500 })
     expect(transactionAttempts).toBe(1)
   })
 

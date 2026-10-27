@@ -7,6 +7,7 @@ import { AuditService } from '../src/audit/audit.service'
 import { RECRUITMENT_AUTOMATION_ACTOR_ID } from '../src/content/content.service'
 import { resetDatabase } from './helpers/database'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for content HTTP tests')
@@ -767,7 +768,7 @@ describe('content HTTP API', () => {
     expect(await prisma.auditEvent.findFirst({
       where: { action: 'content.offline', targetId: live.contentId },
       select: { reason: true, requestId: true },
-    })).toEqual({ reason: '时效结束', requestId: 'content-content-list-owner' })
+    })).toEqual({ reason: '时效结束', requestId: assertOpaqueRequestId(offline) })
   })
 
   it('rolls back an offline mutation when audit persistence fails', async () => {

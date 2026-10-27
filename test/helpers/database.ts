@@ -1,6 +1,11 @@
 import type { PrismaClient } from '@prisma/client'
 
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
+  await prisma.recruitmentAssessmentTransferPublicationItem.deleteMany()
+  await prisma.recruitmentAssessmentTransfer.deleteMany()
+  await prisma.recruitmentRoundPublicationItem.deleteMany()
+  await prisma.recruitmentRoundPublication.deleteMany()
+  await prisma.recruitmentRoundGroupCode.deleteMany()
   await prisma.loginRateLimit.deleteMany()
   await prisma.passwordRecoveryRateLimit.deleteMany()
   await prisma.passwordRecoveryRequest.deleteMany()

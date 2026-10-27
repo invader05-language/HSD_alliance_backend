@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { ContentStatus, Prisma, RecruitmentPreferenceRank } from '@prisma/client'
 import { accountCapabilities } from '../auth/account-capabilities'
+import { assessmentPath } from '../assessments/assessment-path'
 import type { AuthenticatedAccount } from '../auth/guards/session.guard'
 import { PrismaService } from '../prisma/prisma.service'
 import { getEffectiveRecruitmentBatchStatus } from '../recruitment/recruitment-status'
@@ -15,10 +16,11 @@ import type {
 } from './dto/dashboard-response.dto'
 
 const applicationInclude = {
-  preferences: true,
+  preferences: { include: { center: true } },
   roundResults: true,
   adjustmentProposal: true,
   adjustmentDecision: true,
+  assessmentTransfer: { include: { toCenter: true } },
 } satisfies Prisma.RecruitmentApplicationInclude
 
 const batchInclude = {
@@ -138,21 +140,25 @@ export class DashboardService {
   ): Promise<DashboardRecruitmentContextDto | null> {
     const centerId = actor.adminLevel === 'OWNER' ? null : actor.adminCenterId
     const batches = await tx.recruitmentBatch.findMany({
-      where: centerId ? { openCenters: { some: { centerId } } } : undefined,
+      where: centerId ? { OR: [
+        { openCenters: { some: { centerId } } },
+        { assessmentTransfers: { some: { toCenterId: centerId } } },
+      ] } : undefined,
       include: {
         openCenters: true,
         assessment: true,
         applications: {
-          where: centerId ? {
-            preferences: { some: { rank: RecruitmentPreferenceRank.FIRST, centerId } },
-          } : undefined,
+          where: centerId ? { OR: [
+            { preferences: { some: { rank: RecruitmentPreferenceRank.FIRST, centerId } } },
+            { assessmentTransfer: { is: { toCenterId: centerId } } },
+          ] } : undefined,
           include: applicationInclude,
         },
       },
     })
-    const selected = this.selectBatch(batches, now)
+    const selected = this.selectBatch(batches, now, centerId)
     if (!selected) return null
-    const assessment = this.assessment(selected.batch)
+    const assessment = this.assessment(selected.batch, centerId)
     const target = (action: DashboardTargetDto['action']): DashboardTargetDto => ({
       module: 'recruitment', action, resourceType: 'batch', resourceId: selected.batch.id,
     })
@@ -175,20 +181,22 @@ export class DashboardService {
         startAt: selected.batch.startAt.toISOString(),
         endAt: selected.batch.endAt.toISOString(),
       },
-      applicationCount: selected.batch.applications.length,
+      applicationCount: selected.batch.applications.filter(application => !centerId || application.preferences.some(preference => (
+        preference.rank === RecruitmentPreferenceRank.FIRST && preference.centerId === centerId
+      ))).length,
       assessment,
       actions,
     }
   }
 
-  private selectBatch(batches: DashboardBatch[], now: Date): {
+  private selectBatch(batches: DashboardBatch[], now: Date, centerId: string | null): {
     batch: DashboardBatch
     selection: DashboardRecruitmentContextDto['selection']
   } | null {
     const effective = batches.map((batch) => ({
       batch,
       status: getEffectiveRecruitmentBatchStatus(batch, now).status,
-      assessment: this.assessment(batch),
+      assessment: this.assessment(batch, centerId),
     }))
     const newestStart = (left: typeof effective[number], right: typeof effective[number]) => (
       right.batch.startAt.getTime() - left.batch.startAt.getTime()
@@ -200,7 +208,9 @@ export class DashboardService {
     if (paused) return { batch: paused.batch, selection: 'paused' }
     const unfinished = effective
       .filter((entry) => entry.status === 'closed')
-      .filter((entry) => entry.assessment.pending > 0
+      .filter((entry) => (entry.batch.assessment?.status === 'ASSESSING'
+          && entry.batch.applications.some(application => application.status !== 'WITHDRAWN'))
+        || entry.assessment.pending > 0
         || entry.assessment.adjustmentPending > 0
         || entry.assessment.canPublish)
       .sort((left, right) => right.batch.endAt.getTime() - left.batch.endAt.getTime()
@@ -213,15 +223,25 @@ export class DashboardService {
     return upcoming ? { batch: upcoming.batch, selection: 'upcoming' } : null
   }
 
-  private assessment(batch: DashboardBatch) {
+  private assessment(batch: DashboardBatch, centerId: string | null) {
     const currentRound = batch.assessment?.currentRound ?? 1
-    const active = batch.applications.filter((application) => application.status !== 'WITHDRAWN')
-    const pending = active.filter((application) => !application.roundResults.some((result) => (
-      result.round === currentRound
-    ))).length
-    const adjustmentPending = active.filter((application) => (
-      application.adjustmentProposal !== null && application.adjustmentDecision === null
-    )).length
+    const active = batch.applications.filter((application) => application.status !== 'WITHDRAWN'
+      && application.preferences.some(preference => preference.rank === RecruitmentPreferenceRank.FIRST))
+      .filter(application => !centerId || assessmentPath(application).center.id === centerId)
+    let pending = 0
+    let adjustmentPending = 0
+    for (const application of active) {
+      const path = assessmentPath(application)
+      if (path.applies(currentRound) && !path.priorFailed(currentRound) && !path.priorPassed(currentRound)) {
+        pending += 1
+        continue
+      }
+      if (path.failed) {
+        if (application.acceptsAdjustment && !application.adjustmentDecision) adjustmentPending += 1
+        continue
+      }
+      if (path.applies(currentRound) && !path.result(currentRound)) pending += 1
+    }
     return {
       total: active.length,
       pending,

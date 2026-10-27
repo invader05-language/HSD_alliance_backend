@@ -8,6 +8,7 @@ import { OutboxService } from '../src/outbox/outbox.service'
 import { OutboxWorker, RECRUITMENT_AUTOMATION_ACTOR_ID } from '../src/outbox/outbox.worker'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { resetDatabase } from './helpers/database'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for outbox tests')
@@ -124,7 +125,12 @@ describe('transactional recruitment outbox automation', () => {
       where: { sourceDomain: 'recruitment-batch', sourceId: created.id },
       data: { availableAt: new Date(0) },
     })
-    return { ...context, batchId: created.id, opened: opened.json() as { version: number } }
+    return {
+      ...context,
+      batchId: created.id,
+      opened: opened.json() as { version: number },
+      openedRequestId: assertOpaqueRequestId(opened),
+    }
   }
 
   it('commits one PII-free semantic event in the same successful open transaction', async () => {
@@ -138,7 +144,7 @@ describe('transactional recruitment outbox automation', () => {
       eventType: 'recruitment.batch.opened',
       sourceVersion: context.opened.version,
       attempts: 0,
-      requestId: context.headers['x-request-id'],
+      requestId: context.openedRequestId,
       lockedAt: null,
       processedAt: null,
       lastError: null,

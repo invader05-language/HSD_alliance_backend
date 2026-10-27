@@ -29,6 +29,7 @@ export class MediaService {
         throw new DomainError('UPLOAD_NOT_FOUND', 'Upload not found', 404)
       }
       if (upload.attachment) throw new DomainError('MEDIA_ATTACHMENT_ALREADY_BOUND', 'Upload is already bound', 409)
+      if (upload.purpose === 'ASSESSMENT_GROUP_CODE' || upload.asset?.purpose === 'ASSESSMENT_GROUP_CODE') throw new DomainError('PRIVATE_MEDIA_BINDING_FORBIDDEN', 'Private group codes cannot be bound to public content', 403)
       if (upload.version !== input.expectedUploadVersion) throw new DomainError('UPLOAD_VERSION_CONFLICT', 'Upload changed; refresh and retry', 409)
       if (upload.status !== 'READY' || upload.asset?.status !== 'READY') throw new DomainError('MEDIA_NOT_READY', 'Media is not ready', 422)
       const centerId = portalOwnerTypes.has(input.ownerType)
@@ -94,7 +95,7 @@ export class MediaService {
 
   async publicVariant(publicToken: string, thumbnail = false) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { publicToken } })
-    if (!asset || asset.status !== 'READY') throw new DomainError('MEDIA_NOT_FOUND', 'Media not found', 404)
+    if (!asset || asset.status !== 'READY' || asset.purpose === 'ASSESSMENT_GROUP_CODE') throw new DomainError('MEDIA_NOT_FOUND', 'Media not found', 404)
     const approvedAvatar = await this.prisma.person.findFirst({
       where: {
         avatarAssetId: asset.id,

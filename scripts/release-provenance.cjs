@@ -48,10 +48,23 @@ const artifactRoot = (root, directory) => {
   return fs.existsSync(candidate) ? candidate : root
 }
 
-const createManifest = ({ releaseId, backendRoot, frontendRoot, parentProductionRelease }) => {
+const createManifest = ({
+  releaseId,
+  backendRoot,
+  frontendRoot,
+  parentProductionRelease,
+  artifactBackendRoot,
+  artifactFrontendRoot,
+}) => {
   if (!releaseId || !backendRoot || !frontendRoot) throw new Error('releaseId, backendRoot, and frontendRoot are required')
   const backend = verifySource(backendRoot)
   const frontend = verifySource(frontendRoot)
+  const backendArtifacts = artifactBackendRoot
+    ? path.resolve(artifactBackendRoot)
+    : artifactRoot(backendRoot, 'dist')
+  const frontendArtifacts = artifactFrontendRoot
+    ? path.resolve(artifactFrontendRoot)
+    : artifactRoot(frontendRoot, '.output')
   return {
     releaseId,
     createdAt: new Date().toISOString(),
@@ -65,8 +78,8 @@ const createManifest = ({ releaseId, backendRoot, frontendRoot, parentProduction
     hotfixPending: false,
     parentProductionRelease: parentProductionRelease ?? null,
     artifactHashes: {
-      backend: hashDirectory(artifactRoot(backendRoot, 'dist')),
-      frontend: hashDirectory(artifactRoot(frontendRoot, '.output')),
+      backend: hashDirectory(backendArtifacts),
+      frontend: hashDirectory(frontendArtifacts),
     },
   }
 }
@@ -94,6 +107,8 @@ const main = () => {
       releaseId: args['release-id'],
       backendRoot: args['backend-root'],
       frontendRoot: args['frontend-root'],
+      artifactBackendRoot: args['artifact-backend-root'],
+      artifactFrontendRoot: args['artifact-frontend-root'],
       parentProductionRelease: args.parent,
     })
     const output = args.output ? path.resolve(args.output) : undefined
@@ -101,7 +116,7 @@ const main = () => {
     else process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`)
     return
   }
-  throw new Error('usage: release-provenance.cjs verify-source [--root path] | manifest --release-id id --backend-root path --frontend-root path [--parent id] [--output path]')
+  throw new Error('usage: release-provenance.cjs verify-source [--root path] | manifest --release-id id --backend-root path --frontend-root path [--artifact-backend-root path] [--artifact-frontend-root path] [--parent id] [--output path]')
 }
 
 module.exports = { createManifest, hashDirectory, verifySource }

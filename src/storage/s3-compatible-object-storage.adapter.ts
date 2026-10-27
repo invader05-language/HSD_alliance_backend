@@ -73,6 +73,7 @@ export class S3CompatibleObjectStorageAdapter implements ObjectStoragePort {
     if (code === 'UPLOAD_MIME_MISMATCH') return new DomainError(code, 'Upload content does not match declared MIME type', 422)
     if (code === 'UPLOAD_CHECKSUM_MISMATCH') return new DomainError(code, 'Upload checksum or size does not match', 422)
     if (code === 'IMAGE_THUMBNAIL_FAILED') return new DomainError(code, 'Image thumbnail generation failed', 422)
+    if (code === 'UPLOAD_IMAGE_INVALID') return new DomainError(code, 'Image cannot be decoded', 422)
     return this.unavailable()
   }
 

@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { AccountStatus, AdminLevel, AuditActorType, PasswordRecoveryRequestStatus, Prisma } from '@prisma/client'
 import { AuditService } from '../audit/audit.service'
 import { INITIAL_PASSWORD } from '../auth/password-policy'
+import { LoginPolicyService } from '../auth/login-policy.service'
 import { PasswordService } from '../auth/password.service'
 import { SessionService } from '../auth/session.service'
 import { DomainError } from '../common/errors/domain-error'
@@ -15,6 +16,7 @@ export class AccountPasswordResetService {
     private readonly passwords: PasswordService,
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
+    @Optional() private readonly policy?: LoginPolicyService,
   ) {}
 
   async reset(actorAccountId: string, requestId: string, input: ResolvePasswordRecoveryRequestDto) {
@@ -54,6 +56,10 @@ export class AccountPasswordResetService {
           data: { passwordHash, mustChangePassword: true, failedLoginCount: 0, lockedUntil: null, version: { increment: 1 } },
         })
         if (updated.count !== 1) throw new DomainError('PASSWORD_RECOVERY_ACCOUNT_CONFLICT', '目标账号资料已变化，请刷新后重试', 409)
+        if (this.policy?.isV2Enabled()) await this.policy.clearAccount(target.username, tx)
+        else if (process.env.AUTH_LOGIN_POLICY === 'v2') {
+          throw new DomainError('AUTH_LOGIN_POLICY_UNAVAILABLE', 'Login is temporarily unavailable. Please try again.', 503)
+        }
         const revokedSessionCount = await tx.session.count({ where: { accountId: target.id, revokedAt: null } })
         await this.sessions.revokeAll(target.id, resolvedAt, tx)
         const completed = await tx.passwordRecoveryRequest.updateMany({
