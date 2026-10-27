@@ -5,7 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
 
-const { createManifest, verifySource } = require('./release-provenance.cjs')
+const { createManifest, hashDirectory, verifySource } = require('./release-provenance.cjs')
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
@@ -57,4 +57,24 @@ test('createManifest records both source commits and deterministic artifact hash
   assert.equal(manifest.hotfixPending, false)
   assert.match(manifest.artifactHashes.backend, /^[0-9a-f]{64}$/)
   assert.match(manifest.artifactHashes.frontend, /^[0-9a-f]{64}$/)
+})
+
+test('createManifest hashes explicit Linux build outputs while verifying clean source checkouts', () => {
+  const backendRoot = createRepo()
+  const frontendRoot = createRepo()
+  const backendArtifacts = fs.mkdtempSync(path.join(os.tmpdir(), 'hsd-linux-backend-artifacts-'))
+  const frontendArtifacts = fs.mkdtempSync(path.join(os.tmpdir(), 'hsd-linux-frontend-artifacts-'))
+  fs.writeFileSync(path.join(backendArtifacts, 'main.js'), 'linux api build\n')
+  fs.writeFileSync(path.join(frontendArtifacts, 'index.mjs'), 'linux web build\n')
+
+  const manifest = createManifest({
+    releaseId: 'linux-artifact-release',
+    backendRoot,
+    frontendRoot,
+    artifactBackendRoot: backendArtifacts,
+    artifactFrontendRoot: frontendArtifacts,
+  })
+
+  assert.equal(manifest.artifactHashes.backend, hashDirectory(backendArtifacts))
+  assert.equal(manifest.artifactHashes.frontend, hashDirectory(frontendArtifacts))
 })

@@ -6,12 +6,41 @@ import {
   RecruitmentPreferenceRank,
   RecruitmentRoundOutcome,
 } from '@prisma/client'
-import { ApiProperty } from '@nestjs/swagger'
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 
 export class AssessmentCenterDto {
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty() slug!: string
   @ApiProperty() name!: string
+}
+
+export class AssessmentTransferDto {
+  @ApiProperty({ format: 'uuid' }) id!: string
+  @ApiProperty({ type: () => AssessmentCenterDto }) fromCenter!: AssessmentCenterDto
+  @ApiProperty({ type: () => AssessmentCenterDto }) toCenter!: AssessmentCenterDto
+  @ApiProperty({ enum: [2] }) entryRound!: number
+  @ApiProperty({ enum: BaizeDirection }) baizeDirection!: BaizeDirection
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+}
+
+export class AssessmentTransferEligibilityDto {
+  @ApiProperty() available!: boolean
+  @ApiProperty({ type: String, nullable: true }) blockReason!: string | null
+}
+
+export class AssessmentCapabilitiesDto {
+  @ApiProperty() assessmentTransfers!: boolean
+}
+
+export class AssessmentTransferMutationResponseDto {
+  @ApiProperty() version!: number
+  @ApiProperty({ type: () => AssessmentTransferDto }) transfer!: AssessmentTransferDto
+}
+
+export class AssessmentAdjustmentTargetDto extends AssessmentCenterDto {
+  @ApiPropertyOptional({ enum: ['TRANSFER_TO_ASSESSMENT'] }) action?: 'TRANSFER_TO_ASSESSMENT'
+  @ApiPropertyOptional() available?: boolean
+  @ApiPropertyOptional({ type: String, nullable: true }) blockReason?: string | null
 }
 
 export class AssessmentPersonDto {
@@ -54,6 +83,10 @@ export class AssessmentFinalResultDto {
 }
 
 export class AssessmentCandidateDto {
+  @ApiPropertyOptional({ type: () => AssessmentCenterDto }) assessmentCenter?: AssessmentCenterDto
+  @ApiPropertyOptional() entryRound?: number
+  @ApiPropertyOptional({ type: () => AssessmentTransferDto, nullable: true }) transfer?: AssessmentTransferDto | null
+  @ApiPropertyOptional({ type: () => AssessmentTransferEligibilityDto }) transferEligibility?: AssessmentTransferEligibilityDto
   @ApiProperty({ format: 'uuid' }) applicationId!: string
   @ApiProperty({ type: () => AssessmentPersonDto }) person!: AssessmentPersonDto
   @ApiProperty() acceptsAdjustment!: boolean
@@ -94,6 +127,7 @@ export class AssessmentAdvanceBlockerDto {
 }
 
 export class AssessmentBatchResponseDto extends AssessmentBatchStateResponseDto {
+  @ApiPropertyOptional({ type: () => AssessmentCapabilitiesDto }) capabilities?: AssessmentCapabilitiesDto
   @ApiProperty({ type: () => AssessmentBatchDetailDto }) batch!: AssessmentBatchDetailDto
   @ApiProperty({ minimum: 0 }) pending!: number
   @ApiProperty({ minimum: 0 }) adjustmentPending!: number
@@ -116,7 +150,8 @@ export class AssessmentBatchResponseDto extends AssessmentBatchStateResponseDto 
 }
 
 export class AssessmentAdjustmentTargetCatalogResponseDto {
-  @ApiProperty({ type: () => [AssessmentCenterDto] }) items!: AssessmentCenterDto[]
+  @ApiPropertyOptional({ type: () => AssessmentCapabilitiesDto }) capabilities?: AssessmentCapabilitiesDto
+  @ApiProperty({ type: () => [AssessmentAdjustmentTargetDto] }) items!: AssessmentAdjustmentTargetDto[]
 }
 
 export class AssessmentRoundMutationResponseDto {
@@ -162,6 +197,7 @@ export class RecruitmentResponsibleContactValueDto {
 }
 
 export class MyRecruitmentResultDto {
+  @ApiPropertyOptional({ type: String, enum: BaizeDirection, nullable: true }) finalBaizeDirection?: BaizeDirection | null
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ type: () => RecruitmentResultBatchDto }) batch!: RecruitmentResultBatchDto
   @ApiProperty({ enum: RecruitmentFinalDecision }) decision!: RecruitmentFinalDecision
@@ -179,6 +215,11 @@ export class MyRecruitmentResultListDto {
 }
 
 export const ASSESSMENT_RESPONSE_MODELS = [
+  AssessmentTransferDto,
+  AssessmentTransferEligibilityDto,
+  AssessmentCapabilitiesDto,
+  AssessmentTransferMutationResponseDto,
+  AssessmentAdjustmentTargetDto,
   AssessmentCenterDto,
   AssessmentPersonDto,
   AssessmentPreferenceDto,

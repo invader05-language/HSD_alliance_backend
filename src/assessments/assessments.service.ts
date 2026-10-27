@@ -10,6 +10,9 @@ import type { AdvanceAssessmentDto } from './dto/advance-assessment.dto'
 import type { CreateAdjustmentProposalDto } from './dto/create-adjustment-proposal.dto'
 import type { DecideAdjustmentDto } from './dto/decide-adjustment.dto'
 import type { PublishAssessmentDto } from './dto/publish-assessment.dto'
+import { RoundPublicationService } from './round-publication.service'
+import { assessmentPath, transferWindowBlockReason } from './assessment-path'
+import type { CreateAssessmentTransferDto } from './dto/create-assessment-transfer.dto'
 
 const activeApplicationStatuses = ['SUBMITTED', 'PROCESSING', 'COMPLETED'] as const
 
@@ -18,6 +21,7 @@ export class AssessmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly rounds: RoundPublicationService,
   ) {}
 
   async listCandidates(accountId: string, batchId: string) {
@@ -42,6 +46,7 @@ export class AssessmentsService {
         startAt: true,
         endAt: true,
         assessment: { select: { currentRound: true, status: true, version: true, publishedAt: true } },
+        roundPublications: { where: { round: 1 }, select: { id: true } },
       },
     })
     if (!batch) throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
@@ -51,7 +56,10 @@ export class AssessmentsService {
         batchId,
         status: { in: [...activeApplicationStatuses] },
         ...(actor.adminLevel === 'ADMIN'
-          ? { preferences: { some: { rank: 'FIRST', centerId: actor.adminCenterId! } } }
+          ? { OR: [
+              { assessmentTransfer: { is: { toCenterId: actor.adminCenterId! } } },
+              { assessmentTransfer: { is: null }, preferences: { some: { rank: 'FIRST', centerId: actor.adminCenterId! } } },
+            ] }
           : {}),
       },
       include: {
@@ -62,6 +70,7 @@ export class AssessmentsService {
         adjustmentDecision: { include: { targetCenter: true } },
         finalResult: { include: { finalCenter: true } },
         interviewSelection: { select: { status: true } },
+        assessmentTransfer: { include: { fromCenter: true, toCenter: true } },
       },
       orderBy: { submittedAt: 'asc' },
     })
@@ -73,15 +82,18 @@ export class AssessmentsService {
     for (const application of applications) {
       const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
       if (!firstChoice) continue
-      const maximumRound = firstChoice.center.slug === BAIZE_CENTER_SLUG ? 3 : 1
-      const failed = application.roundResults.some(({ outcome }) => outcome === 'FAILED')
-      if (failed) {
+      const path = assessmentPath(application)
+      if (path.applies(currentRound) && !path.priorFailed(currentRound) && !path.priorPassed(currentRound)) {
+        pending += 1
+        continue
+      }
+      if (path.failed) {
         if (application.acceptsAdjustment && !application.adjustmentDecision) {
           adjustmentPending += 1
         }
         continue
       }
-      if (currentRound <= maximumRound && !application.roundResults.some(({ round }) => round === currentRound)) {
+      if (path.applies(currentRound) && (!path.result(currentRound) || !path.priorPassed(currentRound))) {
         pending += 1
       }
     }
@@ -115,6 +127,7 @@ export class AssessmentsService {
               : 'ADVANCE_ROUND'
 
     return {
+      capabilities: { assessmentTransfers: true },
       batch: { id: batch.id, name: batch.name, lifecycleStatus },
       currentRound,
       status: assessmentStatus,
@@ -130,6 +143,10 @@ export class AssessmentsService {
         person: application.person,
         acceptsAdjustment: application.acceptsAdjustment,
         baizeDirection: application.baizeDirection,
+        assessmentCenter: this.safeCenter(assessmentPath(application).center),
+        entryRound: assessmentPath(application).entryRound,
+        transfer: application.assessmentTransfer ? this.safeTransfer(application.assessmentTransfer) : null,
+        transferEligibility: this.transferEligibility(application, actor.adminLevel, transferWindowBlockReason(lifecycleStatus, batch.assessment, batch.roundPublications.length > 0)),
         preferences: application.preferences.map((preference) => ({
           rank: preference.rank,
           center: {
@@ -172,7 +189,7 @@ export class AssessmentsService {
     }
   }
 
-  async listAdjustmentTargets(accountId: string, batchId: string) {
+  async listAdjustmentTargets(accountId: string, batchId: string, includeAssessmentTransfers = false) {
     const actor = await this.prisma.account.findUnique({
       where: { id: accountId },
       select: { status: true, adminLevel: true, adminCenterId: true },
@@ -185,15 +202,53 @@ export class AssessmentsService {
     }
     const batch = await this.prisma.recruitmentBatch.findUnique({
       where: { id: batchId },
-      select: { id: true },
+      include: { assessment: true, roundPublications: { where: { round: 1 }, select: { id: true } } },
     })
     if (!batch) throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
     const centers = await this.prisma.center.findMany({
-      where: { active: true, slug: { not: BAIZE_CENTER_SLUG } },
+      where: { active: true, ...(includeAssessmentTransfers ? {} : { slug: { not: BAIZE_CENTER_SLUG } }) },
       select: { id: true, slug: true, name: true },
       orderBy: [{ slug: 'asc' }, { id: 'asc' }],
     })
-    return { items: centers }
+    if (!includeAssessmentTransfers) return { items: centers }
+    const blockReason = actor.adminLevel !== 'OWNER' ? 'OWNER_PERMISSION_REQUIRED'
+      : transferWindowBlockReason(getEffectiveRecruitmentBatchStatus(batch, new Date()).status, batch.assessment, batch.roundPublications.length > 0)
+    return { capabilities: { assessmentTransfers: true }, items: centers.map(c => c.slug === BAIZE_CENTER_SLUG
+      ? { ...c, action: 'TRANSFER_TO_ASSESSMENT', available: !blockReason, blockReason }
+      : c) }
+  }
+
+  async createAssessmentTransfer(actor: { id: string; requestId: string }, batchId: string, applicationId: string, input: CreateAssessmentTransferDto, now: Date) {
+    if (!actor.requestId.trim()) throw new DomainError('REQUEST_ID_REQUIRED', 'Request ID is required', 400)
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
+      await this.assertLiveOwner(tx, actor.id)
+      const batch = await tx.recruitmentBatch.findUnique({ where: { id: batchId }, include: { assessment: true, roundPublications: { where: { round: 1 }, select: { id: true } } } })
+      if (!batch) throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
+      const window = transferWindowBlockReason(getEffectiveRecruitmentBatchStatus(batch, now).status, batch.assessment, batch.roundPublications.length > 0)
+      if (window || input.expectedCurrentRound !== 1) throw new DomainError('ASSESSMENT_TRANSFER_WINDOW_CLOSED', 'Transfer requires unpublished global round one in an editable batch', 409)
+      const application = await tx.recruitmentApplication.findFirst({
+        where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
+        include: { preferences: { include: { center: true } }, roundResults: true, assessmentTransfer: { include: { fromCenter: true, toCenter: true } }, adjustmentDecision: true, finalResult: true, interviewSelection: true },
+      })
+      if (!application) throw new DomainError('ASSESSMENT_CANDIDATE_NOT_FOUND', 'Assessment candidate does not exist', 404)
+      if (application.assessmentTransfer) throw new DomainError('ASSESSMENT_TRANSFER_ALREADY_EXISTS', 'Assessment transfers are immutable and cannot be repeated', 409)
+      this.assertInterviewSelectionConfirmed(application.interviewSelection?.status)
+      const eligibility = this.transferEligibility(application, 'OWNER', null)
+      if (!eligibility.available) throw new DomainError(eligibility.blockReason!, 'Candidate requires a non-Baize FIRST preference, original round-one failure, consent and no final decision', application.adjustmentDecision || application.finalResult ? 409 : 422)
+      const target = await tx.center.findUnique({ where: { id: input.targetCenterId } })
+      if (!target?.active || target.slug !== BAIZE_CENTER_SLUG) throw new DomainError('ASSESSMENT_TRANSFER_TARGET_INVALID', 'Assessment transfer target must be active Baize', 422)
+      const path = assessmentPath(application)
+      const source = application.roundResults.find(r => r.round === 1 && r.outcome === 'FAILED')!
+      const transfer = await tx.recruitmentAssessmentTransfer.create({ data: {
+        batchId, applicationId, fromCenterId: path.originalCenter.id, toCenterId: target.id, sourceRoundResultId: source.id,
+        entryRound: 2, baizeDirection: input.baizeDirection, confirmedByAccountId: actor.id,
+      }, include: { fromCenter: true, toCenter: true } })
+      const state = await tx.recruitmentAssessmentBatch.update({ where: { batchId }, data: { version: { increment: 1 } } })
+      await this.audit.record(tx, { actorAccountId: actor.id, actorType: 'ACCOUNT', action: 'recruitment.assessment.transferred', targetType: 'RecruitmentApplication', targetId: applicationId,
+        after: { transferId: transfer.id, fromCenterId: transfer.fromCenterId, toCenterId: transfer.toCenterId, sourceRoundResultId: source.id, entryRound: 2, baizeDirection: transfer.baizeDirection }, requestId: actor.requestId })
+      return { version: state.version, transfer: this.safeTransfer(transfer) }
+    }, { timeout: 15_000 })
   }
 
   async recordRoundResult(
@@ -219,36 +274,36 @@ export class AssessmentsService {
       if (state.status !== 'ASSESSING') {
         throw new DomainError('ASSESSMENT_NOT_EDITABLE', 'Assessment results are no longer editable', 409)
       }
-      this.assertAssessmentVersion(state.version, input.expectedVersion)
-
+      if (await tx.recruitmentRoundPublication.findUnique({ where: { batchId_round: { batchId, round: input.round } } })) {
+        throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published round results are immutable', 409)
+      }
       const application = await tx.recruitmentApplication.findFirst({
         where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
         include: {
           preferences: { include: { center: true }, orderBy: { rank: 'asc' } },
           roundResults: { orderBy: { round: 'asc' } },
           interviewSelection: { select: { status: true } },
+          assessmentTransfer: { include: { toCenter: true } },
         },
       })
       if (!application) throw new DomainError('ASSESSMENT_CANDIDATE_NOT_FOUND', 'Assessment candidate does not exist', 404)
       this.assertInterviewSelectionConfirmed(application.interviewSelection?.status)
       const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
       if (!firstChoice) throw new DomainError('ASSESSMENT_FIRST_PREFERENCE_REQUIRED', 'First preference is required', 422)
-      if (liveActor.adminLevel === 'ADMIN' && liveActor.adminCenterId !== firstChoice.centerId) {
+      const path = assessmentPath(application)
+      if (liveActor.adminLevel === 'ADMIN' && liveActor.adminCenterId !== path.center.id) {
         throw new DomainError('ASSESSMENT_CENTER_SCOPE_FORBIDDEN', 'Candidate is outside administrator center scope', 403)
       }
       if (input.round !== state.currentRound) {
         throw new DomainError('ASSESSMENT_ROUND_NOT_CURRENT', 'Only the current assessment round can be recorded', 409)
       }
-      const maximumRound = firstChoice.center.slug === BAIZE_CENTER_SLUG ? 3 : 1
-      if (input.round > maximumRound) {
+      if (!path.applies(input.round)) {
         throw new DomainError('ASSESSMENT_ROUND_NOT_APPLICABLE', 'Round does not apply to the first-choice center', 422)
       }
       if (application.roundResults.some(({ round }) => round === input.round)) {
         throw new DomainError('ROUND_RESULT_ALREADY_RECORDED', 'Round results are immutable', 409)
       }
-      if (input.round > 1 && !application.roundResults
-        .filter(({ round }) => round < input.round)
-        .every(({ outcome }) => outcome === 'PASSED')) {
+      if (!path.priorPassed(input.round)) {
         throw new DomainError('ASSESSMENT_PREVIOUS_ROUND_NOT_PASSED', 'Previous rounds must be passed', 409)
       }
 
@@ -320,26 +375,29 @@ export class AssessmentsService {
           preferences: { include: { center: true }, orderBy: { rank: 'asc' } },
           roundResults: { orderBy: { round: 'asc' } },
           adjustmentDecision: true,
+          assessmentTransfer: { include: { toCenter: true } },
         },
       })
       let hasNextRoundCandidate = false
       for (const application of applications) {
         const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
         if (!firstChoice) throw new DomainError('ASSESSMENT_FIRST_PREFERENCE_REQUIRED', 'First preference is required', 422)
-        const maximumRound = firstChoice.center.slug === BAIZE_CENTER_SLUG ? 3 : 1
-        const failed = application.roundResults.some(({ outcome }) => outcome === 'FAILED')
-        if (failed) {
+        const path = assessmentPath(application)
+        if (path.failed) {
           if (application.acceptsAdjustment && !application.adjustmentDecision) {
             throw new DomainError('ASSESSMENT_ROUND_INCOMPLETE', 'Adjustment decision is still pending', 409)
           }
           continue
         }
-        if (state.currentRound > maximumRound) continue
+        if (path.transfer && state.currentRound === 1) { hasNextRoundCandidate = true; continue }
+        if (!path.applies(state.currentRound)) continue
+        if (!path.priorPassed(state.currentRound)) throw new DomainError('ASSESSMENT_PREVIOUS_ROUND_NOT_PASSED', 'Required previous rounds must be passed', 409)
         const current = application.roundResults.find(({ round }) => round === state.currentRound)
         if (!current) throw new DomainError('ASSESSMENT_ROUND_INCOMPLETE', 'Current assessment round is incomplete', 409)
-        if (current.outcome === 'PASSED' && state.currentRound < maximumRound) hasNextRoundCandidate = true
+        if (current.outcome === 'PASSED' && state.currentRound < path.rounds[path.rounds.length - 1]) hasNextRoundCandidate = true
       }
 
+      await this.rounds.publishCompletedRounds(tx, actor, batchId, state.currentRound, state.version, input.previewFingerprint)
       const next = await tx.recruitmentAssessmentBatch.update({
         where: { batchId },
         data: hasNextRoundCandidate
@@ -387,13 +445,13 @@ export class AssessmentsService {
       if (!state || state.status !== 'ASSESSING') {
         throw new DomainError('ASSESSMENT_NOT_EDITABLE', 'Assessment results are no longer editable', 409)
       }
-      this.assertAssessmentVersion(state.version, input.expectedVersion)
       const application = await tx.recruitmentApplication.findFirst({
         where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
         include: {
           preferences: { include: { center: true }, orderBy: { rank: 'asc' } },
           roundResults: true,
           adjustmentProposal: true,
+          assessmentTransfer: { include: { toCenter: true } },
           interviewSelection: { select: { status: true } },
         },
       })
@@ -401,10 +459,11 @@ export class AssessmentsService {
       this.assertInterviewSelectionConfirmed(application.interviewSelection?.status)
       const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
       if (!firstChoice) throw new DomainError('ASSESSMENT_FIRST_PREFERENCE_REQUIRED', 'First preference is required', 422)
-      if (liveActor.adminLevel === 'ADMIN' && liveActor.adminCenterId !== firstChoice.centerId) {
+      const path = assessmentPath(application)
+      if (liveActor.adminLevel === 'ADMIN' && liveActor.adminCenterId !== path.center.id) {
         throw new DomainError('ASSESSMENT_CENTER_SCOPE_FORBIDDEN', 'Candidate is outside administrator center scope', 403)
       }
-      if (!application.acceptsAdjustment || !application.roundResults.some(({ outcome }) => outcome === 'FAILED')) {
+      if (!application.acceptsAdjustment || !path.failed) {
         throw new DomainError('ADJUSTMENT_NOT_ALLOWED', 'Candidate is not eligible for adjustment', 422)
       }
       if (application.adjustmentProposal) {
@@ -463,15 +522,14 @@ export class AssessmentsService {
       if (!state || state.status !== 'ASSESSING') {
         throw new DomainError('ASSESSMENT_NOT_EDITABLE', 'Assessment results are no longer editable', 409)
       }
-      this.assertAssessmentVersion(state.version, input.expectedVersion)
       const application = await tx.recruitmentApplication.findFirst({
         where: { id: applicationId, batchId, status: { in: [...activeApplicationStatuses] } },
-        include: { roundResults: true, adjustmentProposal: true, adjustmentDecision: true, interviewSelection: { select: { status: true } } },
+        include: { preferences: { include: { center: true } }, assessmentTransfer: { include: { toCenter: true } }, roundResults: true, adjustmentProposal: true, adjustmentDecision: true, interviewSelection: { select: { status: true } } },
       })
       if (!application) throw new DomainError('ASSESSMENT_CANDIDATE_NOT_FOUND', 'Assessment candidate does not exist', 404)
       this.assertInterviewSelectionConfirmed(application.interviewSelection?.status)
       if (!application.acceptsAdjustment
-        || !application.roundResults.some(({ outcome }) => outcome === 'FAILED')) {
+        || !assessmentPath(application).failed) {
         throw new DomainError('ADJUSTMENT_NOT_ALLOWED', 'Candidate is not eligible for a final adjustment decision', 422)
       }
       if (application.adjustmentDecision) {
@@ -534,11 +592,16 @@ export class AssessmentsService {
       await this.assertLiveOwner(tx, actor.id)
       const batch = await tx.recruitmentBatch.findUnique({ where: { id: batchId } })
       if (!batch) throw new DomainError('RECRUITMENT_BATCH_NOT_FOUND', 'Recruitment batch does not exist', 404)
+      const state = await tx.recruitmentAssessmentBatch.findUnique({ where: { batchId } })
+      if (!state) throw new DomainError('ASSESSMENT_NOT_READY', 'Assessment is not ready to publish', 409)
+      if (state.status === 'PUBLISHED') {
+        const total = await tx.recruitmentFinalResult.count({ where: { batchId } })
+        const admitted = await tx.recruitmentFinalResult.count({ where: { batchId, decision: 'ADMITTED' } })
+        return { currentRound: state.currentRound, status: state.status, version: state.version, publishedAt: state.publishedAt?.toISOString() ?? null, summary: { admitted, notAdmitted: total - admitted, total } }
+      }
       if (getEffectiveRecruitmentBatchStatus(batch, now).status !== 'closed') {
         throw new DomainError('ASSESSMENT_BATCH_NOT_CLOSED', 'Only a closed batch can publish results', 409)
       }
-      const state = await tx.recruitmentAssessmentBatch.findUnique({ where: { batchId } })
-      if (!state) throw new DomainError('ASSESSMENT_NOT_READY', 'Assessment is not ready to publish', 409)
       this.assertAssessmentVersion(state.version, input.expectedVersion)
       if (state.status !== 'READY_TO_PUBLISH') {
         throw new DomainError('ASSESSMENT_NOT_READY', 'Assessment is not ready to publish', 409)
@@ -546,12 +609,14 @@ export class AssessmentsService {
       if (await tx.recruitmentFinalResult.count({ where: { batchId } })) {
         throw new DomainError('ASSESSMENT_ALREADY_PUBLISHED', 'Assessment results are already published', 409)
       }
+      await this.rounds.publishCompletedRounds(tx, actor, batchId, state.currentRound, state.version)
       const applications = await tx.recruitmentApplication.findMany({
         where: { batchId, status: { in: [...activeApplicationStatuses] } },
         include: {
           preferences: { include: { center: true }, orderBy: { rank: 'asc' } },
           roundResults: { orderBy: { round: 'asc' } },
           adjustmentDecision: { include: { targetCenter: true } },
+          assessmentTransfer: { include: { toCenter: true } },
         },
         orderBy: { submittedAt: 'asc' },
       })
@@ -560,7 +625,8 @@ export class AssessmentsService {
       for (const application of applications) {
         const firstChoice = application.preferences.find(({ rank }) => rank === 'FIRST')
         if (!firstChoice) throw new DomainError('ASSESSMENT_FIRST_PREFERENCE_REQUIRED', 'First preference is required', 422)
-        const failed = application.roundResults.some(({ outcome }) => outcome === 'FAILED')
+        const path = assessmentPath(application)
+        const failed = path.failed
         let decision: 'ADMITTED' | 'NOT_ADMITTED'
         let finalCenterId: string | null
         let admissionSource: 'FIRST_CHOICE' | 'ADJUSTMENT' | null
@@ -576,14 +642,12 @@ export class AssessmentsService {
           finalCenterId = null
           admissionSource = null
         } else {
-          const requiredRounds = firstChoice.center.slug === BAIZE_CENTER_SLUG ? [1, 2, 3] : [1]
-          if (!requiredRounds.every((round) => application.roundResults
-            .some((result) => result.round === round && result.outcome === 'PASSED'))) {
+          if (!path.passed) {
             throw new DomainError('ASSESSMENT_NOT_READY', 'Required round results are incomplete', 409)
           }
           decision = 'ADMITTED'
-          finalCenterId = firstChoice.centerId
-          admissionSource = 'FIRST_CHOICE'
+          finalCenterId = path.center.id
+          admissionSource = path.transfer ? 'ADJUSTMENT' : 'FIRST_CHOICE'
         }
 
         const finalResult = await tx.recruitmentFinalResult.create({
@@ -598,12 +662,12 @@ export class AssessmentsService {
           },
         })
         if (decision === 'ADMITTED' && finalCenterId && admissionSource) {
-          const finalCenter = application.adjustmentDecision?.targetCenter ?? firstChoice.center
+          const finalCenter = application.adjustmentDecision?.targetCenter ?? path.center
           await tx.person.update({
             where: { id: application.personId },
             data: {
               status: 'FORMAL_MEMBER',
-              baizeDirection: finalCenter.slug === BAIZE_CENTER_SLUG ? application.baizeDirection : null,
+              baizeDirection: finalCenter.slug === BAIZE_CENTER_SLUG ? path.transfer?.baizeDirection ?? application.baizeDirection : null,
               version: { increment: 1 },
             },
           })
@@ -674,6 +738,7 @@ export class AssessmentsService {
         application: {
           include: {
             batch: { select: { id: true, name: true } },
+            assessmentTransfer: true,
             preferences: { include: { center: true }, orderBy: { rank: 'asc' } },
           },
         },
@@ -699,6 +764,7 @@ export class AssessmentsService {
           : null,
         admissionSource: result.admissionSource,
         baizeDirection: result.application.baizeDirection,
+        finalBaizeDirection: result.finalCenter?.slug === BAIZE_CENTER_SLUG ? result.application.assessmentTransfer?.baizeDirection ?? result.application.baizeDirection : null,
         preferences: result.application.preferences.map((preference) => ({
           rank: preference.rank,
           center: { id: preference.center.id, slug: preference.center.slug, name: preference.center.name },
@@ -756,7 +822,7 @@ export class AssessmentsService {
       throw new DomainError('CENTER_INACTIVE', 'Adjustment target center is inactive', 422)
     }
     if (center.slug === BAIZE_CENTER_SLUG) {
-      throw new DomainError('ADJUSTMENT_TARGET_FORBIDDEN', 'Baize cannot be an adjustment target', 422)
+      throw new DomainError('ADJUSTMENT_TARGET_FORBIDDEN', 'Baize requires the assessment-transfers endpoint and actual rounds two and three; direct adjusted admission is forbidden', 422)
     }
     return center
   }
@@ -785,6 +851,20 @@ export class AssessmentsService {
 
   private safeCenter(center: { id: string; slug: string; name: string }) {
     return { id: center.id, slug: center.slug, name: center.name }
+  }
+
+  private safeTransfer(transfer: { id: string; fromCenter: { id: string; slug: string; name: string }; toCenter: { id: string; slug: string; name: string }; entryRound: number; baizeDirection: string; createdAt: Date }) {
+    return { id: transfer.id, fromCenter: this.safeCenter(transfer.fromCenter), toCenter: this.safeCenter(transfer.toCenter), entryRound: transfer.entryRound, baizeDirection: transfer.baizeDirection, createdAt: transfer.createdAt.toISOString() }
+  }
+
+  private transferEligibility(application: Parameters<typeof assessmentPath>[0] & { acceptsAdjustment: boolean; adjustmentDecision?: unknown; finalResult?: unknown; interviewSelection?: { status: string } | null }, adminLevel: string, window: string | null) {
+    const path = assessmentPath(application)
+    const blockReason = adminLevel !== 'OWNER' ? 'OWNER_PERMISSION_REQUIRED' : window
+      ?? (application.assessmentTransfer ? 'ASSESSMENT_TRANSFER_ALREADY_EXISTS' : null)
+      ?? (application.adjustmentDecision || application.finalResult ? 'ASSESSMENT_TRANSFER_FINAL_DECISION_EXISTS' : null)
+      ?? (path.originalCenter.slug === BAIZE_CENTER_SLUG || !application.acceptsAdjustment || !application.roundResults.some(r => r.round === 1 && r.outcome === 'FAILED') ? 'ASSESSMENT_TRANSFER_NOT_ALLOWED' : null)
+      ?? (application.interviewSelection?.status === 'RESELECTION_REQUIRED' ? 'INTERVIEW_RESELECTION_REQUIRED' : null)
+    return { available: !blockReason, blockReason }
   }
 }
 

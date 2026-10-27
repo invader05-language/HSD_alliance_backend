@@ -16,6 +16,7 @@ import {
 import { configureRequestContext } from './common/http/request-context'
 import { CsrfGuard } from './common/security/csrf.guard'
 import { SessionService } from './auth/session.service'
+import { assertLoginDiagnosticsConfiguration } from './auth/login-diagnostics.service'
 import { resolveSessionCookieSecure } from './auth/session-cookie-security'
 import { PHASE_ONE_RESPONSE_MODELS } from './common/openapi/phase-one-response.dto'
 import { PHASE_TWO_RESPONSE_MODELS } from './common/openapi/recruitment-response.dto'
@@ -63,6 +64,11 @@ export async function createApp(): Promise<NestFastifyApplication> {
   // Validate the deployment-only cookie override before the API can listen.
   // The controller calls the same resolver for every set/clear operation.
   const config = app.get(ConfigService)
+  assertLoginDiagnosticsConfiguration({
+    nodeEnv: config.get<string>('NODE_ENV'),
+    accountHmacKey: config.get<string>('LOGIN_DIAGNOSTICS_ACCOUNT_HMAC_KEY'),
+    sourceHmacKey: config.get<string>('LOGIN_DIAGNOSTICS_SOURCE_HMAC_KEY'),
+  })
   const transportMode = assertProductionTransportSecurity({
     NODE_ENV: config.get<string>('NODE_ENV'),
     CORS_ORIGIN: config.get<string>('CORS_ORIGIN'),
@@ -92,6 +98,7 @@ export async function createApp(): Promise<NestFastifyApplication> {
   app.enableCors({
     origin: allowedOrigin,
     credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   })
   app.useGlobalFilters(new HttpErrorFilter())
   app.useGlobalGuards(new CsrfGuard(allowedOrigin, (sessionToken, csrfToken) => sessions.validateCsrfToken(sessionToken, csrfToken)))
@@ -290,6 +297,7 @@ export function configurePhaseOneOpenApiContract(document: OpenAPIObject): void 
       message: { type: 'string', example: 'Request could not be processed' },
       requestId: { type: 'string', example: 'req_01' },
       fieldErrors: { type: 'object', additionalProperties: { type: 'string' } },
+      retryAfterSeconds: { type: 'integer', minimum: 0, maximum: 3600, description: 'Optional retry delay for HTTP 423, 429, or 503.' },
     },
   }
   document.components.responses.ErrorResponse = {
@@ -314,7 +322,7 @@ export function configurePhaseOneOpenApiContract(document: OpenAPIObject): void 
           },
         }
       }
-      for (const status of ['400', '401', '403', '404', '409', '422', '423', '500', '503']) {
+      for (const status of ['400', '401', '403', '404', '409', '422', '423', '429', '500', '503']) {
         operation.responses[status] ??= { $ref: '#/components/responses/ErrorResponse' }
       }
       if (securedPhaseOnePaths.has(key)) operation.security = [{ sessionCookie: [] }]

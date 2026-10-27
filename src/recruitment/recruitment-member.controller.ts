@@ -8,16 +8,18 @@ import {
   Patch,
   Post,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common'
 import { ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
-import type { FastifyRequest } from 'fastify'
+import type { FastifyReply, FastifyRequest } from 'fastify'
 import { CurrentAccount } from '../auth/decorators/current-account'
 import type { AuthenticatedAccount } from '../auth/guards/session.guard'
 import { SessionGuard } from '../auth/guards/session.guard'
 import {
   MyRecruitmentApplicationEnvelopeDto,
   MyRecruitmentApplicationResponseDto,
+  MyInterviewContextDto,
 } from '../common/openapi/recruitment-response.dto'
 import { SubmitApplicationDto } from './dto/submit-application.dto'
 import { UpdateApplicationDto } from './dto/update-application.dto'
@@ -47,6 +49,19 @@ export class RecruitmentMemberController {
     @Req() request: FastifyRequest,
   ) {
     return this.recruitment.getMyApplication(this.actor(account, request), batchId, new Date())
+  }
+
+  @Get(':batchId/my-interview-context')
+  @ApiOperation({ summary: 'Read interview choices for only the authenticated persons own application' })
+  @ApiOkResponse({ type: MyInterviewContextDto })
+  async myInterviewContext(
+    @CurrentAccount() account: AuthenticatedAccount,
+    @Param('batchId') batchId: string,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    reply.header('Cache-Control', 'private, no-store')
+    return this.recruitment.getMyInterviewContext(this.actor(account, request), batchId, new Date())
   }
 
   @Post(':batchId/applications')

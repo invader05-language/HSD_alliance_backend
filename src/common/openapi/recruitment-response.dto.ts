@@ -1,4 +1,4 @@
-import { BaizeDirection } from '@prisma/client'
+import { BaizeDirection, RecruitmentRoundOutcome } from '@prisma/client'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import {
   jsonScalarOrArrayOpenApiSchema,
@@ -19,6 +19,8 @@ export class ErrorResponse {
   @ApiProperty({ example: 'req_01' }) requestId!: string
   @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' } })
   fieldErrors?: Record<string, string>
+  @ApiPropertyOptional({ type: 'integer', minimum: 0, maximum: 3600, description: 'Retry delay in seconds for rate limits or temporary login unavailability (HTTP 423, 429, or 503).' })
+  retryAfterSeconds?: number
 }
 
 export class RecruitmentCenterResponseDto {
@@ -101,6 +103,34 @@ export class MyRecruitmentApplicationResponseDto {
 export class MyRecruitmentApplicationEnvelopeDto {
   @ApiProperty({ type: () => MyRecruitmentApplicationResponseDto, nullable: true })
   application!: MyRecruitmentApplicationResponseDto | null
+}
+
+export class MyRecruitmentBatchSummaryDto extends RecruitmentBatchStatusDto {
+  @ApiProperty({ description: 'Opaque public batch token' }) id!: string
+  @ApiProperty() name!: string
+  @ApiProperty({ format: 'date-time' }) startAt!: string
+  @ApiProperty({ format: 'date-time' }) endAt!: string
+  @ApiProperty({ enum: ['Asia/Shanghai'] }) timezone!: string
+}
+
+export class MyRecruitmentApplicationItemDto {
+  @ApiProperty({ type: () => MyRecruitmentApplicationResponseDto }) application!: MyRecruitmentApplicationResponseDto
+  @ApiProperty({ type: () => MyRecruitmentBatchSummaryDto }) batch!: MyRecruitmentBatchSummaryDto
+}
+
+export class MyRecruitmentApplicationListDto {
+  @ApiProperty({ minimum: 1 }) page!: number
+  @ApiProperty({ minimum: 1, maximum: 50 }) pageSize!: number
+  @ApiProperty({ minimum: 0 }) total!: number
+  @ApiProperty({ type: () => [MyRecruitmentApplicationItemDto] }) items!: MyRecruitmentApplicationItemDto[]
+}
+
+export class MyInterviewContextDto {
+  @ApiProperty({ type: () => MyRecruitmentApplicationResponseDto }) application!: MyRecruitmentApplicationResponseDto
+  @ApiProperty({ type: () => PublicRecruitmentBatchDto }) batch!: PublicRecruitmentBatchDto
+  @ApiProperty() canChangeInterview!: boolean
+  @ApiProperty({ type: String, nullable: true, enum: ['APPLICATION_LOCKED', 'BATCH_ARCHIVED', 'BATCH_NOT_OPEN', 'INTERVIEW_STARTED', 'NO_AVAILABLE_SLOT', null] })
+  changeBlockedReason!: string | null
 }
 
 export class AdminRecruitmentCenterDto extends RecruitmentCenterResponseDto {}
@@ -210,7 +240,15 @@ export class AdminRecruitmentApplicationPreferenceDto {
   @ApiProperty({ type: () => RecruitmentApplicationCenterDto }) center!: RecruitmentApplicationCenterDto
 }
 
+export class RecruitmentOriginalRoundResultDto {
+  @ApiProperty({ enum: [1] }) round!: number
+  @ApiProperty({ enum: RecruitmentRoundOutcome }) outcome!: RecruitmentRoundOutcome
+  @ApiProperty({ type: String, nullable: true }) internalNote!: string | null
+  @ApiProperty({ format: 'date-time' }) createdAt!: string
+}
+
 export class AdminRecruitmentApplicationDto {
+  @ApiPropertyOptional({ type: () => RecruitmentOriginalRoundResultDto }) originalRoundResult?: RecruitmentOriginalRoundResultDto
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty({ format: 'uuid' }) batchId!: string
   @ApiProperty() contact!: string
@@ -248,6 +286,10 @@ export const PHASE_TWO_RESPONSE_MODELS = [
   RecruitmentApplicationPreferenceDto,
   MyRecruitmentApplicationResponseDto,
   MyRecruitmentApplicationEnvelopeDto,
+  MyRecruitmentBatchSummaryDto,
+  MyRecruitmentApplicationItemDto,
+  MyRecruitmentApplicationListDto,
+  MyInterviewContextDto,
   AdminRecruitmentCenterDto,
   AdminRecruitmentResponsiblePersonDto,
   AdminRecruitmentResponsibleAccountDto,
@@ -260,6 +302,7 @@ export const PHASE_TWO_RESPONSE_MODELS = [
   RecruitmentBatchLifecycleEventListDto,
   RecruitmentApplicantSnapshotDto,
   AdminRecruitmentApplicationPreferenceDto,
+  RecruitmentOriginalRoundResultDto,
   AdminRecruitmentApplicationDto,
   AdminRecruitmentApplicationListDto,
   PublicRecruitmentInterviewSlotDto,

@@ -13,6 +13,7 @@ import { SubmitApplicationDto } from './dto/submit-application.dto'
 import { UpdateApplicationDto } from './dto/update-application.dto'
 import { WithdrawApplicationDto } from './dto/withdraw-application.dto'
 import { ChangeInterviewSlotDto, ReconcileInterviewSlotsDto } from './dto/interview-slot.dto'
+import { ListMyApplicationsDto } from './dto/list-my-applications.dto'
 import {
   assertBaizeDirectionRequirement,
   assertDistinctCenterIds,
@@ -96,9 +97,17 @@ const applicationInclude = {
   },
 } satisfies Prisma.RecruitmentApplicationInclude
 
+// Historical FIRST-choice administration may read the original grade only.
+// Keep later assessment notes out of this query and out of member application paths.
+const adminApplicationInclude = {
+  ...applicationInclude,
+  roundResults: { where: { round: 1 }, select: { round: true, outcome: true, internalNote: true, createdAt: true } },
+} satisfies Prisma.RecruitmentApplicationInclude
+
 type BatchAggregate = Prisma.RecruitmentBatchGetPayload<{ include: typeof batchInclude }>
 type ApplicationBatchAggregate = Prisma.RecruitmentBatchGetPayload<{ include: typeof applicationBatchInclude }>
 type ApplicationAggregate = Prisma.RecruitmentApplicationGetPayload<{ include: typeof applicationInclude }>
+type AdminApplicationAggregate = Prisma.RecruitmentApplicationGetPayload<{ include: typeof adminApplicationInclude }>
 type BatchWriter = PrismaService | Prisma.TransactionClient
 
 const preferenceRanks = ['FIRST', 'SECOND', 'THIRD'] as const
@@ -161,6 +170,76 @@ export class RecruitmentService {
       include: applicationInclude,
     })
     return { application: application ? this.toMyApplication(application, now) : null }
+  }
+
+  async listMyApplications(actor: RecruitmentActor, input: ListMyApplicationsDto, now = new Date()) {
+    await this.assertReadableApplicant(actor)
+    const where = { personId: actor.personId }
+    const [total, applications] = await Promise.all([
+      this.prisma.recruitmentApplication.count({ where }),
+      this.prisma.recruitmentApplication.findMany({
+        where,
+        include: applicationInclude,
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+        skip: (input.page - 1) * input.pageSize,
+        take: input.pageSize,
+      }),
+    ])
+    return {
+      page: input.page,
+      pageSize: input.pageSize,
+      total,
+      items: applications.map((application) => ({
+        application: this.toMyApplication(application, now),
+        batch: {
+          id: application.batch.publicToken,
+          name: application.batchNameSnapshot,
+          startAt: application.batch.startAt.toISOString(),
+          endAt: application.batch.endAt.toISOString(),
+          timezone: application.batch.timezone,
+          effectiveStatus: getEffectiveRecruitmentBatchStatus(application.batch, now).status,
+          effectiveStatusReason: getEffectiveRecruitmentBatchStatus(application.batch, now).reason,
+        },
+      })),
+    }
+  }
+
+  async getMyInterviewContext(actor: RecruitmentActor, batchId: string, now = new Date()) {
+    await this.assertReadableApplicant(actor)
+    const identity = await this.findApplicationBatch(this.prisma, batchId)
+    const [batch, application] = await Promise.all([
+      this.prisma.recruitmentBatch.findUniqueOrThrow({ where: { id: identity.id }, include: applicationBatchInclude }),
+      this.prisma.recruitmentApplication.findUnique({
+        where: { batchId_personId: { batchId: identity.id, personId: actor.personId } },
+        include: applicationInclude,
+      }),
+    ])
+    if (!application) throw new DomainError('RECRUITMENT_APPLICATION_NOT_FOUND', 'Recruitment application does not exist', 404)
+
+    const status = getEffectiveRecruitmentBatchStatus(batch, now).status
+    const selection = application.interviewSelection
+    let changeBlockedReason: string | null = null
+    if (application.status !== 'SUBMITTED' || !selection || selection.status === 'RELEASED') {
+      changeBlockedReason = 'APPLICATION_LOCKED'
+    } else if (batch.lifecycleStatus === 'ARCHIVED') {
+      changeBlockedReason = 'BATCH_ARCHIVED'
+    } else if (selection.status !== 'RESELECTION_REQUIRED' && status !== 'open') {
+      changeBlockedReason = 'BATCH_NOT_OPEN'
+    } else if (selection.status !== 'RESELECTION_REQUIRED' && selection.startAtSnapshot <= now) {
+      changeBlockedReason = 'INTERVIEW_STARTED'
+    } else {
+      const available = batch.interviewSlots.some((slot) => isInterviewSlotSelectable({
+        ...slot,
+        confirmedCount: slot.selections.filter(({ applicationId }) => applicationId !== application.id).length,
+      }, now))
+      if (!available) changeBlockedReason = 'NO_AVAILABLE_SLOT'
+    }
+    return {
+      application: this.toMyApplication(application, now),
+      batch: this.toPublicBatch(batch, now),
+      canChangeInterview: changeBlockedReason === null,
+      changeBlockedReason,
+    }
   }
 
   async submitApplication(
@@ -282,6 +361,10 @@ export class RecruitmentService {
       if (prepared.interviewSlot && (!application.interviewSelection || application.interviewSelection.slotId !== prepared.interviewSlot.id || application.interviewSelection.status !== 'CONFIRMED')) {
         await this.saveInterviewSelection(tx, updated.id, prepared.interviewSlot, now, application.interviewSelection?.version ?? 0)
       }
+      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({
+        where: { id: application.id },
+        include: applicationInclude,
+      })
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -289,10 +372,10 @@ export class RecruitmentService {
         targetType: 'RecruitmentApplication',
         targetId: application.id,
         before: this.applicationAuditSnapshot(application),
-        after: this.applicationAuditSnapshot(updated),
+        after: this.applicationAuditSnapshot(refreshed),
         requestId: actor.requestId,
       })
-      return this.toMyApplication(updated, now)
+      return this.toMyApplication(refreshed, now)
     }, { timeout: 15_000 })
   }
 
@@ -341,6 +424,7 @@ export class RecruitmentService {
           data: { status: 'RELEASED', version: { increment: 1 }, invalidatedAt: now, invalidationReason: 'APPLICATION_WITHDRAWN' },
         })
       }
+      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({ where: { id: application.id }, include: applicationInclude })
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -348,10 +432,10 @@ export class RecruitmentService {
         targetType: 'RecruitmentApplication',
         targetId: application.id,
         before: this.applicationAuditSnapshot(application),
-        after: this.applicationAuditSnapshot(updated),
+        after: this.applicationAuditSnapshot(refreshed),
         requestId: actor.requestId,
       })
-      return this.toMyApplication(updated, now)
+      return this.toMyApplication(refreshed, now)
     }, { timeout: 15_000 })
   }
 
@@ -411,6 +495,11 @@ export class RecruitmentService {
         const batch = await this.findBatch(tx, batchId)
         this.assertMutableBatch(batch)
         this.assertVersion(batch.version, input.expectedVersion)
+
+        await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
+        if (await tx.recruitmentRoundPublication.count({ where: { batchId } })) {
+          throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published assessment batches cannot change enrollment configuration', 409)
+        }
 
         const startAt = input.startAt ? new Date(input.startAt) : batch.startAt
         const endAt = input.endAt ? new Date(input.endAt) : batch.endAt
@@ -484,9 +573,7 @@ export class RecruitmentService {
       return await this.prisma.$transaction(async (tx) => {
         await this.lockBatchConfiguration(tx)
         await this.assertLiveOwner(tx, actor.id)
-        if (command === 'archive') {
-          await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
-        }
+        await tx.$queryRaw`SELECT id FROM recruitment_batches WHERE id = ${batchId}::uuid FOR UPDATE`
         const batch = await this.findBatch(tx, batchId)
         this.assertMutableBatch(batch)
         this.assertVersion(batch.version, input.expectedVersion)
@@ -494,6 +581,9 @@ export class RecruitmentService {
         const now = new Date()
         const current = getEffectiveRecruitmentBatchStatus(batch, now).status
         assertLifecycleTransition(current, command)
+        if (['reopen', 'open-now', 'resume'].includes(command) && await tx.recruitmentRoundPublication.count({ where: { batchId } })) {
+          throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published assessment batches cannot reopen enrollment', 409)
+        }
         if (command === 'publish') {
           const publishSlots = await tx.recruitmentInterviewSlot.findMany({
             where: { batchId: batch.id },
@@ -623,7 +713,7 @@ export class RecruitmentService {
       this.prisma.recruitmentApplication.count({ where: roster.where }),
       this.prisma.recruitmentApplication.findMany({
         where: roster.where,
-        include: applicationInclude,
+        include: adminApplicationInclude,
         orderBy: roster.orderBy,
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
@@ -644,7 +734,7 @@ export class RecruitmentService {
     const roster = this.buildRosterQuery(actor, batchId, query)
     const application = await this.prisma.recruitmentApplication.findFirst({
       where: { ...roster.where, id: applicationId },
-      include: applicationInclude,
+      include: adminApplicationInclude,
     })
     if (application) return this.toAdminApplication(application)
 
@@ -672,7 +762,7 @@ export class RecruitmentService {
     const roster = this.buildRosterQuery(actor, batchId, query)
     const applications = await this.prisma.recruitmentApplication.findMany({
       where: roster.where,
-      include: applicationInclude,
+      include: adminApplicationInclude,
       orderBy: roster.orderBy,
     })
     return {
@@ -932,6 +1022,7 @@ export class RecruitmentService {
         include: applicationInclude,
       })
       await this.saveInterviewSelection(tx, application.id, slot, now, application.interviewSelection.version)
+      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({ where: { id: application.id }, include: applicationInclude })
       await this.audit.record(tx, {
         actorAccountId: actor.id,
         actorType: 'ACCOUNT',
@@ -939,10 +1030,9 @@ export class RecruitmentService {
         targetType: 'RecruitmentApplication',
         targetId: application.id,
         before: this.applicationAuditSnapshot(application),
-        after: this.applicationAuditSnapshot(updated),
+        after: this.applicationAuditSnapshot(refreshed),
         requestId: actor.requestId,
       })
-      const refreshed = await tx.recruitmentApplication.findUniqueOrThrow({ where: { id: application.id }, include: applicationInclude })
       return this.toMyApplication(refreshed, now)
     }, { timeout: 15_000 })
   }
@@ -1020,6 +1110,9 @@ export class RecruitmentService {
 
   private async invalidateInterviewSelections(tx: Prisma.TransactionClient, slotId: string, now: Date, reason: string) {
     const affected = await tx.recruitmentInterviewSelection.findMany({ where: { slotId, status: 'CONFIRMED' }, select: { applicationId: true, version: true, application: { select: { person: { select: { account: { select: { id: true } } } } } } } })
+    if (await tx.recruitmentRoundPublicationItem.count({ where: { applicationId: { in: affected.map(selection => selection.applicationId) } } })) {
+      throw new DomainError('ASSESSMENT_ROUND_ALREADY_PUBLISHED', 'Published candidates cannot be forced to reselect an interview slot', 409)
+    }
     for (const selection of affected) {
       await tx.recruitmentInterviewSelection.update({ where: { applicationId: selection.applicationId }, data: { status: 'RESELECTION_REQUIRED', invalidatedAt: now, invalidationReason: reason, version: { increment: 1 } } })
       const accountId = selection.application.person.account?.id
@@ -1174,6 +1267,14 @@ export class RecruitmentService {
         centerId: preference.centerId,
         centerSnapshot: preference.centerSnapshot,
       })),
+      interviewSelection: application.interviewSelection ? {
+        slotId: application.interviewSelection.slotId,
+        status: application.interviewSelection.status,
+        startAtSnapshot: application.interviewSelection.startAtSnapshot.toISOString(),
+        endAtSnapshot: application.interviewSelection.endAtSnapshot.toISOString(),
+        timezoneSnapshot: application.interviewSelection.timezoneSnapshot,
+        version: application.interviewSelection.version,
+      } : null,
     } as Prisma.InputJsonObject
   }
 
@@ -1497,9 +1598,11 @@ export class RecruitmentService {
     }
   }
 
-  private toAdminApplication(application: ApplicationAggregate) {
+  private toAdminApplication(application: AdminApplicationAggregate) {
     const applicant = this.jsonObject(application.applicantProfileSnapshot)
+    const original = application.roundResults[0]
     return {
+      ...(original ? { originalRoundResult: { round: original.round, outcome: original.outcome, internalNote: original.internalNote, createdAt: original.createdAt.toISOString() } } : {}),
       id: application.id,
       batchId: application.batchId,
       contact: application.contact,

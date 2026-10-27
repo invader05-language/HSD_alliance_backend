@@ -293,6 +293,7 @@ describe('authoritative dashboard HTTP read model', () => {
       name: 'Farther upcoming', startAt: '2031-01-01T00:00:00.000Z', endAt: '2031-02-01T00:00:00.000Z',
     })
     const pendingApplicationIds: string[] = []
+    const center = await prisma.center.create({ data: { slug: 'dashboard-priority', name: 'Dashboard priority' } })
     for (const [index, batch] of [newestClosed, olderClosed].entries()) {
       const person = await prisma.person.create({ data: personFixture(`dashboard-priority-${index}`) })
       const application = await prisma.recruitmentApplication.create({
@@ -305,6 +306,7 @@ describe('authoritative dashboard HTTP read model', () => {
           batchVersionAtSubmission: batch.version,
           applicantProfileSnapshot: { name: person.name, studentId: person.studentId },
           centerConfigurationSnapshot: [],
+          preferences: { create: { rank: 'FIRST', centerId: center.id, centerSnapshot: {} } },
         },
       })
       pendingApplicationIds.push(application.id)

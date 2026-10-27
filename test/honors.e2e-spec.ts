@@ -6,6 +6,7 @@ import { createApp } from '../src/app.factory'
 import { HonorsService } from '../src/honors/honors.service'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { resetDatabase } from './helpers/database'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for honor HTTP tests')
@@ -81,7 +82,7 @@ describe('honors HTTP API', () => {
 
     const audit = await prisma.auditEvent.findMany({ where: { targetType: 'Honor' }, orderBy: { createdAt: 'asc' } })
     expect(audit.map((event) => [event.action, event.requestId])).toEqual([
-      ['honor.submitted', 'honor-submit-1'], ['honor.approved', 'honor-approve-1'], ['honor.consent.updated', 'honor-submit-1'],
+      ['honor.submitted', assertOpaqueRequestId(submitted)], ['honor.approved', assertOpaqueRequestId(approved)], ['honor.consent.updated', assertOpaqueRequestId(revoked)],
     ])
   })
 

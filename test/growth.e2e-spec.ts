@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.factory'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { resetDatabase } from './helpers/database'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for growth HTTP tests')
@@ -157,9 +158,9 @@ describe('growth records HTTP API', () => {
 
     const audit = await prisma.auditEvent.findMany({ where: { targetType: 'GrowthRecord' }, orderBy: { createdAt: 'asc' } })
     expect(audit.map((event) => [event.action, event.requestId])).toEqual([
-      ['growth-record.created', 'growth-owner-request'],
-      ['growth-record.updated', 'growth-owner-request'],
-      ['growth-record.deleted', 'growth-owner-request'],
+      ['growth-record.created', assertOpaqueRequestId(created)],
+      ['growth-record.updated', assertOpaqueRequestId(updated)],
+      ['growth-record.deleted', assertOpaqueRequestId(deleted)],
     ])
     const serializedAudit = JSON.stringify(audit.map((event) => ({ before: event.before, after: event.after })))
     expect(serializedAudit).not.toContain('private-growth-secret')

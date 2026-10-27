@@ -8,6 +8,7 @@ import { RecruitmentService } from '../src/recruitment/recruitment.service'
 import { getEffectiveRecruitmentBatchStatus } from '../src/recruitment/recruitment-status'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { personFixture, resetDatabase } from './helpers/database'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 
@@ -431,8 +432,8 @@ describe('recruitment batch administration', () => {
       orderBy: { createdAt: 'asc' },
       select: { actorAccountId: true, action: true, requestId: true },
     })).toEqual([
-      { actorAccountId: actors.owner.id, action: 'recruitment.batch.created', requestId: actors.ownerHeaders['x-request-id'] },
-      { actorAccountId: actors.owner.id, action: 'recruitment.batch.published', requestId: actors.ownerHeaders['x-request-id'] },
+      { actorAccountId: actors.owner.id, action: 'recruitment.batch.created', requestId: assertOpaqueRequestId(created) },
+      { actorAccountId: actors.owner.id, action: 'recruitment.batch.published', requestId: assertOpaqueRequestId(published) },
     ])
   })
 
@@ -507,7 +508,7 @@ describe('recruitment batch administration', () => {
     expect(await prisma.auditEvent.findFirstOrThrow({ where: { action: 'recruitment.batch.updated' } })).toMatchObject({
       actorAccountId: actors.owner.id,
       reason: 'Configuration approved',
-      requestId: 'batch-update-request',
+      requestId: assertOpaqueRequestId(updated),
       before: expect.objectContaining({ name: '2026 Autumn Recruitment', version: 1 }),
       after: expect.objectContaining({ name: 'Updated Recruitment', version: 2 }),
     })
@@ -1520,10 +1521,10 @@ describe('recruitment batch administration', () => {
       orderBy: { createdAt: 'asc' },
       select: { action: true, actorAccountId: true, requestId: true, before: true, after: true },
     }))).toEqual([
-      expect.objectContaining({ action: 'recruitment.application.submitted', actorAccountId: context.member.id }),
-      expect.objectContaining({ action: 'recruitment.application.updated', requestId: 'application-edit-request' }),
-      expect.objectContaining({ action: 'recruitment.application.withdrawn', requestId: 'application-withdraw-request' }),
-      expect.objectContaining({ action: 'recruitment.application.submitted', requestId: 'application-resubmit-request' }),
+      expect.objectContaining({ action: 'recruitment.application.submitted', actorAccountId: context.member.id, requestId: assertOpaqueRequestId(submitted) }),
+      expect.objectContaining({ action: 'recruitment.application.updated', requestId: assertOpaqueRequestId(edited) }),
+      expect.objectContaining({ action: 'recruitment.application.withdrawn', requestId: assertOpaqueRequestId(withdrawn) }),
+      expect.objectContaining({ action: 'recruitment.application.submitted', requestId: assertOpaqueRequestId(resubmitted) }),
     ])
   })
 
@@ -1997,7 +1998,7 @@ describe('recruitment batch administration', () => {
     expect(persisted.archivedAt).not.toBeNull()
     const audits = await prisma.auditEvent.findMany({ where: { targetId: context.batch.id, action: 'recruitment.batch.archived' } })
     expect(audits).toHaveLength(1)
-    expect(audits[0]).toMatchObject({ reason: 'security review complete', requestId: 'archive-success-request' })
+    expect(audits[0]).toMatchObject({ reason: 'security review complete', requestId: assertOpaqueRequestId(response) })
     expect(await prisma.outboxEvent.count({ where: { sourceId: context.batch.id } })).toBe(0)
 
     const metadata = await app.inject({ method: 'GET', url: `/api/v1/admin/recruitment/batches/${context.batch.id}`, headers: actors.ownerHeaders })
@@ -2021,7 +2022,7 @@ describe('recruitment batch administration', () => {
     expect(metadata.statusCode).toBe(200)
     expect(lifecycle.statusCode).toBe(200)
     expect(lifecycle.json().items.at(-1)).toMatchObject({ action: 'recruitment.batch.archived' })
-    expect(JSON.stringify(lifecycle.json())).not.toContain('archive-success-request')
+    expect(JSON.stringify(lifecycle.json())).not.toContain(assertOpaqueRequestId(response))
     expect(roster.statusCode).toBe(200)
     expect(exported.statusCode).toBe(200)
     expect(rejectedPatch.json()).toMatchObject({ code: 'BATCH_ARCHIVED_READ_ONLY' })

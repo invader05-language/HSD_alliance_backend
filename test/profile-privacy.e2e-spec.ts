@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.factory'
 import { authCookies, createLoginAccount, testOrigin } from './helpers/auth'
 import { resetDatabase } from './helpers/database'
+import { assertOpaqueRequestId } from './helpers/request-id'
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required for profile/privacy HTTP tests')
@@ -133,7 +134,7 @@ describe('profile ownership and public privacy HTTP API', () => {
     expect(await prisma.person.findUniqueOrThrow({ where: { id: member.personId } })).toMatchObject({
       bio: 'First committed biography.', version: 2,
     })
-    expect(await prisma.auditEvent.findFirstOrThrow({ where: { requestId: 'profile-version-first' } })).toMatchObject({
+    expect(await prisma.auditEvent.findFirstOrThrow({ where: { requestId: assertOpaqueRequestId(first) } })).toMatchObject({
       actorAccountId: member.id,
       action: 'member.profile.updated',
       before: expect.objectContaining({ version: 1 }),
@@ -199,11 +200,17 @@ describe('profile ownership and public privacy HTTP API', () => {
     expect(denied.json()).toMatchObject({ code: 'OWNER_PERMISSION_REQUIRED' })
     expect(global.statusCode).toBe(200)
     expect(global.json()).toMatchObject({ id: planningMember.personId, name: 'Owner Update', version: 2 })
-    expect(await prisma.auditEvent.findMany({
-      where: { requestId: { in: ['profile-admin-scoped', 'profile-owner-global'] } },
+    const globalAudit = await prisma.auditEvent.findMany({
+      where: { targetId: planningMember.personId, action: 'member.profile.updated' },
       orderBy: { requestId: 'asc' },
-    })).toEqual([
-      expect.objectContaining({ actorAccountId: owner.id, action: 'member.profile.updated', targetId: planningMember.personId }),
+    })
+    expect(globalAudit).toEqual([
+      expect.objectContaining({
+        actorAccountId: owner.id,
+        action: 'member.profile.updated',
+        targetId: planningMember.personId,
+        requestId: assertOpaqueRequestId(global),
+      }),
     ])
   })
 
