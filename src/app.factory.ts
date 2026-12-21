@@ -37,6 +37,7 @@ import { HELP_RESPONSE_MODELS } from './help/dto/help-response.dto'
 import { PublicHomepageStatsResponseDto } from './homepage/dto/homepage-stats-response.dto'
 import { PUBLIC_TIMELINE_RESPONSE_MODELS } from './timeline/dto/public-timeline.dto'
 import { assertProductionTransportSecurity } from './common/security/production-transport-security'
+import { productionDeveloperHook } from './common/security/production-developer'
 import { MemberNotificationDto, MemberNotificationListDto, NotificationActionResponseDto, NotificationUnreadCountDto } from './notifications/dto/notification-response.dto'
 import {
   PasswordRecoveryAcceptedResponseDto,
@@ -92,6 +93,14 @@ export async function createApp(): Promise<NestFastifyApplication> {
   app.register(cookie)
   app.register(helmet)
   app.getHttpAdapter().getInstance().addHook('onRequest', configureRequestContext)
+  const fastify = app.getHttpAdapter().getInstance()
+  const developerSecret = config.get<string>('HSD_PRODUCTION_DEV_SECRET')
+  fastify.addHook('onRequest', productionDeveloperHook(developerSecret))
+  if (developerSecret) {
+    const version = config.get<string>('HSD_PRODUCTION_DEV_VERSION') ?? ''
+    if (!/^[a-zA-Z0-9._-]{1,80}$/.test(version)) throw new Error('Missing HSD_PRODUCTION_DEV_VERSION')
+    fastify.get('/__hsd/environment', async () => ({ environment: 'production', access: 'read-only', version }))
+  }
 
   app.setGlobalPrefix('api/v1')
   app.enableShutdownHooks()
@@ -101,7 +110,7 @@ export async function createApp(): Promise<NestFastifyApplication> {
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   })
   app.useGlobalFilters(new HttpErrorFilter())
-  app.useGlobalGuards(new CsrfGuard(allowedOrigin, (sessionToken, csrfToken) => sessions.validateCsrfToken(sessionToken, csrfToken)))
+  app.useGlobalGuards(new CsrfGuard(allowedOrigin, (sessionToken, csrfToken, scope) => sessions.validateCsrfToken(sessionToken, csrfToken, scope)))
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

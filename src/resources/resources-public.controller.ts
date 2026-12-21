@@ -16,6 +16,6 @@ export class ResourcesPublicController {
     const object = await this.reader.read(variant.objectKey)
     return reply.header('Cache-Control', 'private, no-store').header('Content-Length', object.contentLength).type(variant.mimeType || object.mimeType).send(object.stream)
   }
-  @Get(':slug/versions/:versionLabel') @ApiCookieAuth('sessionCookie') @ApiOkResponse({ type: PublicResourceResponseDto }) async version(@Param('slug') slug: string, @Param('versionLabel') versionLabel: string, @Req() req: FastifyRequest) { return this.resources.publicVersion(slug, versionLabel, Boolean(req.cookies?.hsd_session && await this.sessions.resolve(req.cookies.hsd_session))) }
+  @Get(':slug/versions/:versionLabel') @ApiCookieAuth('sessionCookie') @ApiOkResponse({ type: PublicResourceResponseDto }) async version(@Param('slug') slug: string, @Param('versionLabel') versionLabel: string, @Req() req: FastifyRequest) { return this.resources.publicVersion(slug, versionLabel, Boolean(req.cookies?.hsd_session && await this.sessions.resolve(req.cookies.hsd_session, undefined, req.productionDeveloper?.scope))) }
   @Get(':slug') @ApiOkResponse({ type: PublicResourceResponseDto }) detail(@Param('slug') slug: string) { return this.resources.publicDetail(slug) }
 }

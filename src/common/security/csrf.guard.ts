@@ -3,11 +3,13 @@ import { CanActivate, type ExecutionContext, Injectable } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { PUBLIC_CSRF_EXEMPT_KEY } from '../../auth/decorators/current-account'
 import { DomainError } from '../errors/domain-error'
+import { productionDeveloperOrigin } from './production-developer'
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 export type CsrfTokenValidator = (
   sessionId: string,
   token: string,
+  scope?: string,
 ) => boolean | Promise<boolean>
 
 @Injectable()
@@ -27,7 +29,8 @@ export class CsrfGuard implements CanActivate {
       return true
     }
 
-    if (request.headers.origin !== this.allowedOrigin) {
+    const expectedOrigin = request.productionDeveloper ? productionDeveloperOrigin : this.allowedOrigin
+    if (request.headers.origin !== expectedOrigin) {
       throw new DomainError(
         'CSRF_ORIGIN_REJECTED',
         '请求来源未获授权',
@@ -41,7 +44,7 @@ export class CsrfGuard implements CanActivate {
       typeof token !== 'string'
       || !cookieToken
       || !sameToken(token, cookieToken)
-      || !(await this.tokenValidator(sessionId, token))
+      || !(await this.tokenValidator(sessionId, token, request.productionDeveloper?.scope))
     ) {
       throw new DomainError('CSRF_TOKEN_INVALID', 'CSRF 令牌无效', 403)
     }

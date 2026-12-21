@@ -23,7 +23,11 @@ export class AuthController {
   @PublicCsrfExempt()
   @ApiOperation({ summary: 'Log in with a managed account' })
   async login(@Body() input: LoginDto, @Req() request: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    const session = await this.auth.login(input.account, input.password, requestContext(request), input.rememberMe)
+    const developer = request.productionDeveloper
+    if (developer && input.account.trim().toLowerCase() !== developer.account.toLowerCase()) {
+      throw new DomainError('DEV_ACCOUNT_DENIED', '请使用已绑定的生产账号', 403)
+    }
+    const session = await this.auth.login(input.account, input.password, requestContext(request), developer ? false : input.rememberMe)
     reply.header('Cache-Control', 'no-store')
     setSessionCookies(reply, session.sessionToken, session.csrfToken, session.expiresAt)
     return sessionResponse(session)
@@ -41,7 +45,7 @@ export class AuthController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     reply.header('Cache-Control', 'no-store')
-    const csrfToken = await this.sessions.refreshCsrfToken(request.authSession!.sessionId, sessionToken(request))
+    const csrfToken = await this.sessions.refreshCsrfToken(request.authSession!.sessionId, sessionToken(request), undefined, request.productionDeveloper?.scope)
     if (!csrfToken) throw new DomainError('UNAUTHENTICATED', 'Authentication is required', 401)
     setCsrfCookie(reply, csrfToken, request.authSession!.expiresAt)
     return {
@@ -110,6 +114,7 @@ const requestContext = (request: FastifyRequest) => ({
   ipAddress: request.ip,
   userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
   requestId: request.requestId,
+  sessionScope: request.productionDeveloper?.scope,
 })
 
 const sessionToken = (request: FastifyRequest): string => {

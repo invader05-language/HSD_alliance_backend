@@ -47,7 +47,7 @@ export class SessionGuard implements CanActivate {
     const token = request.cookies?.hsd_session
     if (!token) throw new DomainError('UNAUTHENTICATED', 'Authentication is required', 401)
 
-    const resolved = await this.sessions.resolve(token)
+    const resolved = await this.sessions.resolve(token, undefined, request.productionDeveloper?.scope)
     if (!resolved) throw new DomainError('UNAUTHENTICATED', 'Authentication is required', 401)
 
     request.authSession = {

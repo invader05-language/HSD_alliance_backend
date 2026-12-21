@@ -8,6 +8,7 @@ export interface AuthRequestContext {
   ipAddress?: string
   userAgent?: string
   requestId: string
+  sessionScope?: string
 }
 
 export interface SessionCreateOptions {
@@ -50,6 +51,8 @@ type SessionWriter = PrismaService | Prisma.TransactionClient
 
 const SESSION_ACTIVITY_WRITE_INTERVAL_MS = 5 * 60 * 1000
 const tokenHash = (token: string): string => createHash('sha256').update(token).digest('hex')
+const sessionTokenHash = (token: string, scope?: string): string =>
+  tokenHash(scope ? `${scope}\0${token}` : token)
 const csrfTokenForSession = (sessionToken: string): string => createHash('sha256')
   .update('hsd-csrf-v1\0')
   .update(sessionToken)
@@ -68,7 +71,7 @@ export class SessionService {
     const session = await writer.session.create({
       data: {
         accountId: account.id,
-        tokenHash: tokenHash(sessionToken),
+        tokenHash: sessionTokenHash(sessionToken, context.sessionScope),
         csrfTokenHash: tokenHash(csrfToken),
         expiresAt,
         lastSeenAt: context.now,
@@ -80,10 +83,10 @@ export class SessionService {
     return { sessionId: session.id, sessionToken, csrfToken, expiresAt, mustChangePassword: account.mustChangePassword }
   }
 
-  async resolve(rawSessionToken: string, now = new Date()): Promise<ResolvedSession | null> {
+  async resolve(rawSessionToken: string, now = new Date(), scope?: string): Promise<ResolvedSession | null> {
     const session = await this.prisma.session.findFirst({
       where: {
-        tokenHash: tokenHash(rawSessionToken),
+        tokenHash: sessionTokenHash(rawSessionToken, scope),
         revokedAt: null,
         expiresAt: { gt: now },
         account: { status: 'ENABLED' },
@@ -118,12 +121,12 @@ export class SessionService {
     return { sessionId: session.id, expiresAt: session.expiresAt, account: session.account }
   }
 
-  async refreshCsrfToken(sessionId: string, rawSessionToken: string, now = new Date()): Promise<string | null> {
+  async refreshCsrfToken(sessionId: string, rawSessionToken: string, now = new Date(), scope?: string): Promise<string | null> {
     const csrfToken = csrfTokenForSession(rawSessionToken)
     const refreshed = await this.prisma.session.updateMany({
       where: {
         id: sessionId,
-        tokenHash: tokenHash(rawSessionToken),
+        tokenHash: sessionTokenHash(rawSessionToken, scope),
         revokedAt: null,
         expiresAt: { gt: now },
         account: { status: 'ENABLED' },
@@ -133,8 +136,8 @@ export class SessionService {
     return refreshed.count === 1 ? csrfToken : null
   }
 
-  async validateCsrfToken(rawSessionToken: string, rawCsrfToken: string): Promise<boolean> {
-    const resolved = await this.resolve(rawSessionToken)
+  async validateCsrfToken(rawSessionToken: string, rawCsrfToken: string, scope?: string): Promise<boolean> {
+    const resolved = await this.resolve(rawSessionToken, undefined, scope)
     if (!resolved) return false
     const session = await this.prisma.session.findUnique({
       where: { id: resolved.sessionId },
@@ -149,9 +152,9 @@ export class SessionService {
     )
   }
 
-  async revoke(rawSessionToken: string, now: Date): Promise<void> {
+  async revoke(rawSessionToken: string, now: Date, scope?: string): Promise<void> {
     await this.prisma.session.updateMany({
-      where: { tokenHash: tokenHash(rawSessionToken), revokedAt: null, expiresAt: { gt: now } },
+      where: { tokenHash: sessionTokenHash(rawSessionToken, scope), revokedAt: null, expiresAt: { gt: now } },
       data: { revokedAt: now },
     })
   }

@@ -388,7 +388,7 @@ export class AuthService {
   }
 
   async logout(rawToken: string, context: AuthRequestContext): Promise<void> {
-    await this.sessions.revoke(rawToken, context.now)
+    await this.sessions.revoke(rawToken, context.now, context.sessionScope)
   }
 
   async logoutAll(accountId: string, context: AuthRequestContext): Promise<void> {
