@@ -29,7 +29,7 @@ export class PublicGalleryMediaResponseDto {
   @ApiProperty({ enum: ['cover', 'detail'] }) role!: string
   @ApiProperty() title!: string
   @ApiProperty() caption!: string
-  @ApiProperty() alt!: string
+  @ApiPropertyOptional({ type: String }) alt?: string
   @ApiProperty({ enum: ['wide', 'landscape', 'portrait'] }) aspect!: string
   @ApiProperty({ minimum: 0 }) sortOrder!: number
   @ApiProperty() url!: string
@@ -37,6 +37,7 @@ export class PublicGalleryMediaResponseDto {
 }
 
 export class PublicGalleryResponseDto {
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true, description: '最后一次成功公开的时间' }) publishedAt?: string | null
   @ApiProperty() slug!: string
   @ApiProperty() title!: string
   @ApiProperty() category!: string

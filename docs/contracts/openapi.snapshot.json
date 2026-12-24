@@ -22692,6 +22692,12 @@
       "PublicActivityResponseDto": {
         "type": "object",
         "properties": {
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "最后一次成功公开的时间"
+          },
           "slug": {
             "type": "string"
           },
@@ -23654,7 +23660,6 @@
           "role",
           "title",
           "caption",
-          "alt",
           "aspect",
           "sortOrder",
           "url"
@@ -23663,6 +23668,12 @@
       "PublicGalleryResponseDto": {
         "type": "object",
         "properties": {
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "最后一次成功公开的时间"
+          },
           "slug": {
             "type": "string"
           },
@@ -26589,6 +26600,12 @@
       "PortalCatalogSnapshotResponseDto": {
         "type": "object",
         "properties": {
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "被引用内容最后一次成功公开的时间"
+          },
           "slug": {
             "type": "string"
           },

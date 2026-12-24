@@ -309,12 +309,13 @@ export class PortalService {
     if (entityType === PortalConfigurationEntityType.ACTIVITY) {
       const activity = await tx.activity.findUnique({ where: { slug: sourceId }, include: { publishedRevision: true } })
       return activity?.status === PublicationStatus.PUBLISHED && activity.publishedRevision?.publicSnapshot
-        ? activity.publishedRevision.publicSnapshot : null
+        ? { ...(activity.publishedRevision.publicSnapshot as object), publishedAt: activity.publishedAt?.toISOString() ?? null } : null
     }
     if (entityType === PortalConfigurationEntityType.GALLERY) {
       const gallery = await tx.gallery.findUnique({ where: { slug: sourceId }, include: { publishedRevision: true } })
       const snapshot = gallery?.publishedRevision?.publicSnapshot
-      return gallery?.status === PublicationStatus.PUBLISHED && this.galleryHasCover(snapshot) ? snapshot : null
+      return gallery?.status === PublicationStatus.PUBLISHED && this.galleryHasCover(snapshot)
+        ? { ...(snapshot as object), publishedAt: gallery.publishedAt?.toISOString() ?? null } : null
     }
     const resource = await tx.resource.findUnique({ where: { slug: sourceId }, include: { publishedVersion: true } })
     return resource?.status === PublicationStatus.PUBLISHED

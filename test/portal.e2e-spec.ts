@@ -407,6 +407,10 @@ describe('portal configuration HTTP integration', () => {
       expect.objectContaining({ slot: 'news', reference: { entityType: 'article', sourceId: news.id } }),
       expect.objectContaining({ slot: 'flash', reference: { entityType: 'flash', sourceId: flash.id } }),
     ]))
+    expect(saved.json().entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slot: 'activities', content: expect.objectContaining({ publishedAt: activity.publishedAt!.toISOString() }) }),
+      expect.objectContaining({ slot: 'gallery', content: expect.objectContaining({ publishedAt: gallery.publishedAt!.toISOString() }) }),
+    ]))
   })
 
   it('rejects typed catalog candidates that are not published and available', async () => {

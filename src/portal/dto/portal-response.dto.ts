@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger
 import { PublicContentResponseDto } from '../../content/dto/content-response.dto'
 
 export class PortalCatalogSnapshotResponseDto {
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true, description: '被引用内容最后一次成功公开的时间' }) publishedAt?: string | null
   @ApiProperty() slug!: string
   @ApiProperty() title!: string
   @ApiPropertyOptional({ type: String, nullable: true }) summary?: string | null

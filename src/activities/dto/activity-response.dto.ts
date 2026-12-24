@@ -29,6 +29,7 @@ export class AdminActivityResponseDto {
 export class AdminActivityListResponseDto { @ApiProperty({ type: () => [AdminActivityResponseDto] }) items!: AdminActivityResponseDto[] }
 
 export class PublicActivityResponseDto {
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, required: false, description: '最后一次成功公开的时间' }) publishedAt?: string | null
   @ApiProperty() slug!: string
   @ApiProperty() title!: string
   @ApiProperty() type!: string

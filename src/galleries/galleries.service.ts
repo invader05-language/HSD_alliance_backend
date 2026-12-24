@@ -105,19 +105,19 @@ export class GalleriesService {
     }
     if (!paginated) {
       const rows = await this.prisma.gallery.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }] })
-      return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), available: true }] : []) }
+      return { items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), publishedAt: row.publishedAt?.toISOString() ?? null, available: true }] : []) }
     }
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.gallery.count({ where }),
       this.prisma.gallery.findMany({ where, include: { publishedRevision: true }, orderBy: [{ publishedAt: 'desc' }, { slug: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
     ])
-    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicListSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), available: true }] : []) }
+    return { page, pageSize, total, items: rows.flatMap((row) => row.publishedRevision?.publicSnapshot ? [{ ...this.publicListSnapshot(row.publishedRevision.publicSnapshot, row.publishedRevision), publishedAt: row.publishedAt?.toISOString() ?? null, available: true }] : []) }
   }
 
   async publicDetail(slug: string) {
     const gallery = await this.prisma.gallery.findFirst({ where: { slug, status: 'PUBLISHED' }, include: { publishedRevision: true } })
     if (!gallery?.publishedRevision?.publicSnapshot) throw new DomainError('GALLERY_NOT_FOUND', 'Gallery not found', 404)
-    return { ...this.publicSnapshot(gallery.publishedRevision.publicSnapshot, gallery.publishedRevision), available: true }
+    return { ...this.publicSnapshot(gallery.publishedRevision.publicSnapshot, gallery.publishedRevision), publishedAt: gallery.publishedAt?.toISOString() ?? null, available: true }
   }
 
   async listForAdmin(actorId: string) {
